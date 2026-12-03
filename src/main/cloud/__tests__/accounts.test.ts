@@ -76,7 +76,7 @@ describe('CloudAccountsSync (docs/ACCOUNTS.md)', () => {
 
   it('without a cloud it only remembers the choice', async () => {
     const t = setup({ linked: false, vault: { A_KEY: 'x' } })
-    expect(await t.sync.setKey('A_KEY', true)).toEqual({ linked: false, github: null, inCloud: [], cloudKeys: ['A_KEY'] })
+    expect(await t.sync.setKey('A_KEY', true)).toEqual({ linked: false, github: null, inCloud: [], cloudKeys: ['A_KEY'], vibiz: null })
     expect(t.calls).toEqual([])
     t.sync.keysChanged()
     expect(t.calls).toEqual([])

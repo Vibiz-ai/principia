@@ -358,6 +358,8 @@ export interface CloudAccountsView {
   inCloud: string[]
   /** Shared key names this Mac keeps in the cloud (settings.cloudKeys) */
   cloudKeys: string[]
+  /** thelastapi (the Shared key VIBIZ_API_KEY), null when not connected */
+  vibiz: { account: string | null; inCloud: boolean } | null
 }
 
 export type RepoCredential =

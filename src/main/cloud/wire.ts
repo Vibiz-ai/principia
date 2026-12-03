@@ -6,7 +6,7 @@
 import { execFile } from 'node:child_process'
 import dns from 'node:dns/promises'
 import os from 'node:os'
-import { app, safeStorage } from 'electron'
+import { app, safeStorage, shell } from 'electron'
 import type { CloudAdapter, ProviderTestResponse, PutProviderCredentialRequest } from '../../shared/cloud'
 import type { Id } from '../../shared/types'
 import type { Hive } from '../hive'
@@ -19,6 +19,7 @@ import { openPassportActions } from '../handlers/openPassport'
 import { CloudLink, type PassportSyncPort } from './link'
 import { AccountLogins, type LoginProc } from './logins'
 import { CloudAccountsSync } from './accounts'
+import { vibizBrowserLogin } from './vibizLogin'
 import { CloudLoginVault } from './loginVault'
 import { ghToken } from '../onboarding/github'
 import type { MoveDeps } from './move'
@@ -153,6 +154,22 @@ export function createCloud(h: Hive): CloudWiring {
     ghToken: () => ghToken(),
     sharedKeyNames: () => h.vault.list().map((k) => k.name),
     revealShared: (name) => h.vault.reveal(name),
+    setShared: (name, value, label) => {
+      h.vault.set(name, value, label)
+      emit('data:changed', { domain: 'secrets' })
+    },
+    removeShared: (name) => {
+      h.vault.remove(name)
+      emit('data:changed', { domain: 'secrets' })
+    },
+    sharedLabel: (name) => h.vault.list().find((k) => k.name === name)?.label || null,
+    vibizLogin: () =>
+      vibizBrowserLogin({
+        fetch: globalThis.fetch,
+        open: (url) => shell.openExternal(url),
+        hostname: `Principia · ${os.hostname()}`,
+        os: `${os.platform()} ${os.release()}`
+      }),
     cloudKeys: () => h.store.getSettings().cloudKeys ?? [],
     setCloudKeys: (names) => {
       const after = h.store.updateSettings({ cloudKeys: names })

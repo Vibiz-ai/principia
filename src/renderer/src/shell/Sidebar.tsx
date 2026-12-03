@@ -235,7 +235,9 @@ export function Sidebar(): React.JSX.Element {
   const company = active !== 'all' ? active : null
   const convs = useConversations(company && departments ? company : null)
   // PROJECTS: the folders your agents work in, each with its sessions; the one you are in is a card
-  const showRepos = mode !== 'all' && repos.length > 0
+  // a business is one project almost always: its folder is a setting then, not a list to pick from again. The section
+  // shows only with two or more (or, in the flat one-company sidebar, any) projects; ⌘O still adds one.
+  const showRepos = mode === 'flat' ? repos.length > 0 : mode !== 'all' && repos.length > 1
 
   // ---------- pins and More (settings.sidebarNav, per company) ----------
   const prefs = prefsFor(navPrefs, active, multi)
@@ -662,11 +664,11 @@ export function Sidebar(): React.JSX.Element {
         }}
       >
         {company && convs.length > 0 && (
-          <section className="side-sec" aria-label="Recent">
+          <section className="side-sec" aria-label="Chats">
             <div className="sidebar__section">
-              <span>Recent</span>
+              <span>Chats</span>
             </div>
-            <RecentConversations companyId={company} compact limit={5} selected={view.name === 'chats' && view.chat?.startsWith('conv:') ? view.chat.slice(5) : null} onOpen={openConversation} />
+            <RecentConversations companyId={company} compact limit={15} selected={view.name === 'chats' && view.chat?.startsWith('conv:') ? view.chat.slice(5) : null} onOpen={openConversation} />
             <button type="button" className="cx-side-all" onClick={() => void navigate({ name: 'chats', filter: 'all' })}>
               All chats →
             </button>

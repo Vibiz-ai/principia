@@ -645,6 +645,9 @@ export interface InvokeMap extends PlansInvokeMap, ChatInvokeMap, RemoteInvokeMa
   'cloud:githubRemove': [V, import('./cloud').CloudAccountsView]
   'cloud:keyCloud': [{ name: string; on: boolean }, import('./cloud').CloudAccountsView]
   'cloud:keysSync': [V, import('./cloud').CloudAccountsView]
+  /** thelastapi's browser login → the Shared key VIBIZ_API_KEY, kept in the cloud */
+  'cloud:vibizConnect': [V, import('./cloud').CloudAccountsView]
+  'cloud:vibizRemove': [V, import('./cloud').CloudAccountsView]
   // docs/MACHINES.md: a cloud machine made from this Mac (the provider token stays in main)
   'cloud:machine': [V, import('./machines').MachineView | null]
   'cloud:machineOptions': [{ provider: 'hetzner' | 'digitalocean'; token: string }, import('./machines').MachineOptions]
@@ -919,7 +922,7 @@ export const INVOKE_CHANNELS = [
   'cloud:providerTest', 'cloud:loginClaude', 'cloud:loginCodex', 'cloud:loginCancel', 'cloud:movePlan', 'cloud:move', 'cloud:runOnce',
   'cloud:bringBack', 'cloud:runs', 'cloud:run', 'cloud:runLog', 'cloud:runCancel', 'cloud:asks', 'cloud:answer', 'cloud:proposals',
   'cloud:decideProposal', 'cloud:devices', 'cloud:revokeDevice', 'cloud:loginLink', 'cloud:phoneLink', 'cloud:pause', 'cloud:pauseCompany', 'cloud:connectionAuthorize',
-  'cloud:accounts', 'cloud:githubConnect', 'cloud:githubRemove', 'cloud:keyCloud', 'cloud:keysSync',
+  'cloud:accounts', 'cloud:githubConnect', 'cloud:githubRemove', 'cloud:keyCloud', 'cloud:keysSync', 'cloud:vibizConnect', 'cloud:vibizRemove',
   'cloud:machine', 'cloud:machineOptions', 'cloud:machineCreate', 'cloud:machineRetry', 'cloud:machineDelete', 'cloud:machineInfo', 'cloud:machineWake',
   ...PLANS_CHANNELS,
   // CHAT-UI.md §3.2

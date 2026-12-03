@@ -40,7 +40,7 @@ describe('Keys › accounts for the cloud', () => {
   beforeEach(() => vi.resetModules())
 
   it('without a cloud: one line that points to Cloud, and the switch is off and disabled', async () => {
-    const out = await render({ linked: false, github: null, inCloud: [], cloudKeys: [] }, { ...LINKED, linked: false })
+    const out = await render({ linked: false, github: null, inCloud: [], cloudKeys: [], vibiz: null }, { ...LINKED, linked: false })
     expect(out).toContain('sign in once from')
     expect(out).toContain('>Cloud<')
     expect(out).not.toContain('>GitHub<')
@@ -48,7 +48,7 @@ describe('Keys › accounts for the cloud', () => {
   })
 
   it('connected: Claude and Codex accounts, GitHub with its login, and a Shared key in the cloud', async () => {
-    const out = await render({ linked: true, github: { login: 'octo-founder', createdAt: '', lastUsedAt: null }, inCloud: ['OPENAI_API_KEY'], cloudKeys: ['OPENAI_API_KEY'] })
+    const out = await render({ linked: true, github: { login: 'octo-founder', createdAt: '', lastUsedAt: null }, inCloud: ['OPENAI_API_KEY'], cloudKeys: ['OPENAI_API_KEY'], vibiz: null })
     expect(out).toContain('>Accounts<')
     expect(out).toContain('Claude')
     expect(out).toContain('<b>GitHub</b>')
@@ -59,9 +59,20 @@ describe('Keys › accounts for the cloud', () => {
   })
 
   it('connected without GitHub: one button that uses this Mac’s gh sign-in', async () => {
-    const out = await render({ linked: true, github: null, inCloud: [], cloudKeys: [] })
+    const out = await render({ linked: true, github: null, inCloud: [], cloudKeys: [], vibiz: null })
     expect(out).toContain('Use This Mac’s GitHub')
     expect(out).toContain('Not connected')
     expect(out).toContain('Only agents on this Mac get it')
+  })
+
+  it('thelastapi: a Connect button, then the account and where the key goes', async () => {
+    const off = await render({ linked: true, github: null, inCloud: [], cloudKeys: [], vibiz: null })
+    expect(off).toContain('<b>thelastapi</b>')
+    expect(off).toContain('>Connect<')
+    const on = await render({ linked: true, github: null, inCloud: ['VIBIZ_API_KEY'], cloudKeys: ['VIBIZ_API_KEY'], vibiz: { account: 'Lautaro’s stack', inCloud: true } })
+    expect(on).toContain('Lautaro’s stack · every company, on this Mac and in the cloud')
+    expect(on).toContain('>Reconnect<')
+    const noCloud = await render({ linked: false, github: null, inCloud: [], cloudKeys: [], vibiz: null }, { ...LINKED, linked: false })
+    expect(noCloud).toContain('<b>thelastapi</b>')
   })
 })

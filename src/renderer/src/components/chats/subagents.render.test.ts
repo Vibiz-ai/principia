@@ -89,7 +89,7 @@ describe('the sidebar menu: Recent and LIVE', () => {
     store.setState({ view: { name: 'home' } })
     const { Sidebar } = await import('../../shell/Sidebar')
     const html = renderToStaticMarkup(createElement(Sidebar))
-    const recent = html.slice(html.indexOf('aria-label="Recent"'), html.indexOf('aria-label="Live"'))
+    const recent = html.slice(html.indexOf('aria-label="Chats"'), html.indexOf('aria-label="Live"'))
     const order = [...recent.matchAll(/data-title="([^"]+)"/g)].map((m) => m[1])
     expect([...order].sort()).toEqual(['Newsletter ideas', 'Pricing page', 'Spring launch'])
     expect(order[0]).toBe('Newsletter ideas')
