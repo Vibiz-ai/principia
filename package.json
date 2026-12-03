@@ -10,6 +10,7 @@
     "postinstall": "electron-rebuild -f -o better-sqlite3,node-pty && (chmod +x node_modules/node-pty/prebuilds/*/spawn-helper 2>/dev/null || true)",
     "rebuild:native": "electron-rebuild -f -o better-sqlite3,node-pty",
     "dev": "electron-vite dev --watch",
+    "try": "node scripts/try-mac.mjs",
     "start": "electron-vite preview",
     "build": "electron-vite build && npm run -s phone:build",
     "phone:build": "vite build --config vite.phone.config.ts",
