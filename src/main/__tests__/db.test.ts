@@ -311,6 +311,45 @@ d('ArtifactIndexer', () => {
     expect(idx.rescan(path.join(root, 'r_abc'))).toEqual({ added: 0, removed: 1 })
     expect(removed).toHaveLength(1)
   })
+
+  it('settles watch events: indexes files, drops vanished files and folders, ignores dotfiles', () => {
+    const root = path.join(tmp, 'artifacts')
+    fs.mkdirSync(path.join(root, 'r_abc', 'sub'), { recursive: true })
+    const added: string[] = []
+    const removed: string[] = []
+    const idx = new ArtifactIndexer(root, store, { added: (a) => added.push(a.relPath), removed: (id) => removed.push(id) })
+    const a = path.join(root, 'r_abc', 'a.png')
+    const b = path.join(root, 'r_abc', 'sub', 'b.html')
+    fs.writeFileSync(a, 'png')
+    fs.writeFileSync(b, '<p>')
+    idx.settle(a)
+    idx.settle(b)
+    idx.settle(path.join(root, 'r_abc', 'sub')) // a directory event changes nothing
+    expect(added.sort()).toEqual(['r_abc/a.png', 'r_abc/sub/b.html'])
+    fs.rmSync(path.join(root, 'r_abc', 'sub'), { recursive: true })
+    idx.settle(path.join(root, 'r_abc', 'sub')) // folder gone -> its files go
+    expect(removed).toHaveLength(1)
+    expect(store.listArtifacts({ runId: 'r_abc' }).map((x) => x.relPath)).toEqual(['r_abc/a.png'])
+    fs.writeFileSync(path.join(root, 'r_abc', '.hidden'), 'x')
+    idx.onEvent(path.join(root, 'r_abc', '.hidden'))
+    idx.onEvent(path.join(tmp, 'outside.txt'))
+    expect(added).toHaveLength(2)
+  })
+
+  it('picks up a new file through one recursive native watch', async () => {
+    const root = path.join(tmp, 'artifacts')
+    fs.mkdirSync(path.join(root, 'r_abc'), { recursive: true })
+    const added: string[] = []
+    const idx = new ArtifactIndexer(root, store, { added: (a) => added.push(a.relPath), removed: () => {} })
+    idx.start()
+    await new Promise((r) => setTimeout(r, 200))
+    fs.mkdirSync(path.join(root, 'r_abc', 'deep', 'er'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'r_abc', 'deep', 'er', 'c.md'), '# c')
+    const until = Date.now() + 5000
+    while (!added.length && Date.now() < until) await new Promise((r) => setTimeout(r, 100))
+    await idx.stop()
+    expect(added).toEqual(['r_abc/deep/er/c.md'])
+  })
 })
 
 d('workflow Slack permissions', () => {
