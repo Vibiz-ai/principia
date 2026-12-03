@@ -51,7 +51,7 @@ describe('Companies: Personal, lifecycle and folders',()=>{
     const a=c.create({name:'Acme'}),b=c.create({name:'Beta'})
     expect(c.listPassports().map(p=>p.id)).toEqual([a.id,b.id,PERSONAL_COMPANY_ID])
     const personal=c.passport(PERSONAL_COMPANY_ID)
-    expect(personal).toMatchObject({system:'personal',slug:'personal',name:'Personal',archivedAt:null})
+    expect(personal).toMatchObject({system:'personal',slug:'personal',name:'General',archivedAt:null})
     expect(()=>c.archive(PERSONAL_COMPANY_ID)).toThrow('cannot be archived')
     const repo=repoAt('acme-app');c.assignRepo(repo.id,a.id);const t=task({companyId:a.id,repoId:repo.id,status:'done'})
     expect(c.archive(a.id).archivedAt).toBeTruthy()
@@ -138,7 +138,7 @@ describe('Companies: resolution (scope.ts)',()=>{
     expect(()=>c.assertSameCompany(a.id,{cwd:c.workspaceDir(b.id)})).toThrow('That folder belongs to Beta')
     // unassigned repos are Personal's: Personal may use them, a real company may not
     expect(()=>c.assertSameCompany(PERSONAL_COMPANY_ID,{repoId:loose.id})).not.toThrow()
-    expect(()=>c.assertSameCompany(a.id,{repoId:loose.id})).toThrow('belongs to Personal')
+    expect(()=>c.assertSameCompany(a.id,{repoId:loose.id})).toThrow('belongs to General')
     expect(()=>c.assertSameCompany(PERSONAL_COMPANY_ID,{repoId:ra.id})).toThrow('belongs to Acme')
     expect(()=>c.assertSameCompany(a.id,{cwd:os.tmpdir()})).not.toThrow()
     expect(c.crossCompany(a.id,{repoId:rb.id})).toContain('Beta')

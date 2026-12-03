@@ -3,7 +3,7 @@
  * so the store, the rail, the sidebar and the tests share one implementation.
  */
 import type { CompanyOverview, CompanyPassport, CompanyTask } from '@shared/company'
-import { PERSONAL_COMPANY_ID } from '@shared/company'
+import { PERSONAL_COMPANY_ID, PERSONAL_NAME } from '@shared/company'
 import { needsDecision, taskLane, type LaneContext } from './departments'
 import type { AgentNode, Ask } from '@shared/live'
 import type { Id, Repo, Session, Workflow } from '@shared/types'
@@ -104,7 +104,7 @@ export function teamMeta(seats: { companyId: string }[], companies: Pick<Company
   if (!grouped) return agents
   const real = companies.filter((c) => !isPersonal(c))
   const personalSeats = companies.some((c) => isPersonal(c) && seats.some((a) => a.companyId === c.id))
-  return `${agents} · ${real.length} compan${real.length === 1 ? 'y' : 'ies'}${personalSeats ? ' and Personal' : ''}`
+  return `${agents} · ${real.length} compan${real.length === 1 ? 'y' : 'ies'}${personalSeats ? ` and ${PERSONAL_NAME}` : ''}`
 }
 
 /**
@@ -297,7 +297,7 @@ export function listedRows<T extends { companyId?: Id | null }>(rows: T[], compa
 export function withPersonal(list: CompanyPassport[]): CompanyPassport[] {
   if (!list.length || list.some(isPersonal)) return list
   const personal: CompanyPassport = {
-    id: PERSONAL_COMPANY_ID, name: 'Personal', slug: 'personal', color: 'var(--series-other)', sortOrder: Number.MAX_SAFE_INTEGER, system: 'personal', archivedAt: null, vaultPath: null,
+    id: PERSONAL_COMPANY_ID, name: PERSONAL_NAME, slug: 'personal', color: 'var(--series-other)', sortOrder: Number.MAX_SAFE_INTEGER, system: 'personal', archivedAt: null, vaultPath: null,
     mission: '', brandVoice: '', audience: '', products: '', goals: '', context: '', constraints: '', repoIds: [], createdAt: '', updatedAt: ''
   }
   return [...list, personal]

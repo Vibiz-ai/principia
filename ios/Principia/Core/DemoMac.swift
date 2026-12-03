@@ -181,11 +181,11 @@ final class DemoMac: @unchecked Sendable {
     private func me() -> PhoneMe {
         PhoneMe(device: .init(id: "demo-device", name: "This iPhone"), host: "Demo Mac", companies: [
             PhoneCompany(id: Self.companyId, name: "Northwind", personal: false, paused: paused, working: workingRows.count, needs: needsCount),
-            PhoneCompany(id: Self.personalId, name: "Personal", personal: true, paused: false, working: 0, needs: 0)])
+            PhoneCompany(id: Self.personalId, name: "General", personal: true, paused: false, working: 0, needs: 0)])
     }
 
     private func now(_ co: String) -> PhoneNow {
-        guard co == Self.companyId else { return PhoneNow(companyId: co, name: "Personal", paused: false, needs: 0, working: [], done: []) }
+        guard co == Self.companyId else { return PhoneNow(companyId: co, name: "General", paused: false, needs: 0, working: [], done: []) }
         let done: [PhoneDone] = board.filter { $0.column == .done }.map {
             PhoneDone(key: "d-\($0.id)", title: $0.title, who: $0.who, at: $0.at, status: .done, summary: $0.line)
         } + (needTasks.contains { $0.taskId == "task-pricing" }

@@ -11,6 +11,8 @@ export const TASK_SOURCES = ['manual', 'github', 'slack', 'sentry', 'posthog', '
 export type TaskSource = typeof TASK_SOURCES[number]
 /** COMPANY.md §2.2: the reserved Personal / Unassigned company. Unowned repos, repo-less chats and NULL stamps land here. */
 export const PERSONAL_COMPANY_ID = 'co_personal'
+/** The founder's own space, above every business: its main chat starts work in any of them (CHAT-UI.md §11). Was "Personal". */
+export const PERSONAL_NAME = 'General'
 export const PERSONAL_SLUG = 'personal'
 /** Profile fields: readable for one release, then they live in the vault's company hub note (PASSPORT.md §9). */
 export const PROFILE_FIELDS = ['mission', 'brandVoice', 'audience', 'products', 'goals', 'context', 'constraints'] as const

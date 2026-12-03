@@ -30,7 +30,7 @@ import type {
 import { slackAuthorKind, slackAuthorProblem, slackWhoCanTrigger } from '../../../shared/slack'
 import type { Id, Session, ValidationError, WorkflowDraft } from '../../../shared/types'
 import { matchSlackTrigger, validateSlackTrigger } from '../../engine'
-import { PERSONAL_COMPANY_ID } from '../../../shared/company'
+import { PERSONAL_COMPANY_ID, PERSONAL_NAME } from '../../../shared/company'
 import type { Hive } from '../../hive'
 import { emit } from '../../ipc'
 import { connectionsChanged } from '../../connections/events'
@@ -501,7 +501,7 @@ export class SlackService {
   // ---------- companies (COMPANY.md §3, §6) ----------
   private companyRef(id: Id): SlackCompanyRef {
     const c = this.h.safe(() => this.h.company.passport(id), null) ?? this.h.safe(() => this.h.company.passport(PERSONAL_COMPANY_ID), null)
-    return { id: c?.id ?? PERSONAL_COMPANY_ID, name: c?.name ?? 'Personal' }
+    return { id: c?.id ?? PERSONAL_COMPANY_ID, name: c?.name ?? PERSONAL_NAME }
   }
   /** The workspace's company (slack_workspaces.company_id; Personal when unknown). */
   teamCompany(teamId: string): SlackCompanyRef {

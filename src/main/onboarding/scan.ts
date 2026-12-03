@@ -11,7 +11,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { PERSONAL_COMPANY_ID } from '../../shared/company'
+import { PERSONAL_COMPANY_ID, PERSONAL_NAME } from '../../shared/company'
 import { stripAll, stripTags } from '../../shared/stripAll'
 import {
   GITHUB_FULL_NAME,
@@ -97,7 +97,7 @@ export function inspectFolders(paths: string[], store: FolderStore): FolderCandi
     if (repo) {
       const companyId = repo.companyId ?? PERSONAL_COMPANY_ID
       const personal = companyId === PERSONAL_COMPANY_ID
-      const cname = store.companyName(companyId) ?? (personal ? 'Personal' : 'another company')
+      const cname = store.companyName(companyId) ?? (personal ? PERSONAL_NAME : 'another company')
       cand.ownedBy = { companyId, name: cname, personal }
       cand.existingRepoId = repo.id
       if (!personal) cand.blockedReason = `Belongs to ${cname}, can't add`

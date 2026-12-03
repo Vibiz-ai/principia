@@ -519,3 +519,52 @@ describe('ChatSession (CHAT-UI.md §3)', () => {
     expect(opened[0]!.options!.map((o) => o.label)).toEqual(['Allow', 'Always allow “git push” here', 'Deny'])
   })
 })
+
+describe("a cloud chat gets Principia's tools from this Mac (CLOUD-CHATS.md)", () => {
+  function hosted() {
+    const log: { server: string; msg: unknown }[] = []
+    let closed = 0
+    return {
+      log,
+      closed: () => closed,
+      tools: {
+        names: () => ['hive'],
+        allows: (t: string) => t === 'mcp__hive__hq_overview',
+        message: async (server: string, msg: unknown) => (log.push({ server, msg }), { jsonrpc: '2.0', id: (msg as { id: number }).id, result: { tools: [] } }),
+        close: () => void closed++
+      }
+    }
+  }
+  it('names the hosted servers in initialize, answers their MCP messages and runs pre-allowed tools without asking', async () => {
+    const h = hosted()
+    const { children, asks } = setup({ cloud: true, hostedMcp: () => h.tools })
+    await flush()
+    const c = children[0]!
+    const init = c.lines.find((l) => l.type === 'control_request') as { request: Record<string, unknown> }
+    expect(init.request).toMatchObject({ subtype: 'initialize', sdkMcpServers: ['hive'] })
+    await ready(c)
+    c.say({ type: 'control_request', request_id: 'm1', request: { subtype: 'mcp_message', server_name: 'hive', message: { jsonrpc: '2.0', id: 3, method: 'tools/list' } } })
+    await flush()
+    expect(h.log).toEqual([{ server: 'hive', msg: { jsonrpc: '2.0', id: 3, method: 'tools/list' } }])
+    expect(c.lines.find((l) => l.type === 'control_response')).toMatchObject({ response: { subtype: 'success', request_id: 'm1', response: { mcp_response: { id: 3, result: { tools: [] } } } } })
+    c.say({ type: 'control_request', request_id: 'p1', request: { subtype: 'can_use_tool', tool_name: 'mcp__hive__hq_overview', input: {} } })
+    c.say({ type: 'control_request', request_id: 'p2', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } })
+    await flush()
+    const answered = c.lines.filter((l) => l.type === 'control_response').map((l) => (l.response as { request_id: string }).request_id)
+    expect(answered).toContain('p1')
+    expect(answered).not.toContain('p2')
+    expect(asks.open).toEqual(['p2'])
+  })
+  it('a chat on this Mac hosts nothing (its CLI spawns the servers itself); the tools stop with the process', async () => {
+    const h = hosted()
+    const local = setup({ hostedMcp: () => h.tools })
+    await flush()
+    expect((local.children[0]!.lines[0] as { request: Record<string, unknown> }).request.sdkMcpServers).toBeUndefined()
+    const cloud = setup({ cloud: true, hostedMcp: () => h.tools })
+    await flush()
+    await ready(cloud.children[0]!)
+    cloud.children[0]!.exit(0)
+    await flush()
+    expect(h.closed()).toBe(1)
+  })
+})

@@ -11,6 +11,8 @@ import type { DB } from './index'
 /** The reserved Personal / Unassigned company (COMPANY.md §2.2). */
 export const PERSONAL_COMPANY_ID = 'co_personal'
 export const PERSONAL_SLUG = 'personal'
+/** Its name (shared/company.ts PERSONAL_NAME): the founder's space above every business. */
+export const PERSONAL_NAME = 'General'
 
 /** Avatar colours: 8 cool token hues (no orange/amber: VOICE.md §5 bans warm accents), picked by a stable hash. */
 const COMPANY_HUES = ['--accent', '--status-success', '--provider-codex', '--series-5', '--status-scheduled', '--series-2', '--status-running', '--status-idle'] as const
@@ -82,7 +84,7 @@ export function ensureCompanyRows(db: DB, now = new Date().toISOString()): numbe
   if (!personal) {
     // the data JSON keeps the shape older builds' CompanyStore.listPassports parses
     const data = {
-      id: PERSONAL_COMPANY_ID, name: 'Personal',
+      id: PERSONAL_COMPANY_ID, name: PERSONAL_NAME,
       mission: '', brandVoice: '', audience: '', products: '', goals: '', context: '', constraints: '',
       repoIds: [], createdAt: now, updatedAt: now
     }
@@ -90,6 +92,14 @@ export function ensureCompanyRows(db: DB, now = new Date().toISOString()): numbe
       PERSONAL_COMPANY_ID, JSON.stringify(data), PERSONAL_SLUG, 'var(--status-idle)'
     )
     changed++
+  } else {
+    // "Personal" became "General" (2026-12-04): only the name it was born with; a name the founder chose stays
+    const row = db.prepare('SELECT data FROM company_passports WHERE id = ?').get(PERSONAL_COMPANY_ID) as { data: string } | undefined
+    const data = row ? parse(row.data) : null
+    if (isObj(data) && (data as Raw).name === 'Personal') {
+      db.prepare('UPDATE company_passports SET data = ? WHERE id = ?').run(JSON.stringify({ ...(data as Raw), name: PERSONAL_NAME }), PERSONAL_COMPANY_ID)
+      changed++
+    }
   }
   const rows = db.prepare('SELECT rowid, id, data, slug, color, sort_order, system FROM company_passports ORDER BY rowid').all() as {
     rowid: number; id: string; data: string; slug: string | null; color: string | null; sort_order: number | null; system: string | null

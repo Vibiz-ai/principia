@@ -96,7 +96,7 @@ function CompanyTeam({ company, grouped }: { company: CompanyPassport; grouped: 
       )}
       {!deps.length && !top.length &&
         (isPersonal(company) ? (
-          <EmptyState icon="agents" text="Personal is just you: your own chats and repositories. Agents work inside a company, so add one to hire a team." compact>
+          <EmptyState icon="agents" text="General is you, above every business: your own chats, and a main chat that starts work in any of them. Agents work inside a company, so add one to hire a team." compact>
             <Button onClick={openNewCompany}>New Company…</Button>
           </EmptyState>
         ) : (

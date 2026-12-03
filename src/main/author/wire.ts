@@ -243,10 +243,12 @@ export function wireAuthoring(h: Hive, opts: { mainDir: string; reaper: ProcessR
     tasks: () => h.company.listTasks(),
     asks: () => Object.fromEntries((h.live?.listOpenAsks() ?? []).map((a) => [a.id, a])),
     agents: () => h.company.departments.listAgents({}),
-    startChat: (companyId, prompt, title) => {
+    startChat: (companyId, prompt, title, o) => {
       if (h.quitting) throw new HiveError('conflict', 'Principia is quitting')
-      return h.sessions.create({ adapter: 'claude', repoId: null, cols: 120, rows: 32, companyId, title, initialPrompt: prompt })
+      // a chat (not a terminal) so it reads like the rest; in the cloud when the main chat asks for it
+      return h.sessions.create({ adapter: 'claude', repoId: o?.repoId ?? null, cols: 120, rows: 32, companyId, title, initialPrompt: prompt, mode: 'chat', ...(o?.cloud ? { location: 'cloud' as const } : {}) })
     },
+    repos: () => h.store.listRepos(),
     startAgentChat: async (agentId, prompt) => {
       if (h.quitting || !h.agentChats || !h.chats) throw new HiveError('conflict', 'Agent chats are not available')
       const s = h.agentChats.open(agentId)

@@ -311,7 +311,7 @@ ds('Slack inbound: team/workflow company mismatch (service)', () => {
     const notes = svc.triggers.events(tP.id)
     expect(notes).toHaveLength(1)
     expect(notes[0]).toMatchObject({ kind: 'error', channelId: 'C1', runId: null })
-    expect(notes[0].message).toMatch(/^Dropped: This Slack workspace belongs to Acme, but the workflow belongs to Personal/)
+    expect(notes[0].message).toMatch(/^Dropped: This Slack workspace belongs to Acme, but the workflow belongs to General/)
     expect(svc.triggers.events(tA.id)).toHaveLength(0)
   })
 

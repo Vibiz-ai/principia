@@ -801,12 +801,19 @@ stopped by the usage limit still restarts at the reset). The phone keeps its rev
 
 ## 11. The main chat (2026-11-02)
 
+Personal is called **General** since 2026-12-04 (the stored name changes once, only if the founder never renamed it). A
+cloud chat in General has the same tools, hosted by the Mac (CLOUD-CHATS.md). On the iPhone, New chat goes to General by
+default (*Ask: General | <business>*).
+
 The founder runs many companies and did not want to enter each one: "start in the main one, and that one starts Claude or
 agents inside each of the businesses". All companies opens with a chat box. It is a chat of Personal, so it needs no new
 kind of session; a chat of Personal that holds no task lists the `hq` toolset (`shared/hq.ts`, `main/company/hq.ts`):
 
-- `hq_overview`: each company's headlines: what works, decisions with their question, finished work waiting.
-- `hq_start_chat`: starts a Claude chat, or a named agent's own chat, inside one company.
+- `hq_overview`: each company's headlines: what it is about, its agents (name, role) and projects, what works,
+  decisions with their question, finished work waiting.
+- `hq_start_chat`: starts a Claude chat (in one of its projects, on the cloud when asked), or an agent's own chat (by
+  name or a role only one agent has), inside one company. The chat routes by itself: the founder just says what they
+  need.
 - `hq_chat_result`: that chat's status and last answer. Only chats this main chat started, and only until a restart.
 
 The company locks stay. The work runs inside the company with its own keys, memory and connections, and the main chat

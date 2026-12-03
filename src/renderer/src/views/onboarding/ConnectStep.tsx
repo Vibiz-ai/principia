@@ -3,7 +3,7 @@
  * (gh list or a pasted link, clone folder). Nothing is added until launch: folders are only inspected and scanned.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { PERSONAL_COMPANY_ID } from '@shared/company'
+import { PERSONAL_COMPANY_ID, PERSONAL_NAME } from '@shared/company'
 import { CLONE_URL, MAX_ONBOARDING_PATHS, githubRefFromQuery, type DraftRepo, type FolderCandidate, type GithubRepo, type RepoScanSummary } from '@shared/onboarding'
 import { Button, Segmented } from '../../components/ui'
 import { Icon } from '../../components/Icon'
@@ -192,7 +192,7 @@ function ThisMac({ scanning }: { scanning: boolean }): React.JSX.Element | null 
                   {blocked ? (
                     <Chip tone="fail">{c.blockedReason ?? `Belongs to ${c.ownedBy?.name ?? 'another company'}, can't add`}</Chip>
                   ) : c.ownedBy?.personal ? (
-                    <Chip tone="warn">In Personal, will move</Chip>
+                    <Chip tone="warn">In General, will move</Chip>
                   ) : c.isGit ? (
                     <Chip>git</Chip>
                   ) : (
@@ -224,7 +224,7 @@ function ThisMac({ scanning }: { scanning: boolean }): React.JSX.Element | null 
                   </div>
                   <div className="ob-row__end">
                     {on && <ScanChip repo={scanFor(r.path)} pending={scanning} label={r.name} />}
-                    <Chip tone="warn">In {companies.find((c) => c.id === PERSONAL_COMPANY_ID)?.name ?? 'Personal'}, will move</Chip>
+                    <Chip tone="warn">In {companies.find((c) => c.id === PERSONAL_COMPANY_ID)?.name ?? PERSONAL_NAME}, will move</Chip>
                   </div>
                 </label>
               )

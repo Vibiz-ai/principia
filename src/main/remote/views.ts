@@ -4,7 +4,7 @@
  * disagree. Every builder takes one company and returns only that company's rows. Pure: no hive, no Electron.
  */
 import type { CompanyAgent, CompanyPassport, CompanyTask, Department, TaskDetail } from '../../shared/company'
-import { PERSONAL_COMPANY_ID } from '../../shared/company'
+import { PERSONAL_COMPANY_ID, PERSONAL_NAME } from '../../shared/company'
 import type { Ask, AgentNode, RunCard } from '../../shared/live'
 import type { ChatItem } from '../../shared/chat'
 import type { Id, Repo, Session } from '../../shared/types'
@@ -160,7 +160,7 @@ export function phoneNow(d: PhoneData, companyId: Id, done: RunCard[] = [], runA
   }
   out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
   const personal = !co || co.id === PERSONAL_COMPANY_ID || co.system === 'personal'
-  return { companyId, name: co?.name ?? 'Personal', paused: !!co?.pausedAt, ...(personal ? {} : { autopilot: autopilotState(co, playbooksOnOf(d.playbooks, companyId)).mode, autopilotLabel: autopilotState(co, playbooksOnOf(d.playbooks, companyId)).label }), needs: needsIn(t, companyId).count, working, done: out.slice(0, 12) }
+  return { companyId, name: co?.name ?? PERSONAL_NAME, paused: !!co?.pausedAt, ...(personal ? {} : { autopilot: autopilotState(co, playbooksOnOf(d.playbooks, companyId)).mode, autopilotLabel: autopilotState(co, playbooksOnOf(d.playbooks, companyId)).label }), needs: needsIn(t, companyId).count, working, done: out.slice(0, 12) }
 }
 
 /** The command, file or address a tool asks to use, for the ask card ("git push origin main"). */

@@ -19,7 +19,7 @@
 import { useMemo, useState } from 'react'
 import type { CompanyTask } from '@shared/company'
 import type { Id } from '@shared/types'
-import { PERSONAL_COMPANY_ID } from '@shared/company'
+import { PERSONAL_COMPANY_ID, PERSONAL_NAME } from '@shared/company'
 import { withAutopilot } from '@shared/autopilotState'
 import { useAutopilotState } from '../components/autopilot/AutopilotChip'
 import { AgentRow } from '../components/agents/AgentTree'
@@ -63,7 +63,7 @@ export function HomeView(): React.JSX.Element {
   useTick()
   const { scope: scoped, company } = useScope()
   const scope: Id = scoped ?? PERSONAL_COMPANY_ID
-  const name = company?.name ?? 'Personal'
+  const name = company?.name ?? PERSONAL_NAME
   const userName = useStore((s) => s.info?.userName ?? null)
   const pausedAt = useStore((s) => s.companies.find((c) => c.id === scope)?.pausedAt ?? null)
   // AUTOPILOT.md §7: the one-line answer says whether Autopilot is on (the header chip's truth)

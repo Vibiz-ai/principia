@@ -5,7 +5,7 @@
  * AUTOPILOT.md §7: under Running / Paused, the Autopilot chip says whether Autopilot is on and opens its panel. The
  * whole header stays one click target (an invisible button behind it), so the chip can be its own button.
  */
-import { DEPARTMENT_PRESETS, type CompanyPassport, type DepartmentPresetKey } from '@shared/company'
+import { DEPARTMENT_PRESETS, PERSONAL_NAME, type CompanyPassport, type DepartmentPresetKey } from '@shared/company'
 import { companyMenuItems } from '../lib/companyMenu'
 import { Icon } from '../components/Icon'
 import { companyLabel, isCompanyPaused, isPersonal } from '../lib/company'
@@ -65,7 +65,7 @@ export function CompanyHeader({ company, flat = false }: { company: CompanyPassp
   const working = useWorking(company ? company.id : 'all').count
   const st = company ? headerState(company, working) : { kind: 'running' as const, working }
   const name = company ? companyLabel(company, true) : 'All companies'
-  const line = flat ? 'Add a company to give agents a business' : company ? headerLine(st) : `${count} compan${count === 1 ? 'y' : 'ies'}${withPersonal ? ' + Personal' : ''}${st.kind === 'running' && st.working ? ` · ${st.working} working` : ''}`
+  const line = flat ? 'Add a company to give agents a business' : company ? headerLine(st) : `${count} compan${count === 1 ? 'y' : 'ies'}${withPersonal ? ` + ${PERSONAL_NAME}` : ''}${st.kind === 'running' && st.working ? ` · ${st.working} working` : ''}`
   return (
     <div className={`co-head no-drag ${st.kind === 'paused' ? 'is-paused' : st.working > 0 ? 'is-working' : ''}`}>
       <button type="button" className="co-head__hit" aria-haspopup="menu" aria-label={`${name}: company menu`} title={`${name}: company menu`} onClick={() => void companyMenu(company, st.kind === 'paused')} />

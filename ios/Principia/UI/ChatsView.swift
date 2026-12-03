@@ -29,7 +29,8 @@ struct ChatsTab: View {
     }
 }
 
-/// New chat: the first message, to Claude directly or to one of the company's agents (the Mac's New conversation).
+/// New chat: the first message. To General by default: the main chat picks the business and the agent and starts the
+/// work there, so you never have to choose. Or to this business: Claude directly or one of its agents.
 struct NewChatSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -38,15 +39,29 @@ struct NewChatSheet: View {
     @State private var agentId: String?
     /// docs/CLOUD-CHATS.md: Claude runs on the person's cloud machine (kept going with the Mac closed)
     @AppStorage("newChatInCloud") private var inCloud = false
+    /// the last choice stays: General (true) or the business you are in
+    @AppStorage("newChatToGeneral") private var toGeneral = true
     @FocusState private var focused: Bool
-    private var cloudOffered: Bool { app.chats?.cloud == true && agentId == nil }
+    private var here: PhoneCompany? { app.me?.companies.first(where: { $0.id == app.companyId }) }
+    /// a business is open and General exists: both are offered
+    private var choosing: Bool { app.generalId != nil && here?.personal == false }
+    private var general: Bool { choosing ? toGeneral : here?.personal == true }
+    private var cloudOffered: Bool { app.chats?.cloud == true && (general || agentId == nil) }
 
-    private var team: [PhoneTeamMember] { app.chats?.team ?? [] }
+    private var team: [PhoneTeamMember] { general ? [] : (app.chats?.team ?? []) }
     private var sending: Bool { app.busy.contains("newChat") }
 
     var body: some View {
         NavigationStack {
             Form {
+                if choosing, let here {
+                    Picker("Ask", selection: $toGeneral) {
+                        Text("General").tag(true)
+                        Text(here.name).tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                }
                 if !team.isEmpty {
                     Picker("To", selection: $agentId) {
                         Text("Claude").tag(String?.none)
@@ -68,7 +83,7 @@ struct NewChatSheet: View {
                         .lineLimit(4...12)
                         .focused($focused)
                 } footer: {
-                    Text(agentId != nil ? "Goes into their chat on your Mac." : cloudOffered && inCloud ? "A new chat with Claude in your cloud. It keeps going with your Mac closed." : "A new chat with Claude on your Mac.")
+                    Text(general ? "General finds the right business and agent and starts the work there\(cloudOffered && inCloud ? ", from your cloud" : ""). Ask about any of them." : agentId != nil ? "Goes into their chat on your Mac." : cloudOffered && inCloud ? "A new chat with Claude in your cloud. It keeps going with your Mac closed." : "A new chat with Claude on your Mac.")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -79,7 +94,7 @@ struct NewChatSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Send", systemImage: "arrow.up") {
-                        Task { if await app.newChat(text, agentId: agentId, cloud: cloudOffered && inCloud) { dismiss() } }
+                        Task { if await app.newChat(text, agentId: general ? nil : agentId, cloud: cloudOffered && inCloud, general: general) { dismiss() } }
                     }
                     .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
