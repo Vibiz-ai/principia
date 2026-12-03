@@ -358,21 +358,22 @@ button.team5-dep__name:hover { color: var(--accent-hover); }
 .side-chats__filter.is-on { color: var(--text-primary); border-color: var(--border-strong); background: var(--surface-2); }
 .side-chats__n { color: var(--status-running); font-size: 10.5px; }
 .side-chats__rows { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 6px 10px; }
+.side-menu-chats__rows { display: flex; flex-direction: column; padding: 0 6px; }
 .side-chats__more { display: block; width: 100%; padding: 4px 8px 8px 48px; border: 0; background: none; text-align: left; font-size: var(--text-xs); color: var(--text-tertiary); }
 .side-chats__more:hover { color: var(--text-primary); }
 .side-chats__empty { padding: 14px 8px; font-size: var(--text-sm); color: var(--text-tertiary); line-height: 1.45; }
-.side-chats .chats5-paused { margin: 0 8px 8px; }
-.side-chats .chats5-row { position: relative; align-items: center; gap: 9px; padding: 7px 8px; border: 0; border-radius: var(--radius-md); }
-.side-chats .chats5-row:hover { background: var(--sidebar-hover, var(--row-hover)); }
-.side-chats .chats5-row.is-selected { background: var(--row-selected); }
-.side-chats .chats5-row:focus-visible { outline: none; box-shadow: var(--focus); }
-.side-chats .chats5-row__face { width: 30px; height: 30px; }
-.side-chats .chats5-row__face--bust { border: 0; }
-.side-chats .chats5-row__top { font-size: var(--text-sm); min-width: 0; }
+:is(.side-chats, .side-menu-chats) .chats5-paused { margin: 0 8px 8px; }
+:is(.side-chats, .side-menu-chats) .chats5-row { position: relative; align-items: center; gap: 9px; padding: 7px 8px; border: 0; border-radius: var(--radius-md); }
+:is(.side-chats, .side-menu-chats) .chats5-row:hover { background: var(--sidebar-hover, var(--row-hover)); }
+:is(.side-chats, .side-menu-chats) .chats5-row.is-selected { background: var(--row-selected); }
+:is(.side-chats, .side-menu-chats) .chats5-row:focus-visible { outline: none; box-shadow: var(--focus); }
+:is(.side-chats, .side-menu-chats) .chats5-row__face { width: 30px; height: 30px; }
+:is(.side-chats, .side-menu-chats) .chats5-row__face--bust { border: 0; }
+:is(.side-chats, .side-menu-chats) .chats5-row__top { font-size: var(--text-sm); min-width: 0; }
 .chats5-row__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chats5-row__role { flex: 0 1 auto; min-width: 0; font-weight: 400; font-size: var(--text-xs); color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.side-chats .chats5-row__age { flex: none; }
-.side-chats .chats5-row__last { margin-top: 1px; }
+:is(.side-chats, .side-menu-chats) .chats5-row__age { flex: none; }
+:is(.side-chats, .side-menu-chats) .chats5-row__last { margin-top: 1px; }
 .chats5-row__last.is-needs { color: var(--accent); }
 .chats5-row.is-unread .chats5-row__name, .chats5-row.is-unread .chats5-row__last { color: var(--text-primary); }
 .chats5-row__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-primary); }
@@ -385,8 +386,8 @@ button.team5-dep__name:hover { color: var(--accent-hover); }
 .chats5-state.is-bad { color: var(--status-failed); }
 .chats5-state.is-good .chats5-state__mark { color: var(--status-success); }
 .chats5-state.is-quiet { color: var(--text-tertiary); }
-.side-chats .co-tagged { display: flex; align-items: center; gap: 4px; }
-.side-chats .co-tagged__body { flex: 1; min-width: 0; }
+:is(.side-chats, .side-menu-chats) .co-tagged { display: flex; align-items: center; gap: 4px; }
+:is(.side-chats, .side-menu-chats) .co-tagged__body { flex: 1; min-width: 0; }
 
 /* the chat or its terminal inside a conversation */
 .chat-surface__term { position: absolute; inset: 0; display: flex; flex-direction: column; }

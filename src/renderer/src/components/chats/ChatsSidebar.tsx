@@ -298,3 +298,42 @@ export function ChatsSidebar({ onBack }: { onBack: () => void }): React.JSX.Elem
     </div>
   )
 }
+
+/** How many chats the menu lists before "All chats →". */
+export const MENU_CHATS_MAX = 12
+
+/**
+ * The menu's own Chats list (founder: "after it finishes we don't show it"): every open chat of the scope, newest
+ * activity first, the same rows as the Chats list, so a chat that just answered stays one click away without opening
+ * Chats. Tasks stay on the Board; nothing here when there are no chats.
+ */
+export function MenuChats({ onOpen }: { onOpen: (key: string) => void }): React.JSX.Element | null {
+  useTick()
+  const view = useStore((s) => s.view)
+  const { scope, chips } = useScope()
+  const rows = useChatRows(scope)
+  const closedChats = useStore((s) => s.closedChats)
+  const picked = view.name === 'chats' ? view.chat : undefined
+  const open = splitClosed(rows, closedChats, picked)
+    .open.filter((r) => r.kind !== 'task')
+    .sort((a, b) => lastActivity(b).localeCompare(lastActivity(a)))
+  if (open.length === 0) return null
+  const shown = open.slice(0, MENU_CHATS_MAX)
+  return (
+    <section className="side-sec side-menu-chats" aria-label="Chats">
+      <div className="sidebar__section">
+        <span>Chats</span>
+      </div>
+      <div className="side-menu-chats__rows" role="listbox" aria-label="Your chats">
+        {shown.map((r) => (
+          <CompanyTagged key={r.key} companyId={r.companyId} chips={chips}>
+            <ChatRow row={r} selected={picked === r.key} onPick={(key) => onOpen(key ?? r.key)} onClose={() => closeChat(r.key, { at: lastActivity(r), rank: rowRank(r) })} />
+          </CompanyTagged>
+        ))}
+      </div>
+      <button type="button" className="cx-side-all" onClick={() => void navigate({ name: 'chats', filter: 'all' })}>
+        {open.length > shown.length ? `All chats (${open.length - shown.length} more) →` : 'All chats →'}
+      </button>
+    </section>
+  )
+}

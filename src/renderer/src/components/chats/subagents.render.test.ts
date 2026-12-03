@@ -84,18 +84,21 @@ beforeAll(async () => {
 })
 
 describe('the sidebar menu: Recent and LIVE', () => {
-  it('Recent: newest activity first; the conversation with working tasks says so; an unread result says which', async () => {
+  it('Chats: every open chat, newest activity first; the conversation with working tasks says so; an unread result says which', async () => {
     const store = await import('../../state/store')
     store.setState({ view: { name: 'home' } })
     const { Sidebar } = await import('../../shell/Sidebar')
     const html = renderToStaticMarkup(createElement(Sidebar))
     const recent = html.slice(html.indexOf('aria-label="Chats"'), html.indexOf('aria-label="Live"'))
-    const order = [...recent.matchAll(/data-title="([^"]+)"/g)].map((m) => m[1])
-    expect([...order].sort()).toEqual(['Newsletter ideas', 'Pricing page', 'Spring launch'])
+    // every open chat, not only conversations: the plain Claude chat (Junia) and the session stay after they answer
+    const order = [...recent.matchAll(/class="chats5-row__name">([^<]+)</g)].map((m) => m[1])
+    expect(order).toContain('Junia')
+    expect(order).toContain('VO-15 · Check why maria’s posts went out')
+    expect(order.filter((t) => ['Newsletter ideas', 'Pricing page', 'Spring launch'].includes(t!))).toEqual(['Newsletter ideas', 'Pricing page', 'Spring launch'])
     expect(order[0]).toBe('Newsletter ideas')
     expect(recent).toMatch(/data-title="Spring launch" data-work="2 tasks working"/)
     expect(recent).toMatch(/data-title="Pricing page" data-work="VO-16 finished · unread"/)
-    expect(recent).toMatch(/cx-recent__row[^"]*is-unread[^"]*" data-chatux="recent-row" data-title="Pricing page"/)
+    expect(recent).toMatch(/data-title="Pricing page" data-work="VO-16 finished · unread" class="chats5-row[^"]*is-unread/)
   })
   it('LIVE: the conversation as one row ("Julia · 2 tasks working · …"), the orphan task as its own row', async () => {
     const { Sidebar } = await import('../../shell/Sidebar')
