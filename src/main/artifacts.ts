@@ -1,7 +1,13 @@
-/** Artifacts indexer (CONTRACT §7): chokidar watch on <userData>/artifacts + full rescans. */
+/**
+ * Artifacts indexer (CONTRACT §7): one native recursive fs.watch on <userData>/artifacts + full rescans.
+ *
+ * Not chokidar: v4+ has no fsevents, so it opens one fs.watch per directory. On macOS libuv rebuilds a single shared
+ * FSEvents stream on the main thread for every watcher added or closed, so a few thousand artifact folders pinned the
+ * main process at 100% CPU, froze the window, grew memory without bound and ran the process out of file descriptors
+ * (EMFILE for every other watcher). One recursive watch is one FSEvents stream, whatever the tree size.
+ */
 import fs from 'node:fs'
 import path from 'node:path'
-import { watch, type FSWatcher } from 'chokidar'
 import type { Artifact, Id } from '../shared/types'
 import { ownerOfArtifactDir } from '../shared/ids'
 import type { Store } from './db/store'
@@ -10,6 +16,8 @@ import { isInside } from './pathGuard'
 
 const MAX_DEPTH = 8
 const MAX_FILES_PER_SCAN = 20000
+/** A path is handled once no event has named it for this long (stands in for chokidar's awaitWriteFinish). */
+const SETTLE_MS = 300
 
 export interface IndexerEvents {
   added(a: Artifact): void
@@ -17,7 +25,8 @@ export interface IndexerEvents {
 }
 
 export class ArtifactIndexer {
-  private watcher: FSWatcher | null = null
+  private watcher: fs.FSWatcher | null = null
+  private pending = new Map<string, NodeJS.Timeout>()
   constructor(
     private root: string,
     private store: Store,
@@ -106,25 +115,57 @@ export class ArtifactIndexer {
 
   start(): void {
     if (this.watcher) return
-    this.watcher = watch(this.root, {
-      ignoreInitial: true,
-      depth: MAX_DEPTH,
-      ignored: (p: string) => isIgnoredRel(path.relative(this.root, p)),
-      awaitWriteFinish: { stabilityThreshold: 300, pollInterval: 100 }
-    })
-    this.watcher.on('add', (p) => this.indexFile(p))
-    this.watcher.on('change', (p) => this.indexFile(p))
-    this.watcher.on('unlink', (p) => this.removeFile(p))
-    this.watcher.on('unlinkDir', (d) => {
-      for (const a of this.store.artifactsUnder(d)) this.removeFile(a.path)
-    })
+    try {
+      this.watcher = fs.watch(this.root, { recursive: true, persistent: false }, (_ev, name) => {
+        if (typeof name === 'string' && name) this.onEvent(path.join(this.root, name))
+      })
+    } catch {
+      this.watcher = null // root missing or watch unavailable -> rescans on run end still keep the index right
+      return
+    }
     this.watcher.on('error', () => {
-      /* EMFILE etc. -> rescans on run end still keep the index right */
+      // keep the app up; rescans on run end, session exit and boot still keep the index right
+      this.watcher?.close()
+      this.watcher = null
     })
   }
 
+  /** Raw event entry point (tests inject events here). Debounced per path, then reconciled against the disk. */
+  onEvent(abs: string): void {
+    const rel = path.relative(this.root, abs)
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || isIgnoredRel(rel)) return
+    if (rel.split(path.sep).length > MAX_DEPTH + 1) return
+    const prev = this.pending.get(abs)
+    if (prev) clearTimeout(prev)
+    const t = setTimeout(() => {
+      this.pending.delete(abs)
+      this.settle(abs)
+    }, SETTLE_MS)
+    t.unref?.()
+    this.pending.set(abs, t)
+  }
+
+  /** Brings the index in line with what is at `abs` now: a file is (re)indexed, a vanished file or folder is dropped. */
+  settle(abs: string): void {
+    let st: fs.Stats | null
+    try {
+      st = fs.statSync(abs)
+    } catch {
+      st = null
+    }
+    if (st?.isFile()) {
+      this.indexFile(abs)
+    } else if (!st) {
+      this.removeFile(abs)
+      for (const a of this.store.artifactsUnder(abs)) this.removeFile(a.path)
+    }
+    // a directory event: its files send their own events
+  }
+
   async stop(): Promise<void> {
-    await this.watcher?.close()
+    this.watcher?.close()
     this.watcher = null
+    for (const t of this.pending.values()) clearTimeout(t)
+    this.pending.clear()
   }
 }
