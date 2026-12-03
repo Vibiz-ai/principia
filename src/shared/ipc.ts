@@ -527,8 +527,8 @@ export interface InvokeMap extends PlansInvokeMap, ChatInvokeMap, RemoteInvokeMa
   'history:list': [HistoryListQuery | V, HistoryListResult]
   'history:get': [{ id: string }, ClaudeTranscript]
   // the sidebar's Search: words inside your Claude sessions (main/history/search.ts)
-  'history:search': [{ query: string; limit?: number }, import('./authoring').SessionSearchResult]
-  'history:resume': [{ id: string; profileId?: Id; cols: number; rows: number } & CompanyFilter, Session] // companyId: for a folder no repo owns
+  'history:search': [{ query: string; limit?: number; companyId?: Id }, import('./authoring').SessionSearchResult]
+  'history:resume': [{ id: string; engine?: 'claude' | 'codex'; profileId?: Id; cols: number; rows: number } & CompanyFilter, Session] // companyId: for a folder no repo owns
   // USAGE.md: the Usage page and the portfolio Activity canvas
   'usage:summary': [{ range: UsageRange; companyId?: Id }, UsageSummary]
   'usage:disk': [{ fresh?: boolean } | V, DiskUsage]

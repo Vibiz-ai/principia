@@ -22,7 +22,10 @@ import { useTaskChannels } from '../../state/conversations'
 import { pausedChatsLine } from '../../state/desk'
 import { PRIMARY, viewFor } from '../../lib/nav'
 import { CHATS_FILTERS, ChatRow, filterRows, lastChat, rowRank, splitClosed, useChatRows, type ChatRowModel } from './ChatList'
-import { openSessionSearch } from '../../shell/SessionSearch'
+import { Marked, openHit, openSessionSearch } from '../../shell/SessionSearch'
+import type { SessionHit } from '@shared/authoring'
+import { hive } from '../../lib/hive'
+import { age } from '../../lib/time'
 
 /** The project (repository) a chat runs in, or null for a chat with no folder. */
 export function projectOf(r: ChatRowModel): string | null {
@@ -55,6 +58,42 @@ export function groupByProject(rows: readonly ChatRowModel[]): ({ kind: 'row'; r
   return out
 }
 
+/**
+ * Filter chats also looks inside the Claude and Codex sessions run in this business's folders (all of them under All
+ * companies): debounced 250 ms, newest answer only. Empty while the query is under 2 characters.
+ */
+export function useSessionHits(query: string, companyId: string | null): { hits: SessionHit[]; busy: boolean } {
+  const [hits, setHits] = useState<SessionHit[]>([])
+  const [busy, setBusy] = useState(false)
+  const seq = useRef(0)
+  useEffect(() => {
+    const q = query.trim()
+    const n = ++seq.current
+    if (q.length < 2) {
+      setHits([])
+      setBusy(false)
+      return
+    }
+    setBusy(true)
+    const t = setTimeout(() => {
+      hive.history.search({ query: q, limit: 20, ...(companyId ? { companyId } : {}) }).then(
+        (r) => {
+          if (n !== seq.current) return
+          setHits(r.hits)
+          setBusy(false)
+        },
+        () => {
+          if (n !== seq.current) return
+          setHits([])
+          setBusy(false)
+        }
+      )
+    }, 250)
+    return () => clearTimeout(t)
+  }, [query, companyId])
+  return { hits, busy }
+}
+
 export function ChatsSidebar({ onBack }: { onBack: () => void }): React.JSX.Element {
   useTick()
   const view = useStore((s) => s.view)
@@ -70,6 +109,8 @@ export function ChatsSidebar({ onBack }: { onBack: () => void }): React.JSX.Elem
   // PR-59: closed chats are off the list; a search and Live only still reach them (it would be wrong to say nothing is live)
   const split = splitClosed(rows, closedChats, picked)
   const searching = !!query.trim()
+  const found = useSessionHits(query, scope ?? null)
+  const words = query.toLowerCase().split(/\s+/).filter((w) => w.length >= 2)
   const shown = filterRows(searching || filter === 'live' ? rows : split.open, filter, query)
   // the open conversation: the one picked, else the one ChatsView opened (the last one, else the first row)
   const remembered = lastChat(scope)
@@ -145,7 +186,7 @@ export function ChatsSidebar({ onBack }: { onBack: () => void }): React.JSX.Elem
           ))}
         </nav>
       </div>
-      <button type="button" className="side-search side-search--top" onClick={openSessionSearch} title="Search everything you and Claude said in your sessions (⇧⌘F)">
+      <button type="button" className="side-search side-search--top" onClick={openSessionSearch} title="Search everything you, Claude and Codex said in your sessions (⇧⌘F)">
         <Icon name="search" size={14} />
         <span className="side-search__text">Search</span>
         <Kbd>⇧⌘F</Kbd>
@@ -204,10 +245,10 @@ export function ChatsSidebar({ onBack }: { onBack: () => void }): React.JSX.Elem
           }
         }}
       >
-        {shown.length === 0 && (
+        {shown.length === 0 && !(searching && (found.hits.length || found.busy)) && (
           <div className="side-chats__empty">
             {query
-              ? `No chat matches “${query}”.`
+              ? `Nothing matches “${query}” in these chats or in your Claude and Codex sessions${company ? ` in ${company.name}` : ''}.`
               : filter === 'live'
                 ? `Nothing is live in ${where} right now. Every conversation is under All.`
                 : split.closed.length
@@ -218,6 +259,25 @@ export function ChatsSidebar({ onBack }: { onBack: () => void }): React.JSX.Elem
           </div>
         )}
         {list(recent)}
+        {searching && (found.hits.length > 0 || found.busy) && (
+          <div role="group" aria-label="In Claude and Codex sessions" data-group="sessions" className="side-chats__sessions">
+            <div className="side-chats__label">
+              In Claude &amp; Codex sessions{found.busy ? ' · searching…' : ''}
+            </div>
+            {found.hits.map((h) => (
+              <button type="button" key={`${h.engine ?? 'claude'}:${h.id}`} className="sess-hit sess-hit--side" title={h.cwd ?? undefined} onClick={() => openHit(h)}>
+                <span className="sess-hit__l1">
+                  <span className="sess-hit__title">{h.title}</span>
+                  <span className="sess-hit__meta">{age(h.at)}</span>
+                </span>
+                <span className="sess-hit__snip">
+                  <span className="sess-hit__who">{h.role === 'you' ? 'You' : h.engine === 'codex' ? 'Codex' : 'Claude'}</span>
+                  <Marked text={h.snippet} words={words} />
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
         {older.length > 0 && (
           <div role="group" aria-label="Older" data-group="older">
             <button type="button" className="side-chats__more" data-chatux="older-more" aria-expanded={showOlder} title={`Nothing new in ${OLDER_DAYS} days`} onClick={() => setShowOlder((x) => !x)}>

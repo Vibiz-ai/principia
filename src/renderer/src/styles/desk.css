@@ -417,3 +417,10 @@ button.live-banner__line:hover { text-decoration: underline; text-underline-offs
 .convo-panel__watch { display: block; margin-top: 4px; font-size: var(--text-xs); }
 .convo-panel__status--many .convo-panel__watch { text-align: inherit; }
 .home5__reviews { display: block; margin: 8px 0 0; font-size: var(--text-sm); }
+/* Filter chats › results inside Claude and Codex sessions (ChatsSidebar useSessionHits) */
+.side-chats__sessions { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border-subtle, rgba(255,255,255,.06)); }
+.side-chats__label { padding: 2px 8px 6px; font-size: var(--text-xs); color: var(--text-tertiary); text-transform: uppercase; letter-spacing: .04em; }
+.sess-hit--side { padding: 7px 8px; }
+.sess-hit--side:hover, .sess-hit--side:focus-visible { background: var(--sidebar-hover); outline: none; }
+.sess-hit--side .sess-hit__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess-hit--side .sess-hit__snip { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--text-xs); }

@@ -380,9 +380,13 @@ export const codexAdapter: Adapter = {
     }
   },
   interactive(req) {
+    // Search › a Codex session reopens it in a terminal pane (`codex resume <id>`; a chat pane resumes the thread in
+    // codexSession.ts, which skips these two words). Steps never resume (canResume false).
+    const resume = req.resumeId && /^[0-9a-fA-F-]{36}$/.test(req.resumeId) ? req.resumeId : null
     return {
-      agentSessionId: null,
+      agentSessionId: resume,
       args: [
+        ...(resume ? ['resume', resume] : []),
         // Keep Codex output in xterm's normal buffer so Hive retains scrollback.
         '--no-alt-screen',
         // Per-process context only: never modify the user's global Codex configuration.
@@ -394,7 +398,7 @@ export const codexAdapter: Adapter = {
         ...addDirArgs(req.addDirs, 'each'),
         ...model(req.profile, '-m'),
         ...extra(req.profile),
-        ...(req.initialPrompt?.trim() ? [positional(req.initialPrompt)] : [])
+        ...(!resume && req.initialPrompt?.trim() ? [positional(req.initialPrompt)] : [])
       ]
     }
   },
