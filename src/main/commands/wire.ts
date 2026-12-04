@@ -18,6 +18,7 @@ import { log } from '../log'
 import { PHONE_CHANNELS } from '../remote/api'
 import type { Reaper } from '../engine/reaper'
 import { businessIdByName } from './businessName'
+import { devOpener } from './devOpener'
 import { Approvals, cardDetail, type ApprovalView, type AskSink } from './approvals'
 import { askRootFor } from './askRoot'
 import { homedir } from 'node:os'
@@ -399,7 +400,8 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
         clearCookies: (companyId, filter) => b.host.extras(companyId, 'founder').cookies.clear(filter)
       }
     },
-    openExternal: (url) => shell.openExternal(url),
+    // QA: a dev build may log links instead of opening the founder's browser (devOpener.ts); packaged: always opens
+    openExternal: devOpener(process.env, app.isPackaged) ?? ((url) => shell.openExternal(url)),
     cloud: () => {
       const link = h.cloud?.link
       const linked = !!link?.linked

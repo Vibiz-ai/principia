@@ -1,6 +1,10 @@
 # Principia, CLI-first (one command layer)
 
-Status: approved design; the Foundation (§13.1), the CLI (§13.2), the Runtime (§13.3, minus the session daemon and Web Push) and the Business layer (§13.4, with approval pushes to the iPhone app) are built (see §13.1.1, §13.2.1, §13.3.1 and §13.4.1 for where each differs from the design and why). Branch `feat/cli-first`. This doc wins on the command layer; CONTRACT.md still
+Status: approved design; built on branch `feat/cli-first`: the Foundation (§13.1), the CLI (§13.2, the packaged
+app's `principia` included), the Runtime (§13.3, minus the session daemon and Web Push), the Business layer (§13.4,
+with approval pushes to the iPhone app), the Extras (§13.5) and the UI phase (§13.6), plus the founder-token decision
+(§3.3: every write from the founder's paired terminal waits for a tap). §13.1.1, §13.2.1, §13.3.1, §13.4.1, §13.5.1
+and §13.6.1 say where each differs from the design and why; **Not yet** (§13.7) lists what is left. This doc wins on the command layer; CONTRACT.md still
 wins on the IPC types it describes. If code and this doc disagree, fix one of them in the same commit.
 
 Principia is a business IDE: businesses with their own keys, memory, agents, board, Forum, Slack, connections, autopilot
@@ -211,6 +215,35 @@ person (§12.3).
   - addon missing (dev without rebuild): tokens still work, `principia status` shows `peerCheck: unavailable` and the
     log warns once. The packaged build must have it (acceptance §13.1).
 
+**The founder-token decision (approved by the founder).** A process an agent starts through `screen -dm`, `tmux new
+-d`, `script`, or `osascript` → Terminal.app gets a fresh terminal outside every owner's tree and looks exactly like
+the founder typing (QA pass 3 reproduced it with `screen -dmS x sh -c "… principia terminal send …"`). So the peer
+check cannot be the only guard for the founder's paired terminal token (founder/cli), whose file any process of the
+founder's user can read. It stays (it still stops direct reuse from inside a session's tree), and on top of it:
+
+- **Every write from a paired terminal waits for a one-tap card** on the Mac and the iPhone (the ask-first card
+  machinery, kind `terminal`; an irreversible command keeps its own kind and still needs `--yes`). The card's title
+  is the exact `principia …` line and its body is the whole request (every argument, up to 64 KB; a longer request
+  gets no card and is refused, nothing runs). Key values are never on a card (`keys set` shows its fields only). The
+  terminal waits up to 2 minutes for the tap (`--wait 0` returns at once with the approval id, exit 3). Reads stay
+  instant. Only `logout` and `app cli-devices untrust` skip the card: each only takes power away from that same
+  terminal. The window (founder/ui) and the phone (founder/phone) are unaffected. `approval approve` from a terminal
+  stays refused (approve on the Mac or the phone).
+- **Keys are names only for every caller**, the founder's terminal included: no command returns a value (a value
+  field in a keys answer is dropped by dispatch), `secrets:reveal` / `secrets:copy` are window-only. Browser cookie
+  values are shown in the window only.
+- **The founder token file is not readable through any command**: no command reads a file by path except `browser
+  upload` (business roots only, no hidden files, no key-like names: `*.token` included) and `sim install` (a `.app`
+  given to simctl, never read back).
+- **Trust this terminal for N minutes** (default off): `principia app cli-devices trust <minutes>` (1-60) is itself a
+  card the founder taps; it runs only as that approved card (the window and in-process callers cannot set it). While
+  it lasts, that one terminal's plain writes run without a card; irreversible commands, approvals, the trust command
+  itself and key values are never covered. It ends at its time, at `app cli-devices untrust`, at `logout` or a revoke
+  of that terminal, and when Principia restarts (kept in memory only).
+
+So from a `screen`/`tmux`/osascript process an agent can at most read with the founder's token; every write waits for
+the founder (tests: `qa-e2e-3.test.ts`, `fixer-e2e-3.test.ts`).
+
 Why a leaked token is close to useless: it works only on this Mac, only through the local socket, only from inside the
 owner's own process tree, only while the owner lives (12 h idle cap), only within its business, can never reach secret
 values (no command returns them, §11 keys), and every irreversible command still waits for the founder's click.
@@ -325,7 +358,9 @@ start-conversation`, `cloud run`) are counted **per business**:
 - The stream is `onEmit` in `src/main/ipc.ts` (the same events the UI gets, `EventMap`). `eventScope(event, payload)`
   maps each to a business (the Phone API's resolution: `askCompany`, session/run/task company) or `global`.
 - `principia watch [--business X] [--events a,b] [--json]` streams `{ at, event, companyId, payload }` lines the caller
-  may see (§4). Excluded: `pty:data`, `chat:ops` (use `terminal read` / `chat show`), `window:state`, `ui:command`,
+  may see (§4). A business agent also gets `command:done` lines: every finished write recorded for its business
+  (whichever door: a task created from the window, the CLI or another agent), with the command and the caller's kind,
+  never the args; tasks' `data:changed` names its business too. Excluded: `pty:data`, `chat:ops` (use `terminal read` / `chat show`), `window:state`, `ui:command`,
   `chime:play`, `activity:changed` (UI only). Payloads capped at 16 KiB each.
 - `principia wait --for done|needs-you|idle|approval (--chat <id> | --task <id> | --run <id> | --agent <id> |
   --approval <id>) [--timeout <s>]`, held server-side (≤ 3300 s), exit 7 on timeout with the current state:
@@ -590,7 +625,7 @@ U: `browser:bounds`, `browser:openShot`.
 | `spend summary [--range]` | `usage:summary` (filtered to the business) | A | B (General: G) | R |
 | `spend tokens [--range]` | `usage:tokens` | A | B | R |
 | `spend limits show` | NEW composite (§8.2) | A | B | R |
-| `spend limits set …` | NEW `settings:update` of `commandLimits` | H | F | W, undo |
+| `spend limits set [--depth] [--concurrency] [--spend-usd-per-day] [--reset] [--business]` | composite: the `commandLimits` settings row (defaults, or one business's own) | H | F | W, undo |
 | `spend disk` / `cleanup list` | `usage:disk` / `usage:cleanupList` | H | F | R |
 | `spend cleanup run` | `usage:cleanup` | H | F | X delete |
 
@@ -699,6 +734,7 @@ The `forum` shim stays as an alias: `forum <args>` → `principia forum <args>`.
 | `app update state|check|restart` | `updates:state`, `updates:check`, `updates:restart` | H | F | R / W / W |
 | `app linear status` | `linear:status` | H | F | R |
 | `open-url <url>` | NEW (extras §12.5; founder: `app:openExternal`) | A | B | W |
+| `app cli-devices trust <minutes>` / `untrust` | composite (§3.3: the trust window, only through a tapped card) | H | F | W |
 | `agent-context`, `watch`, `wait`, `request show`, `skills list|get`, `mcp`, `login`, `logout`, `version` | CLI/composite | A (login/logout: H) | — | R |
 | `serve`, `serve service install|status|uninstall` (CLI-local, §13.3.1), `serve restore status|pause|resume`, `daemon status`, `backup list|create|verify|restore` | runtime §13.3 | H | F | R/W (restore: X delete) |
 
@@ -839,12 +875,13 @@ Differences from the design above, each on purpose:
 - **Composites built now:** `approval list|show|approve|deny`, `activity list|show|undo`, `request show`,
   `spend limits show`, `agent-context`. Not yet (CLI phase and later): `business show`, `chat result`, `search tasks`,
   the merged `search`, `wait`, `watch`, `terminal read|send|wait`, the browser tool ops, `slack draft|post` tools,
-  `workflow schema`, `forum ask|mention|…` tools, `spend limits set`.
+  `workflow schema`, `forum ask|mention|…` tools, `spend limits set` (all built in later phases; the last of them,
+  `terminal wait|close`, `agent show`, the merged `search <q>` and `spend limits set`, in the final fix run).
 - **Undo** exists for: business pause/archive/autopilot/playbook on+pause, agent pause/resume, schedule enable, Slack
   trigger enable, memory pause, cloud pause (+ per business), task update (previous fields), settings (previous
   values). Others record no undo.
 - **Limits settings** are read from the `settings` row `commandLimits` (JSON) directly; there is no Settings UI or
-  `spend limits set` yet. A `money` approval past the spend cap, once approved, allows one more cap for that UTC day.
+  `spend limits set` yet (built later: founder-only, with undo). A `money` approval past the spend cap, once approved, allows one more cap for that UTC day.
 - **peercred packaging:** the addon is not in the asar: `electron-builder.yml` copies it to
   `Contents/Resources/native/peercred.node` (`extraResources`), built by `npm run build:peercred` (also at the end of
   `postinstall`; a failed build leaves `peerCheck: unavailable`, tokens still work). It is plain N-API, so the same
@@ -1013,7 +1050,10 @@ Acceptance:
   business by id and by name exit 1; `keys set` exit 5; `task work remove` exit 3 with the card on the Mac; `wait`
   exit 7, then after Deny exit 8; General filed a task in another business by name, read headlines, listed chats and
   searched; `principia mcp` listed 178 tools and a `tools/call` worked; `watch` streamed `data:changed` to General; no
-  `pct_` in the session's `ps -ww` argv. Not run: the packaged `npm run dist` (acceptance 11).
+  `pct_` in the session's `ps -ww` argv.
+- **Acceptance 11 passes.** `npm run pack:dir` (unsigned, the same electron-builder config as `npm run dist`) gives
+  `release/mac-arm64/Principia.app` with `Contents/Resources/bin/principia` (and `Contents/Resources/native/
+  peercred.node`); `principia --help` runs from it and prints the nouns at commands 1.5.
 
 ### 13.3 Runtime
 
@@ -1251,12 +1291,14 @@ every business) are added in `DDL_COMMANDS`; new columns (`cmd_tokens.label`, `c
   included (QA pass 2 used it from a fresh pty made with `script`; a Keychain item would not help, since the agent
   can run the same signed launcher). So the token alone never decides what only the founder may decide
   (`src/shared/commands/presence.ts`, dispatch step 9): `approval approve` from a paired terminal is refused
-  (`forbidden`, approve on the Mac or the phone), and every founder-only write (`keys set`, `app cli-devices approve`,
+  (`forbidden`, approve on the Mac or the phone), and (since the founder-token decision, §3.3: every write, not only
+  the founder-only ones) every write (`keys set`, `task create`, `terminal send`, `app cli-devices approve`,
   `app settings set`, …) and every irreversible command with `--yes` becomes a card of kind `terminal` (or the
   command's own kind) that the founder confirms on the Mac or the phone; the terminal waits up to 2 minutes for the
   tap (`--wait 0` returns at once). The request stays in memory only (a key's value never reaches `cmd_approvals`), so
-  a card left over from before a restart does not run. Reads, `logout`, `approval deny`, `app cli-devices deny|
-  revoke`, `backup create`, `app update check` and the sign-in cancel run at once. A launcher written by a dev or QA
+  a card left over from before a restart does not run. Reads, `logout` and `app cli-devices untrust` run at once (until
+  the founder-token decision `approval deny`, `app cli-devices deny|revoke`, `backup create`, `app update check` and
+  the sign-in cancel did too; they now wait for the tap like every other write). A launcher written by a dev or QA
   instance pins `HIVE_USER_DATA` together with its socket, so its `principia login` never writes the installed app's
   token file. `app cli install|uninstall [--dir]` replaces the Settings button for now and never replaces a file that
   is not its own link (a link counts as its own only when it points at a Principia launcher, `…/Contents/Resources/
@@ -1289,6 +1331,39 @@ Acceptance:
 2. `open-url ftp://x` is refused; a 4th agent `open-url` in a minute is rate limited.
 3. `artifact share` from an agent waits for approval; without a linked cloud it fails with `cloud_not_linked`.
 4. `sim list --json` lists simulators (or a clear error when Xcode is missing); `sim screenshot` writes an artifact.
+
+#### 13.5.1 Extras as built (where reality differs, and why)
+
+- **One copy.** The browser ops are the principia-browser MCP tools as commands (`nouns/extras.ts` → composite
+  `browser.op` → the company browser's tool runner); `browser cookies list|set|clear`, `pdf`, `device`, `eval`,
+  `upload`, `download` are new ops on the same runner. Every op acts on the caller's own tabs (its chat, task or run);
+  the founder picks with `--scope` (default `founder`); General has its own browser, never a business's.
+- **Safety as built.** `file:` and Principia's own origins are blocked in the company browser; downloads that can run
+  programs (`.sh`, `.dmg`, `.pkg`, `.app`…) are refused for agents (the founder downloads them in the panel);
+  `upload` takes only real files under the business's artifacts, folder or projects, no hidden ones and no key-like
+  names; cookie values are window-only (agents, General and terminals get names, domains and sizes; `--values`
+  is forbidden there); `cookies clear` is ask-first (`delete`). `open-url` opens only http(s), at most 3 a minute per
+  agent token, each one in the activity log. `artifact share` checks for a linked cloud before any card
+  (`cloud_not_linked`), then is ask-first (`public_post`). The simulator runs through `xcrun simctl` only;
+  screenshots and recordings land in the caller's artifacts.
+- **QA (this pass).** A built, isolated instance (temp `HIVE_USER_DATA`, `HIVE_DEV_FOUNDER_CLI=1`, fakes first on
+  PATH for `claude`, `codex`, `xcrun` and `open`, a QA login shell so the login PATH cannot put the real tools back,
+  and the new dev-only `HIVE_DEV_OPEN_URL_LOG` so `open-url` logs links instead of opening the founder's browser;
+  never honoured in a packaged app) was driven with Playwright and the real `principia` CLI, from an Acme shell
+  session and from the founder's paired terminal (with a tapped trust window) and the window's command door, against a
+  local test site. Passed: navigate / snapshot / eval / cookies list (names only; `--values` forbidden for the agent
+  and the terminal, shown in the window) / cookies set / cookies clear (a `delete` card; denied: nothing removed;
+  approved from the terminal with `--yes`: removed) / download (into artifacts; `tool.sh` refused) / pdf / device +
+  reset / screenshot / upload (only the file input, only the business's artifact; the founder token and `/etc/hosts`
+  refused) / `file:` navigation refused; open-url ×3 logged, the 4th `rate_limited`, `file:` forbidden; artifact
+  shares `[]`, share `cloud_not_linked` before any card; sim list / boot (Simulator shown through the fake `open`) /
+  install / launch / open-url / screenshot (artifact) / record start + stop (artifact) / logs / shutdown. Nothing
+  failed in the product. One harness lesson: a driver that blocks its event loop (`spawnSync`) stalls Playwright's
+  debugger and with it every new tab Electron opens (Page.navigate "did not answer in 15 s"); the driver must call the
+  CLI asynchronously.
+- **Left as is:** `sim shutdown all` and `sim boot` act on the Mac's simulators, which are not per business (an agent
+  of one business can shut down a simulator another uses); `sim install` takes a `.app` path from anywhere (it is
+  only handed to simctl).
 
 ### 13.6 UI
 
@@ -1348,7 +1423,8 @@ What the window is now:
   a Mac card, which now has an Ask: below).
 - **The board's actions are commands.** Tasks' drops (assign, unpark, approve, move) and the task details' status,
   priority, repository, agent and Start run through `cmd('task …')`, the same lines Copy as Command gives.
-- **The founder's terminal gets its cards.** A founder-only write or an irreversible `--yes` from a paired terminal
+- **The founder's terminal gets its cards.** A write (since §3.3's founder-token decision, every write) or an
+  irreversible `--yes` from a paired terminal
   (`activity undo`, `app settings set`, `business create`, `keys set`, …) waits for a Mac card. The card's Ask hangs on
   one "Terminal" root made for founder/cli (`askRoot.ts` AskRootCaller), so it is in Needs you, ⌘J, the status bar
   and on the phone, and Approve runs the waiting command.
@@ -1380,6 +1456,18 @@ Where it differs from §13.6, and why:
    Activity listed the window's writes as founder/ui; `task show`, `worktree list` and `activity list` run from the
    paired terminal did the same reads. A `business create` from the paired terminal waits for a Mac card, by design
    (§12.4); that card is in Needs you and can be approved (it had no Ask before this fix).
+
+### 13.7 Not yet
+
+Honest list of what this branch does not do (larger items, not part of the final fix run):
+
+- **The session daemon** (§13.3): sessions still live in the app's process; `principia serve` runs the layer without
+  a window, not a separate terminal daemon that survives app restarts.
+- **PWA Web Push** (§13.3): approval pushes go to the iPhone app only; the phone web app gets no push.
+- **Every view on `cmd()`** (§13.6.1 point 1): the remaining views still call the per-channel facade (which ends in
+  the same layer as founder/ui), unpaged.
+- **Sidebar sub-sections** (§13.6.1 point 3): Chats › Forum / Slack threads, Agents › live view, Projects › diffs / PRs
+  are not separate sidebar rows.
 
 ---
 
