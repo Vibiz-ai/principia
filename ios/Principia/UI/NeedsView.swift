@@ -57,6 +57,10 @@ struct AskCard: View {
                     .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.page.opacity(0.6), in: .rect(cornerRadius: 10))
             }
+            // an approval card's time policy: when it ends, and that nothing runs if nobody answers
+            if let a = ask.approval, let line = Words.expiry(a.expiresAt) {
+                Text(line).font(.footnote).foregroundStyle(Theme.faint)
+            }
             if !ask.options.isEmpty {
                 GlassEffectContainer(spacing: 8) {
                     FlowRow {

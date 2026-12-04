@@ -107,7 +107,31 @@ final class AppModel {
         }
         api.target = APITarget(mac: p.mac, site: p.site, token: p.token)
         PushManager.shared.mac = p.mac
+        connectPush()
         await loadMe()
+    }
+
+    /// Approval pushes (CLI-FIRST.md §13.4): the APNs token goes to the paired Mac, and the notification's Approve /
+    /// Deny answer through it. A tap opens Needs you.
+    func connectPush() {
+        let api = self.api
+        PushManager.shared.registration = MacPushRegistration(api: api)
+        PushManager.shared.onAction = { [weak self] action in
+            switch action {
+            case .open:
+                self?.tab = .needs
+            case .answer(let askId, let optionId):
+                do {
+                    try await api.answerAskById(askId, optionId: optionId)
+                    self?.say(optionId == "approve" ? "Approved" : "Denied")
+                } catch {
+                    self?.tab = .needs
+                    self?.fail(error)
+                }
+                await self?.refresh([.needs, .now])
+            }
+        }
+        Task { await PushManager.shared.reregister() }
     }
 
     /// A scanned, pasted or opened pairing link.
@@ -139,6 +163,7 @@ final class AppModel {
             paired = p
             api.target = APITarget(mac: p.mac, site: p.site, token: p.token)
             PushManager.shared.mac = p.mac
+            connectPush()
             await loadMe()
         } catch APIError.macGone {
             pairError = "Your Mac did not answer at \(PairLink.host(link.mac)). Is Phone still on there?"
@@ -254,6 +279,7 @@ final class AppModel {
         live = nil
         api.target = APITarget(mac: n.mac, site: n.site, token: n.token)
         PushManager.shared.mac = n.mac
+        connectPush()
         await loadMe()
         if phase == .main { say("Connected to your Mac at its new address") }
     }
@@ -816,6 +842,14 @@ enum Words {
         if sec < 3600 { return "\(max(1, Int((Double(sec) / 60).rounded())))m" }
         if sec < 86400 { return "\(Int((Double(sec) / 3600).rounded()))h" }
         return "\(Int((Double(sec) / 86400).rounded()))d"
+    }
+    /// an approval card's time policy (CLI-FIRST.md §5): "Expires in 24 min. If nobody answers, nothing is done."
+    static func expiry(_ s: String?, now: Date = Date()) -> String? {
+        guard let d = date(s) else { return nil }
+        let sec = Int(d.timeIntervalSince(now).rounded())
+        if sec <= 0 { return "Expired: nothing was done." }
+        let left = sec < 3600 ? "\(max(1, Int((Double(sec) / 60).rounded()))) min" : "\(Int((Double(sec) / 3600).rounded())) h"
+        return "Expires in \(left). If nobody answers, nothing is done."
     }
     /// "2 working · 1 needs you", "Paused", "Quiet right now"
     static func headline(working: Int, needs: Int, paused: Bool) -> String {

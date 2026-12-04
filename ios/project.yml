@@ -59,6 +59,11 @@ targets:
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
         GENERATE_INFOPLIST_FILE: NO
+      configs:
+        # approval pushes (CLI-FIRST.md §13.4): the APNs entitlement in Release (TestFlight, the paid team) only, so a
+        # Debug build on a free personal team still signs
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Principia/Principia.entitlements
   PrincipiaTests:
     type: bundle.unit-test
     platform: iOS
