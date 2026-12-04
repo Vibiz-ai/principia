@@ -199,16 +199,47 @@ export class CommandLayer {
     const base = byChannel(channel)
     const spec = base ? effectiveSpec(base, req) : null
     const write = !!spec && spec.risk !== 'read'
-    const ctx: CallContext = { caller: FOUNDER_UI, command: spec ? pathKey(spec.path) : channel, requestId: null, depth: 0, tokenId: null, ownerId: null, auditId: null }
+    const command = spec ? pathKey(spec.path) : channel
+    const ctx: CallContext = { caller: FOUNDER_UI, command, requestId: null, depth: 0, tokenId: null, ownerId: null, auditId: null }
     if (!write) return runInCall(ctx, run)
+    // the same steps call() takes for the founder (§13.6): scope (the founder's is the business the request names),
+    // a request id recorded like the CLI's (`request show <id>`), the audit row with its undo. Not paged: the window's
+    // own lists are whole.
     const t0 = this.now()
+    const requestId = newRequestId()
+    ctx.requestId = requestId
+    let companyId: string | null | undefined
+    try {
+      companyId = checkScope(spec, FOUNDER_UI, req, this.d.scopeHost, (s) => {
+        const ch = channelOf(s)
+        return ch ? this.d.takesCompany(ch) : null
+      }).companyId ?? undefined
+    } catch {
+      companyId = undefined
+    }
+    const meta: CallMeta = { command, requestId, caller: callerLabel(FOUNDER_UI), schema: COMMAND_SCHEMA_STRING }
+    const record = (status: 'done' | 'failed', r: CallResult): void => {
+      try {
+        this.d.requests.finish('founder', requestId, status, r)
+      } catch (e) {
+        this.d.log?.warn('commands: request record failed', { e: String(e) })
+      }
+    }
+    try {
+      this.d.requests.begin('founder', requestId, command, argsHash(command, req), FOUNDER_UI.personId)
+    } catch (e) {
+      this.d.log?.warn('commands: request record failed', { e: String(e) })
+    }
     const before = await this.undoBefore(spec, req)
     try {
       const result = await runInCall(ctx, run)
-      this.safeAudit({ caller: FOUNDER_UI, spec, channel, req, outcome: 'ok', t0, undo: this.undoOf(spec, req, before) })
+      this.safeAudit({ caller: FOUNDER_UI, spec, channel, req, outcome: 'ok', t0, requestId, companyId, undo: this.undoOf(spec, req, before) })
+      record('done', { ok: true, result: result === undefined ? null : result, meta } as CallResult)
       return result
     } catch (e) {
-      this.safeAudit({ caller: FOUNDER_UI, spec, channel, req, outcome: 'error', errorCode: HiveError.from(e).code, t0 })
+      const err = HiveError.from(e)
+      this.safeAudit({ caller: FOUNDER_UI, spec, channel, req, outcome: 'error', errorCode: err.code, t0, requestId, companyId })
+      record('failed', { ok: false, error: { code: err.code, message: err.message }, meta } as CallResult)
       throw e
     }
   }

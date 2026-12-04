@@ -19,6 +19,7 @@ import { PHONE_CHANNELS } from '../remote/api'
 import type { Reaper } from '../engine/reaper'
 import { Approvals, cardDetail, type ApprovalView, type AskSink } from './approvals'
 import { askRootFor } from './askRoot'
+import { homedir } from 'node:os'
 import { makeAgentRoutes } from './agentRoutes'
 import { inAuthorCompany } from '../author/wire'
 import { Audit } from './audit'
@@ -83,6 +84,7 @@ function askSink(h: Hive): AskSink {
           rootOfSession: (id) => live.rootOfSession(id),
           rootOfStep: (id) => live.rootOfStep(id),
           getSession: (id) => h.store.getSession(id),
+          getAgent: (id) => live.getAgent(id),
           insertAgent: (n) => {
             const made = live.insertAgent(n)
             h.onLiveEvent({ type: 'agent.updated', agent: made })
@@ -90,7 +92,9 @@ function askSink(h: Hive): AskSink {
           }
         },
         sessionId,
-        stepId
+        stepId,
+        // the founder's paired terminal has no session: its cards hang on one "Terminal" root (askRoot.ts)
+        c.kind === 'founder' ? { key: `founder/${c.via}`, title: c.via === 'cli' ? 'Terminal' : `Founder (${c.via})`, cwd: homedir() } : undefined
       )
       if (!root) return null
       const ask: Ask = {

@@ -6,7 +6,7 @@
  * reproductions are in the comments.
  */
 import { describe, expect, it } from 'vitest'
-import { askRootFor, type AskRootDeps } from '../askRoot'
+import { askRootFor, resetCallerRoots, type AskRootDeps } from '../askRoot'
 import { Reaper, type ProcessTable, type ProcRow } from '../../engine/reaper'
 import { makePeerCheck } from '../peer'
 import type { TokenInfo } from '../tokens'
@@ -31,8 +31,21 @@ describe('§12.4 / 13.4.1: a paired terminal\'s confirm card reaches Needs you o
     getSession: () => null,
     insertAgent: (a: AgentNode) => a
   }
-  it.fails('a card with no session and no step (founder/cli) still gets a root for its Ask', () => {
-    expect(askRootFor(deps, null, null)).not.toBeNull()
+  // fixed: the founder's terminal gets one "Terminal" root (askRoot.ts AskRootCaller), reused for every card
+  it('a card with no session and no step (founder/cli) still gets a root for its Ask', () => {
+    resetCallerRoots()
+    const made: AgentNode[] = []
+    const d: AskRootDeps = { ...deps, insertAgent: (a) => (made.push(a), a), getAgent: (id) => made.find((a) => a.id === id) ?? null }
+    const terminal = { key: 'founder/cli', title: 'Terminal', cwd: '/Users/me' }
+    const root = askRootFor(d, null, null, terminal)
+    expect(root).toMatchObject({ kind: 'session', sessionId: null, provider: 'shell', title: 'Terminal', status: 'idle', seen: true })
+    expect(root!.rootId).toBe(root!.id)
+    // the next card reuses it; a caller that names nobody still gets none
+    expect(askRootFor(d, null, null, terminal)!.id).toBe(root!.id)
+    expect(made).toHaveLength(1)
+    expect(askRootFor(d, null, null)).toBeNull()
+    // a step that has no root is not a terminal
+    expect(askRootFor(d, null, 'step_1', terminal)).toBeNull()
   })
 })
 
