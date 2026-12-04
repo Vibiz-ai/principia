@@ -16,7 +16,7 @@ import { effectiveSpec, refusal } from '../../shared/commands/access'
 import { KeyedRateLimit } from '../remote/auth'
 import type { DB } from '../db'
 import { runInCall, type CallContext } from './context'
-import { checkScope, fillCompany, filterVisible, onlyOwnBusiness, ownerIdsOf, type ScopeDecision, type ScopeHost } from './scope'
+import { checkScope, fillCompany, filterMine, filterVisible, onlyOwnBusiness, ownerIdsOf, type ScopeDecision, type ScopeHost } from './scope'
 import { guardAgentArgs } from './guards'
 import { argsHash, Requests } from './requests'
 import { Audit, auditArgs, type AuditOutcome, type UndoSpec } from './audit'
@@ -42,8 +42,21 @@ export interface StreamSink {
 
 export type Transport =
   | { kind: 'socket'; token: string | null; peerPid?: number | null; stream?: StreamSink }
-  | { kind: 'caller'; caller: Caller; tokenId?: string | null; depth?: number; ownerId?: string | null; stream?: StreamSink; signal?: AbortSignal }
+  | { kind: 'caller'; caller: Caller; tokenId?: string | null; depth?: number; ownerId?: string | null; stream?: StreamSink; signal?: AbortSignal; raw?: RawSink; bound?: Bound; rate?: string }
   | { kind: 'founder-cli' }
+
+/**
+ * An in-process transport's copy of a composite's full answer before the command layer shapes it (the browser tools'
+ * images for the principia-browser server, which hands them on as MCP image blocks). Never set from outside main.
+ */
+export type RawSink = (value: unknown) => void
+/**
+ * What an in-process transport's own token bound the call to, beyond its caller (a browser grant's tabs: a Forum
+ * conversation's run uses that conversation's tabs). Set only by main's own servers, never from a request.
+ */
+export interface Bound {
+  browserScope?: string
+}
 
 export interface CompositeCtx {
   caller: Caller
@@ -57,6 +70,10 @@ export interface CompositeCtx {
   stream?: StreamSink
   /** aborts when the caller is gone (the socket client closed, the MCP call was canceled): stop waiting */
   signal?: AbortSignal
+  /** the transport's copy of the full answer (RawSink) */
+  raw?: RawSink
+  /** what the transport's token is bound to (Bound) */
+  bound?: Bound
 }
 export type Composite = (args: Record<string, unknown>, ctx: CompositeCtx) => Promise<unknown> | unknown
 
@@ -152,6 +169,26 @@ const fail = (code: string, message: string, meta: CallMeta, hint?: string, erro
 })
 export const newRequestId = (): string => `r_${randomBytes(9).toString('base64url')}`
 
+/**
+ * §5: a channel command's own refusal, checked before an approval card is raised, so the founder is never asked to
+ * approve a call that can only fail (the handler keeps the same check).
+ */
+const CHANNEL_PRECHECKS: Readonly<Record<string, (req: Record<string, unknown>, db: DB) => void>> = {
+  'worktree remove': (req, db) => {
+    const id = typeof req.id === 'string' ? req.id : null
+    if (!id) return
+    let r: { run_id: string; status: string } | undefined
+    try {
+      r = db.prepare('SELECT run_id, status FROM worktrees WHERE id = ?').get(id) as typeof r
+    } catch {
+      return
+    }
+    if (!r) return
+    if (r.run_id.startsWith('task_') && r.status === 'active') throw new HiveError('conflict', 'This worktree belongs to a task. Remove it with principia task work remove --id <task> (the task\'s own worktree)')
+    if (r.status === 'active' || r.status === 'creating') throw new HiveError('conflict', 'The run is still using this worktree')
+  }
+}
+
 interface Resolved {
   caller: Caller
   token: TokenInfo | null
@@ -161,6 +198,10 @@ interface Resolved {
   tokenId?: string | null
   stream?: StreamSink
   signal?: AbortSignal
+  raw?: RawSink
+  bound?: Bound
+  /** an in-process server's rate key (its token's owner): the same caps as a socket token */
+  rate?: string
 }
 
 /** The founder's token from a paired terminal (`principia login`): founder/cli, reached through a token. */
@@ -435,11 +476,11 @@ export class CommandLayer {
     }
 
     // 6. rate
-    const rateKey = who.token?.id ?? who.caller.kind
+    const rateKey = who.token?.id ?? who.rate ?? who.caller.kind
     // agent-context is read a noun at a time when `principia mcp` starts (~40 calls at once): it skips the per-second
     // burst, never the per-minute cap
     const introspect = spec.path[0] === 'agent-context'
-    if (who.token && ((!introspect && !this.burst.take(rateKey)) || !this.minute.take(rateKey))) {
+    if ((who.token || who.rate) && ((!introspect && !this.burst.take(rateKey)) || !this.minute.take(rateKey))) {
       // one audit row per caller a second at most: a flood of refused calls never floods the audit
       const last = this.rateAudited.get(rateKey) ?? 0
       if (t0 - last >= 1000) {
@@ -478,7 +519,7 @@ export class CommandLayer {
     }
     // 7b. a composite's own check before anything runs or is asked (§12.5: `artifact share` with no linked cloud
     // fails now, not after the founder approved a card for it)
-    const pre = channel ? undefined : this.d.composites?.[`${compositeOf(spec)}:precheck`]
+    const pre = channel ? (CHANNEL_PRECHECKS[pathKey(spec.path)] ? (r: Record<string, unknown>) => CHANNEL_PRECHECKS[pathKey(spec.path)]!(r, this.d.db) : undefined) : this.d.composites?.[`${compositeOf(spec)}:precheck`]
     if (pre) {
       try {
         await pre((req ?? {}) as Record<string, unknown>, { caller: who.caller, token: who.token, layer: this, spec, decision, env: { limit: env.limit, cursor: env.cursor, wait: env.wait } })
@@ -507,7 +548,9 @@ export class CommandLayer {
     let approvalSummary: string | null = null
     // a slot held from the check until the handler has stamped what it started (parallel calls cannot all pass)
     let slot: (() => void) | null = null
-    if (spec.startsAgent && who.caller.kind !== 'founder') {
+    // a command that starts agent work only on some requests (business file-task with start: true) counts then
+    const startsAgent = spec.startsAgent === true || (!!spec.startsAgentIf && !!req && typeof req === 'object' && (req as Record<string, unknown>)[spec.startsAgentIf] === true)
+    if (startsAgent && who.caller.kind !== 'founder') {
       try {
         // General names the business by a project (worktree create): the limits are that business's (§8.2)
         const co = decision.companyId ?? (await this.companyOfStart(req, who.caller))
@@ -696,7 +739,7 @@ export class CommandLayer {
         const fn = this.d.composites?.[name]
         if (!fn) throw new HiveError('not_implemented', `${meta.command} is not built yet`)
         const signal = signalOf(who)
-        return await fn((x.req ?? {}) as Record<string, unknown>, { caller: who.caller, token: who.token, layer: this, spec, decision, env: { limit: x.env.limit, cursor: x.env.cursor, wait: x.env.wait }, signal, ...(who.stream ? { stream: who.stream } : {}) })
+        return await fn((x.req ?? {}) as Record<string, unknown>, { caller: who.caller, token: who.token, layer: this, spec, decision, env: { limit: x.env.limit, cursor: x.env.cursor, wait: x.env.wait }, signal, ...(who.stream ? { stream: who.stream } : {}), ...(who.raw ? { raw: who.raw } : {}), ...(who.bound ? { bound: who.bound } : {}) })
       })
     } catch (e) {
       const err = HiveError.from(e)
@@ -706,6 +749,8 @@ export class CommandLayer {
     }
     // 11. bound the output: visible rows, one page, size caps
     result = filterVisible(result, decision.visible, this.d.scopeHost)
+    // an agent's list of chats or asks is its own (and what it started), not its siblings'
+    result = filterMine(result, who.caller, spec.listMine, this.d.scopeHost)
     // app-wide answers say nothing about other businesses to a business caller
     const own = callerCompany(who.caller)
     if (own && spec.scope === 'any') result = onlyOwnBusiness(result, own)
@@ -890,7 +935,7 @@ export class CommandLayer {
   }
 
   private async resolve(t: Transport, env: CallEnvelope): Promise<Resolved> {
-    if (t.kind === 'caller') return { caller: t.caller, token: null, depth: t.depth ?? (t.caller.kind === 'founder' ? 0 : 1), ownerId: t.ownerId ?? ownerIdsOf(t.caller)[0] ?? null, ...(t.stream ? { stream: t.stream } : {}), ...(t.signal ? { signal: t.signal } : {}) }
+    if (t.kind === 'caller') return { caller: t.caller, token: null, depth: t.depth ?? (t.caller.kind === 'founder' ? 0 : 1), ownerId: t.ownerId ?? ownerIdsOf(t.caller)[0] ?? null, ...(t.stream ? { stream: t.stream } : {}), ...(t.signal ? { signal: t.signal } : {}), ...(t.raw ? { raw: t.raw } : {}), ...(t.bound ? { bound: t.bound } : {}), ...(t.rate ? { rate: t.rate } : {}) }
     if (t.kind === 'founder-cli') return { caller: { kind: 'founder', via: 'cli', personId: 'founder' }, token: null, depth: 0, ownerId: null }
     const tok = t.token ?? env.token ?? null
     if (!tok) throw new HiveError('token_expired', 'No Principia token. Run this inside a Principia session (PRINCIPIA_TOKEN), or pair this terminal.')

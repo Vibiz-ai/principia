@@ -59,7 +59,7 @@ describe('§13.6: General holds the main chat and Needs you, for every business'
   // status bar says only "Idle", ⌘J does nothing, and General's page lists nothing that waits. StatusBar counts
   // useNeeds(companyId) and goNextNeedsYou uses scopeCompanyId(): both treat General (co_personal) as one more
   // business, so the place §13.6 puts Needs you shows none of the businesses' cards.
-  it.fails('in General the status bar shows what waits in every business', async () => {
+  it('in General the status bar shows what waits in every business', async () => {
     const store = await import('../state/store')
     store.setState({ activeCompanyId: 'co_personal', view: { name: 'chats', filter: 'all' } })
     expect(await statusBar()).toContain('1 needs you')

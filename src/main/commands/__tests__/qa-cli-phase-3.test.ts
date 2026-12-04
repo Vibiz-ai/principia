@@ -131,7 +131,7 @@ describe('§11: an agent\'s ask list is its own (ask list: M)', () => {
   // session). From a sibling Acme shell (s_4h4xvrqvh4, also started by the founder) `principia ask list` printed
   // "ask_xdzp07zm20  An agent in Acme wants to remove a task's worktree …  [open]", while `principia approval list` (M)
   // printed "(none)" for the same card. The spec says "yours, or what you started".
-  it.fails('a business agent does not see an Ask raised by a sibling session', async () => {
+  it('a business agent does not see an Ask raised by a sibling session', async () => {
     const { makeFixture, AGENT_A, CO_A, nativeOk } = await import('./fixture')
     if (!nativeOk) return
     const f = makeFixture({

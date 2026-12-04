@@ -28,6 +28,7 @@ import { RUNTIME } from './nouns/runtime'
 import { BUSINESS_LAYER } from './nouns/businessLayer'
 import { EXTRAS } from './nouns/extras'
 import { HIVE_TOOL_SPECS } from './hiveTools'
+import { FORUM_TOOL_SPECS } from './seatTools'
 
 const ALL = [
   ...BUSINESS, ...AGENT, ...CHAT, ...TASK, ...PROJECT, ...WORKTREE, ...TERMINAL, ...WORKFLOW, ...MEMORY, ...KEYS,
@@ -36,7 +37,9 @@ const ALL = [
   // §12.5: browser ops, open-url, artifact share, the iOS Simulator
   ...EXTRAS,
   // the hive server's tool families, as commands (hiveTools.ts)
-  ...HIVE_TOOL_SPECS
+  ...HIVE_TOOL_SPECS,
+  // the principia-forum server's tools, as commands (seatTools.ts; the browser tools are the ops in EXTRAS)
+  ...FORUM_TOOL_SPECS
 ]
 
 export const COMMANDS: readonly CommandSpec[] = ALL

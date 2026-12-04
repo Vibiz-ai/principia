@@ -23,6 +23,7 @@ import { makeCliComposites, type CliHost } from './composite/cli'
 import { makeRuntimeComposites, type RuntimeHost } from './composite/runtime'
 import { makeBusinessComposites, type BusinessHost, type CliDevicesHost } from './composite/business'
 import { makeExtrasComposites, type ExtrasHost } from './composite/extras'
+import { makeSeatComposites, type SeatHost } from './composite/seat'
 import type { People } from './people'
 import { flagsOfSchema, inputSchemaOf, usageOf } from './flags'
 import type { CommandSpec } from '../../shared/commands/types'
@@ -85,6 +86,8 @@ export interface CompositeDeps {
   people?(): People | null
   /** §12.5: browser ops, open-url, artifact share, the iOS Simulator */
   extras?(): ExtrasHost | null
+  /** §1 rule 4: the principia-forum server's tools (null: no Forum) */
+  seat?(): SeatHost | null
   now?(): number
 }
 
@@ -94,6 +97,7 @@ export function makeComposites(d: CompositeDeps): Record<string, Composite> {
     ...makeRuntimeComposites(() => d.runtime?.() ?? null),
     ...makeBusinessComposites(() => d.business?.() ?? null, () => d.cliDevices?.() ?? null, () => d.people?.() ?? null),
     ...makeExtrasComposites(() => d.extras?.() ?? null, d.now),
+    ...makeSeatComposites(() => d.seat?.() ?? null),
     'approval.list': (args, ctx) => {
       const status = (str(args.status) ?? 'pending') as 'pending' | 'all'
       return d.approvals.list({ status, principals: principalsOf(ctx.caller) ?? undefined, companyId: str(args.companyId) ?? null }).map((a) => approvalFor(ctx.caller, a))
@@ -185,7 +189,8 @@ export function agentContext(
       risk: s.risk,
       approval: s.approval ?? (c.kind !== 'founder' ? (s.agentApproval ?? null) : null),
       scope: s.scope,
-      startsAgent: !!s.startsAgent,
+      startsAgent: !!s.startsAgent || !!s.startsAgentIf,
+      ...(s.startsAgentIf ? { startsAgentIf: s.startsAgentIf } : {}),
       paged: !!s.list,
       ...(s.stream ? { stream: true } : {}),
       ...(o.schemas ? { inputSchema: schema ?? { type: 'object' } } : {}),

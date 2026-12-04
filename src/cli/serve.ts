@@ -92,6 +92,18 @@ export async function runServe(args: readonly string[], io: ServeIo): Promise<nu
   if (rest[0] === 'service') {
     const verb = rest[1]
     if (verb === 'install') {
+      // §13.3: a Principia already holding this data folder outside the service (its window, or `serve --detach`)
+      // makes the service's own process hit the single-instance lock and quit 0, so launchd never starts it again and
+      // nothing is supervised. Refuse until that one is quit; a running service of this label is replaced as before.
+      const answer = await io.ping()
+      if (answer) {
+        const p0 = await io.exec('launchctl', ['print', `${domain}/${label}`])
+        const st0 = p0.code === 0 ? parseLaunchctlPrint(p0.stdout) : null
+        if (!st0 || st0.state !== 'running') {
+          io.err(`principia: Principia is already running for this data folder outside the service${answer.pid ? ` (pid ${answer.pid})` : ''}. Quit it first (⌘Q in its window, or stop the \`serve --detach\` one), then run principia serve service install again: the service could not start while it holds the data folder, and nothing would be supervised.`)
+          return EXIT.error
+        }
+      }
       io.fs.mkdir(path.dirname(plist))
       io.fs.mkdir(path.dirname(logPath))
       // a service installed before is replaced (bootout fails harmlessly when there is none). bootout returns before

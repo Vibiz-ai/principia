@@ -63,6 +63,13 @@ export interface CommandSpec {
   expand?(args: Record<string, unknown>): Record<string, unknown>
   /** counts against depth / concurrency / spend (§8.2) */
   startsAgent?: boolean
+  /** §8.2 for a command that starts agent work only when this request key is true (`business file-task --start`) */
+  startsAgentIf?: string
+  /**
+   * §11 "B (agents: M)": a business caller (agent, task, Slack run) gets only its own rows of this list: `session` rows
+   * are sessions (their id), `owner` rows name the session / run / step they belong to (asks). Founder and General: all.
+   */
+  listMine?: 'session' | 'owner'
   /** paged (§8.1); native = the handler takes the limit itself */
   list?: { defaultLimit: number; maxLimit: number; native?: boolean }
   /** the kind of ids that carry no prefix, by top-level arg key (e.g. `{ id: 'history' }`: a conversation UUID); a kind that is no entity (`{ id: 'request' }`) keeps the key from being read as one */
@@ -167,6 +174,9 @@ export type CallResult =
   | { ok: false; error: { code: string; message: string; hint?: string; errors?: unknown }; meta: CallMeta }
 
 /** CLI exit codes (§2). */
+/** §9: the reason on a watch stream's closing line when Principia quits or restarts (the CLI exits unreachable). */
+export const STREAM_APP_CLOSING = 'app_closing'
+
 export const EXIT = { ok: 0, error: 1, usage: 2, waiting: 3, version: 4, forbidden: 5, unreachable: 6, timeout: 7, denied: 8 } as const
 
 export function exitCodeOf(r: CallResult): number {

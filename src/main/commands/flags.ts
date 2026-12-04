@@ -6,6 +6,7 @@
 import type { CommandSpec, FlagSpec } from '../../shared/commands/types'
 import { channelOf, pathKey } from '../../shared/commands/registry'
 import { hiveToolOf } from '../../shared/commands/hiveTools'
+import { forumToolOf } from '../../shared/commands/seatTools'
 
 /** requestSchema's key for a hive tool's own input schema */
 export const TOOL_SCHEMA_PREFIX = 'tool:'
@@ -45,7 +46,7 @@ export function inputSchemaOf(spec: CommandSpec, requestSchema?: (channel: strin
     return schema
   }
   // a hive server tool as a command (hiveTools.ts): the tool's own schema, asked for as `tool:<name>`
-  const tool = hiveToolOf(spec.path)
+  const tool = hiveToolOf(spec.path) ?? forumToolOf(spec.path)
   if (tool) {
     try {
       return requestSchema?.(`${TOOL_SCHEMA_PREFIX}${tool}`) ?? null
@@ -54,12 +55,21 @@ export function inputSchemaOf(spec: CommandSpec, requestSchema?: (channel: strin
     }
   }
   const ch = channelOf(spec)
-  if (!ch || !requestSchema) return null
+  // a composite with no flags of its own: its positional args are what it takes (backup verify <id>, approval show <id>)
+  if (!ch) return spec.positional?.length ? schemaOfPositional(spec.positional) : null
+  if (!requestSchema) return null
   try {
     return requestSchema(ch)
   } catch {
     return null
   }
+}
+
+/** Positional args as a JSON Schema object: strings named as the spec names them. */
+function schemaOfPositional(names: readonly string[]): Record<string, unknown> {
+  const properties: Record<string, unknown> = {}
+  for (const n of names) properties[n] = { type: 'string', description: `The ${n} (also the first word on the CLI)` }
+  return { type: 'object', properties }
 }
 
 /** The object branch of a schema (a request that is `{…} | undefined` is an anyOf). */

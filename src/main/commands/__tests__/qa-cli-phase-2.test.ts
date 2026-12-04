@@ -50,7 +50,7 @@ d('§11: an agent lists only its own chats (chat list: B, agents M)', () => {
   // live: two shell sessions in Acme (qa-acme s_cekxpf14ql, qa-acme2 s_o3ricoq04y, both started by the founder). From
   // qa-acme, `principia chat list` printed both; `principia chat show s_o3ricoq04y` from the same session was
   // not_found (M). The list names sessions the agent may not open; §11 says chat list is "B (agents: M)".
-  it.fails('a business agent\'s chat list has its own session, not a sibling the founder started', async () => {
+  it('a business agent\'s chat list has its own session, not a sibling the founder started', async () => {
     const f = makeFixture({
       handlers: {
         'sessions:list': () => [

@@ -121,10 +121,22 @@ describe('principia CLI', () => {
     expect(one.sent[0]!.env).toMatchObject({ command: ['agent-context'], args: { command: 'wait' } })
   })
 
-  it('watch streams one line per event', async () => {
+  it('watch streams one line per event; a stream cut without its closing line exits unreachable', async () => {
     const t = io({ ok: true, result: { watching: true }, meta })
-    expect(await run(['watch', '--json'], t.io)).toBe(EXIT.ok)
+    // the fake's stream ends after one event with no stream:closed line: the connection dropped
+    expect(await run(['watch', '--json'], t.io)).toBe(EXIT.unreachable)
     expect(t.out.map((l) => JSON.parse(l))).toEqual([{ ok: true, result: { watching: true }, meta }, { at: 't', event: 'ask:updated', companyId: 'co_a', payload: { id: 'ask_1' } }])
+  })
+
+  it('watch ends 0 on the server\'s closing line, and unreachable when Principia is going away', async () => {
+    for (const [reason, want] of [['token_ended', EXIT.ok], ['app_closing', EXIT.unreachable]] as const) {
+      const t = io({ ok: true, result: { watching: true }, meta })
+      t.io.stream = async (_s, _e, onReply, onLine) => {
+        onReply({ ok: true, result: { watching: true }, meta } as CallResult)
+        onLine({ at: 't', event: 'stream:closed', companyId: null, payload: { reason } })
+      }
+      expect(await run(['watch'], t.io), reason).toBe(want)
+    }
   })
 
   it('waits as long as the command does', () => {

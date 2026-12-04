@@ -2,7 +2,7 @@
 import { cmd, LIST, sessionStart } from '../define'
 
 export const CHAT = [
-  cmd('chat list', 'sessions:list', 'A', 'B', 'R', 'Chats and terminals', { list: LIST, general: true }),
+  cmd('chat list', 'sessions:list', 'A', 'B', 'R', 'Chats and terminals (an agent: its own and what it started)', { list: LIST, general: true, listMine: 'session' }),
   cmd('chat start', 'sessions:create', 'A', 'B', 'W', 'Start a chat (or a terminal) in a business', {
     general: true,
     startsAgent: true,

@@ -20,6 +20,13 @@ const op = (path: string, risk: Rk, summary: string, flags: FlagSpec[] = [], ext
   cmd(path, '@browser.op', 'A', 'M', risk, summary, { flags: [...flags, SCOPE], ...extra })
 
 export const BROWSER_OPS = [
+  op('browser navigate', 'W', 'Open a url in your tabs (answers with the page snapshot)', [{ name: 'url', type: 'string', required: true, description: 'http(s) url, or a bare host like example.com' }, { name: 'newTab', type: 'boolean', description: 'In a new tab' }], {
+    positional: ['url'],
+    examples: ['principia browser navigate https://example.com']
+  }),
+  op('browser tabs', 'W', 'List, open, select or close your tabs', [{ name: 'action', type: 'string', enum: ['list', 'new', 'select', 'close'], description: 'What to do (default list)' }, { name: 'tabId', type: 'string', description: 'The tab (select, close)' }, { name: 'url', type: 'string', description: 'new: open this url' }], {
+    positional: ['action']
+  }),
   op('browser snapshot', 'R', 'The page as an outline with element refs (e12) to act on', [{ name: 'full', type: 'boolean', description: 'All text, not only the compact outline' }], { examples: ['principia browser snapshot --json'] }),
   op('browser click', 'W', 'Click an element by ref (answers with the new snapshot)', [REF, ELEMENT, { name: 'double', type: 'boolean', description: 'Double click' }, { name: 'button', type: 'string', enum: ['left', 'right', 'middle'], description: 'Mouse button' }], { positional: ['ref'] }),
   op('browser hover', 'W', 'Move the mouse over an element by ref', [REF, ELEMENT], { positional: ['ref'] }),
@@ -47,8 +54,9 @@ export const BROWSER_OPS = [
     positional: ['url'],
     notes: ['A file that can run programs (.dmg, .pkg, .app, scripts…) is refused here: the founder downloads it in the browser panel.']
   }),
-  cmd('browser cookies list', '@browser.op', 'A', 'M', 'R', 'This business\'s browser cookies (values hidden unless --values)', {
-    flags: [{ name: 'url', type: 'string', description: 'Only cookies sent to this url' }, { name: 'domain', type: 'string', description: 'Only this domain' }, { name: 'values', type: 'boolean', description: 'Show the values' }, SCOPE]
+  cmd('browser cookies list', '@browser.op', 'A', 'M', 'R', 'This business\'s browser cookies: names, domains and sizes (values: in the Mac window only)', {
+    flags: [{ name: 'url', type: 'string', description: 'Only cookies sent to this url' }, { name: 'domain', type: 'string', description: 'Only this domain' }, { name: 'values', type: 'boolean', description: 'Show the values: in the Mac window only (a cookie is a sign-in)' }, SCOPE],
+    notes: ['A cookie\'s value is a sign-in: values are shown in the Mac window only. Agents, General and terminals get names, domains and sizes.']
   }),
   cmd('browser cookies set', '@browser.op', 'A', 'M', 'W', 'Set a cookie in this business\'s browser', {
     flags: [

@@ -2,7 +2,7 @@
 import { cmd, LIST } from '../define'
 
 export const ASK = [
-  cmd('ask list', 'asks:list', 'A', 'M', 'R', 'What agents are asking (yours, or what you started)', { list: LIST, general: true }),
+  cmd('ask list', 'asks:list', 'A', 'M', 'R', 'What agents are asking (yours, or what you started)', { list: LIST, general: true, listMine: 'owner' }),
   cmd('ask answer', 'asks:answer', 'H', 'F', 'W', 'Answer an ask (never an agent)'),
   cmd('approval list', '@approval.list', 'A', 'M', 'R', 'Approvals waiting for the founder', { list: LIST, general: true }),
   cmd('approval show', '@approval.show', 'A', 'M', 'R', 'One approval and its outcome', { positional: ['id'] }),

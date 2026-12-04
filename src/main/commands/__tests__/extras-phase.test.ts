@@ -109,14 +109,17 @@ d('browser ops act on the caller\'s own tabs (§12.5)', () => {
     // a task run uses its task's tabs; General its own chat's, in the business it names
     await g.layer.call({ v: 1, command: ['browser', 'snapshot'] }, as(TASK_A))
     expect(h.runs[1]).toMatchObject({ companyId: CO_A, scope: 'task:task_parent', tool: 'browser_snapshot' })
-    await g.layer.call({ v: 1, command: ['browser', 'pdf'], args: { companyId: 'Beta' } }, as(GENERAL))
-    expect(h.runs[2]).toMatchObject({ companyId: CO_B, scope: 'pane:s_general', tool: 'browser_pdf', agent: 'General' })
+    // General's browser is General's own: a business's profile (its sign-ins) is never General's (§4)
+    expect(code(await g.layer.call({ v: 1, command: ['browser', 'pdf'], args: { companyId: 'Beta' } }, as(GENERAL)))).toBe('forbidden')
+    expect(h.runs).toHaveLength(2)
+    await g.layer.call({ v: 1, command: ['browser', 'pdf'] }, as(GENERAL))
+    expect(h.runs[2]).toMatchObject({ companyId: 'co_personal', scope: 'pane:s_general', tool: 'browser_pdf', agent: 'General' })
   })
 
   it('maps every op to its tool (one copy of the logic: the principia-browser tools)', async () => {
     const { g, h } = setup()
     const cases: [string[], Record<string, unknown>, BrowserTool, Record<string, unknown>][] = [
-      [['browser', 'cookies', 'list'], { values: true }, 'browser_cookies', { action: 'list', values: true }],
+      [['browser', 'cookies', 'list'], {}, 'browser_cookies', { action: 'list', values: false }],
       [['browser', 'cookies', 'set'], { url: 'https://a.test', name: 'n', value: 'v' }, 'browser_cookies', { action: 'set', url: 'https://a.test', name: 'n', value: 'v' }],
       [['browser', 'upload'], { ref: 'e1', files: '/x/a.png' }, 'browser_upload', { ref: 'e1', files: ['/x/a.png'] }],
       [['browser', 'select'], { ref: 'e2', values: 'red' }, 'browser_select', { ref: 'e2', values: ['red'] }],

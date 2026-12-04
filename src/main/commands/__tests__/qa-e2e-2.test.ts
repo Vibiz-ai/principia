@@ -51,10 +51,10 @@ describe('§3.3 / 13.3.1: an agent cannot become the founder by escaping through
   const check = makePeerCheck({ belongsTo: (o, p) => reaper.belongsTo(o, p), underAnyOwner: (p) => reaper.underAnyOwner(p), escapedOwner: (p) => reaper.escapedOwner(p) })
   const founder: TokenInfo = { id: 'tok_f', ownerId: null, caller: FOUNDER_CLI, depth: 0, parentId: null, personId: 'founder', expiresAt: '' }
 
-  it.fails('a CLI under a detached python3 (Python.app) with no terminal is taken for an escaped session process', async () => {
+  it('a CLI under a detached python3 (Python.app) with no terminal is taken for an escaped session process', async () => {
     expect(await reaper.escapedOwner(901)).not.toBeNull()
   })
-  it.fails('so the founder token is refused from it', async () => {
+  it('so the founder token is refused from it', async () => {
     await expect(check(founder, 901)).rejects.toMatchObject({ code: 'peer_refused' })
   })
 })
@@ -65,7 +65,7 @@ d('§11 spend: `spend summary [--range]` works without --range', () => {
   // live: `principia spend summary` (founder, General, any agent) → exit 2, "usage:summary: range: Invalid option:
   // expected one of "7d"|"30d"|"90d"|"week"|"month" (bad_request)". The design has --range optional; only
   // `--range 7d` answers. General's "what did my businesses spend" fails on its first try.
-  it.fails('spend summary with no range answers', async () => {
+  it('spend summary with no range answers', async () => {
     const f = makeFixture({ handlers: { 'usage:summary': (req) => ({ range: (req as { range?: string }).range ?? null, total: { usd: 0 } }) } })
     const r = await f.layer.call({ v: 1, command: ['spend', 'summary'], args: {} }, { kind: 'caller', caller: FOUNDER_CLI })
     expect(r.ok).toBe(true)
@@ -76,7 +76,7 @@ describe('§9 / 13.2.1: `principia watch --json` is one JSON object per line', (
   // live: `principia watch --json > w.out` → the first 18 lines are the call's reply pretty-printed over several lines
   // (`{`, `  "ok": true,` …), then one line per event. A supervising agent reading line by line (`while read l; do jq
   // … <<< "$l"`, or any JSON-lines reader) fails on the very first line.
-  it.fails('every line printed by watch --json parses as JSON', async () => {
+  it('every line printed by watch --json parses as JSON', async () => {
     const meta = { command: 'watch', requestId: null, caller: 'agent:co_a/s_1', schema: COMMAND_SCHEMA_STRING }
     const out: string[] = []
     const io: CliIo = {
@@ -87,6 +87,7 @@ describe('§9 / 13.2.1: `principia watch --json` is one JSON object per line', (
       stream: async (_s: string, _e: CallEnvelope, onReply: (r: CallResult) => void, onLine: (l: unknown) => void) => {
         onReply({ ok: true, result: { watching: true, events: 'all', companyId: null }, meta } as CallResult)
         onLine({ at: 't', event: 'session:updated', companyId: 'co_a', payload: { id: 's_2' } })
+        onLine({ at: 't', event: 'stream:closed', companyId: null, payload: { reason: 'token_ended' } })
       },
       founderToken: () => null
     }

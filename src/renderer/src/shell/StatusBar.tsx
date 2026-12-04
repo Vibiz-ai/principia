@@ -1,4 +1,4 @@
-import { companyName, navigate, openChatsIn, openTaskLive, resumeCompanyAsked, scopeCompanyId, useStore } from '../state/store'
+import { companyName, navigate, needsScopeId, openChatsIn, openTaskLive, resumeCompanyAsked, scopeCompanyId, useStore } from '../state/store'
 import { useTaskChannels } from '../state/conversations'
 import { workingTarget } from '../lib/convWork'
 import { goNextNeedsYou, useNeeds, useWorking } from '../state/live'
@@ -31,7 +31,9 @@ export function StatusBar(): React.JSX.Element {
     else if (target.kind === 'task') openTaskLive(target.taskId, targetCompany)
     else void navigate({ name: 'chats', filter: 'live' })
   }
-  const needs = useNeeds(companyId ?? 'all').count
+  // §13.6: in General, Needs you is every business's
+  const needsScope = useStore((s) => needsScopeId(s))
+  const needs = useNeeds(needsScope ?? 'all').count
   const own = companyId && status?.activeByCompany ? (status.activeByCompany[companyId] ?? { running: 0, queued: 0 }) : null
   const queued = own ? own.queued : (status?.queuedRuns ?? 0)
   const day = status ? (companyId ? (status.last24hByCompany?.[companyId] ?? (status.last24hByCompany ? { passed: 0, failed: 0 } : status.last24h)) : status.last24h) : null

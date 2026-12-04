@@ -13,7 +13,7 @@ import type { Repo, RunWorktree, Session } from '../../../shared/types'
 import { COMMAND_SCHEMA_STRING } from '../../../shared/commands/version'
 import { renderSkill, SKILL_NAME } from '../../../shared/commands/skill'
 import type { Composite, CompositeCtx } from '../dispatch'
-import { eventCompany, eventVisible } from '../events'
+import { eventCompany, eventOwned, eventVisible } from '../events'
 import { ownerIdsOf } from '../scope'
 import { callerLabel, type Caller } from '../../../shared/commands/types'
 import type { LiveOwner } from '../../../shared/engine'
@@ -317,6 +317,7 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
           if (want && !want.includes(event)) return
           const co = eventCompany(event, payload, scopeHost)
           if (!eventVisible(caller, event, co)) return
+          if (!eventOwned(caller, event, payload, scopeHost)) return
           if (only && co !== only) return
           let p: unknown = payload
           const text = JSON.stringify(payload ?? null)

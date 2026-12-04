@@ -244,7 +244,7 @@ export const BROWSER_TOOL_DEFS = {
   },
   browser_cookies: {
     name: 'browser_cookies',
-    description: "This business's browser cookies: list them (values hidden unless values: true), or set one. Clearing is the founder's (principia browser cookies clear).",
+    description: "This business's browser cookies: list them (names, domains and sizes: a cookie's value is a sign-in and only the founder sees values), or set one. Clearing is the founder's (principia browser cookies clear).",
     inputSchema: obj({
       action: { type: 'string', enum: ['list', 'set'] },
       url: { type: 'string', description: 'list: cookies sent to this url; set: the url the cookie belongs to' },
@@ -255,7 +255,7 @@ export const BROWSER_TOOL_DEFS = {
       secure: { type: 'boolean' },
       httpOnly: { type: 'boolean' },
       expiresInS: { type: 'number', description: 'set: seconds until it expires (default: a session cookie)' },
-      values: { type: 'boolean', description: 'list: show the values too' }
+      values: { type: 'boolean', description: 'list: the founder only (an agent never gets values)' }
     })
   },
   browser_pdf: {

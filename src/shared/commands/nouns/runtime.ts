@@ -3,10 +3,11 @@
  * where sessions are held. `serve` and `serve service install|status|uninstall` are the CLI's own (src/cli/serve.ts):
  * they start or install Principia, so they never reach it.
  */
-import { cmd } from '../define'
+import { cmd, LIST } from '../define'
 
 export const RUNTIME = [
   cmd('backup list', '@backup.list', 'H', 'F', 'R', 'Backups of Principia\'s data (hourly, kept 24 + 14 daily), newest first', {
+    list: LIST,
     examples: ['principia backup list --json']
   }),
   cmd('backup create', '@backup.create', 'H', 'F', 'W', 'Take a backup now', {

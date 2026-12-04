@@ -59,6 +59,13 @@ import type { ExtrasHost } from './composite/extras'
 import { artifactSink } from '../browser/wire'
 import { guardedArtifact } from '../handlers/artifacts'
 import { Simctl } from '../sim/simctl'
+import { resolveOwnerCaller } from './callers'
+import { SeatRefusal } from './composite/seat'
+import { ForumRefusal, type ForumCaller } from '../forum/agentApi'
+import type { ForumTool } from '../forum/protocol'
+import { FORUM_TOOL_COMMANDS, browserToolCommand } from '../../shared/commands/seatTools'
+import type { BrowserToolResult } from '../../shared/browser'
+import type { DB } from '../db'
 
 export interface CommandWiring {
   layer: CommandLayer
@@ -387,7 +394,7 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
       const b = h.browser
       if (!b) return null
       return {
-        run: (companyId, scope, agent, tool, args) => b.service.run(companyId, scope, agent, tool, args),
+        run: (companyId, scope, agent, tool, args, opts) => b.service.run(companyId, scope, agent, tool, args, opts),
         clearCookies: (companyId, filter) => b.host.extras(companyId, 'founder').cookies.clear(filter)
       }
     },
@@ -443,6 +450,17 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
       business: () => business,
       people: () => people,
       extras: () => extras,
+      seat: () => {
+        const f = h.forum
+        if (!f) return null
+        return {
+          seatOfStep: (stepId) => f.seatOfStep(stepId),
+          callTool: (seat, tool, args, signal) =>
+            f.callTool(seat as ForumCaller, tool as ForumTool, args, signal).catch((e: unknown) => {
+              throw e instanceof ForumRefusal ? new SeatRefusal(e.message) : e
+            })
+        }
+      },
       cliDevices: () => ({
         tokens,
         pairing,
@@ -490,6 +508,9 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
     log
   })
   setCommandLayer(layer)
+  // CLI-FIRST.md §1 rule 4, §10: the principia-forum and principia-browser servers keep their own tokens, but every
+  // call now runs through the command layer as the token's owner (one code path: audit, idempotency, rate, limits)
+  routeServersThroughCommands(h, db, layer)
   setUiDispatch((channel, req, run) => layer.ui(channel, req, run))
   // §5 / §13.4: an approval card reaches the founder's phone by push (through the linked cloud; never wakes it)
   const push = new ApprovalPush({
@@ -566,4 +587,50 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
       await sock?.close()
     }
   }
+}
+
+/**
+ * CLI-FIRST.md §1 rule 4: the principia-forum server (a Forum seat's step token) and the principia-browser server (a
+ * browser grant) call through dispatch as their token's owner (its step or session), with that token's rate key. The
+ * browser grant's tabs ride along (a conversation run's chat tabs); the browser tool's own answer (its images) comes
+ * back as it was.
+ */
+export function routeServersThroughCommands(h: Hive, db: DB, layer: CommandLayer): void {
+  h.forum?.useCommands(async (seat, tool, args, signal) => {
+    const c = FORUM_TOOL_COMMANDS[tool]
+    const ownerId = seat.stepId
+    const caller = ownerId ? resolveOwnerCaller(db, ownerId) : null
+    if (!c || !caller || !ownerId) return { status: 401, text: 'This step is not known to Principia (its Forum token ended)' }
+    const r = await layer.call(
+      { v: 1, command: c.path.split(' '), args: args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {} },
+      { kind: 'caller', caller, ownerId, signal, rate: `forum:${ownerId}` }
+    )
+    if (r.ok) {
+      if (r.status === 'waiting_for_you') return { status: 200, text: `Waiting for the founder to approve this in Principia (approval ${r.approval.id}). Nothing ran yet.` }
+      if (r.status === 'in_progress') return { status: 200, text: 'Still running.' }
+      const text = (r.result as { text?: unknown } | null)?.text
+      return { status: 200, text: typeof text === 'string' ? text : '' }
+    }
+    const status = r.error.code === 'internal' ? 500 : r.error.code === 'rate_limited' ? 429 : r.error.code === 'forbidden' || r.error.code === 'peer_refused' ? 403 : 400
+    return { status, text: status === 500 ? `Forum error: ${r.error.message}` : r.error.message }
+  })
+  h.browser?.service.useCommands(async (g, tool, rawArgs) => {
+    const fail = (text: string): BrowserToolResult => ({ content: [{ type: 'text', text }], isError: true })
+    const args = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? (rawArgs as Record<string, unknown>) : {}
+    const m = browserToolCommand(tool, args)
+    if (!m) return fail(tool === 'browser_cookies' ? 'action is list or set (clearing is the founder\'s: principia browser cookies clear).' : `Unknown tool ${tool}`)
+    const caller = resolveOwnerCaller(db, g.ownerId)
+    if (!caller) return fail('This chat is not known to Principia. Restart it.')
+    let raw: BrowserToolResult | null = null
+    const r = await layer.call(
+      { v: 1, command: m.path, args: m.args },
+      { kind: 'caller', caller, ownerId: g.ownerId, rate: `browser:${g.ownerId}`, bound: { browserScope: g.sessionKey }, raw: (v) => void (raw = v as BrowserToolResult) }
+    )
+    if (raw) return raw
+    if (!r.ok) return fail(r.error.hint ? `${r.error.message} (${r.error.hint})` : r.error.message)
+    if (r.status === 'waiting_for_you') return { content: [{ type: 'text', text: `Waiting for the founder to approve this in Principia (approval ${r.approval.id}).` }] }
+    if (r.status === 'in_progress') return { content: [{ type: 'text', text: 'Still running.' }] }
+    const text = (r.result as { text?: unknown } | null)?.text
+    return { content: [{ type: 'text', text: typeof text === 'string' ? text : '' }] }
+  })
 }

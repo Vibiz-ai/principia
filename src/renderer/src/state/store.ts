@@ -1269,6 +1269,14 @@ export function scopeCompanyId(s: State = state): Id | undefined {
   const a = activeCompany(s)
   return a === 'all' ? undefined : a
 }
+/**
+ * CLI-FIRST.md §13.6: the scope of Needs you. General (co_personal) holds the main chat and Needs you for every
+ * business, so in General what waits anywhere counts (undefined = all); any other business: its own.
+ */
+export function needsScopeId(s: State = state): Id | undefined {
+  const id = scopeCompanyId(s)
+  return id === PERSONAL_COMPANY_ID ? undefined : id
+}
 export function companyById(id: Id | null | undefined, s: State = state): CompanyPassport | undefined {
   return id ? s.companies.find((c) => c.id === id) : undefined
 }

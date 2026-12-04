@@ -216,6 +216,12 @@ export interface ProcessTable {
 export const hasTty = (t: string | undefined | null): t is string => !!t && t !== '??' && t !== '-'
 /** The executables launchd starts itself: apps (Terminal, iTerm, Claude, Raycast…) and the system's own daemons. */
 export const LAUNCHD_STARTED_RE = /\.app\/Contents\/MacOS\/[^/]+$|^\/(System|usr\/sbin|usr\/libexec|sbin)\//
+/**
+ * Script interpreters that ship as app bundles (Xcode's and python.org's Python.app inside Python3.framework, a
+ * Homebrew framework build): `/usr/bin/python3` really runs one of them. Their executable path matches
+ * LAUNCHD_STARTED_RE, but they run whatever argv an agent gives them: never "an app launchd started".
+ */
+export const BUNDLED_INTERPRETER_RE = /\.framework\/|\/Contents\/MacOS\/(python[\d.]*|perl[\d.]*|ruby[\d.]*|node|osascript|tclsh[\d.]*|wish[\d.]*|php[\d.]*|lua[\d.]*|java|deno|bun|swift[\w.-]*|(ba|z|da|k|tc|c|fi)?sh)$/i
 /** An app's executable run as a plain script interpreter (Electron's node mode): a script, not an app launchd started. */
 const RUNS_AS_NODE_RE = /(^|\s)ELECTRON_RUN_AS_NODE=(?!0|\s|$)/
 
@@ -431,7 +437,7 @@ export class Reaper implements ProcessReaper {
     const exe = (await this.table.exePath?.(top.pid)) ?? top.command
     // an app's binary running a script (ELECTRON_RUN_AS_NODE) is an interpreter, not an app launchd started
     const scripted = !!top.env && RUNS_AS_NODE_RE.test(top.env)
-    if (LAUNCHD_STARTED_RE.test(exe) && !scripted) return null
+    if (LAUNCHD_STARTED_RE.test(exe) && !scripted && !BUNDLED_INTERPRETER_RE.test(exe)) return null
     return 'it runs detached, with no terminal, from a process launchd adopted (as a session that forked away would)'
   }
 

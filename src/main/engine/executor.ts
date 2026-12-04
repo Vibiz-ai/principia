@@ -889,7 +889,7 @@ export class Execution {
       let browserTools: string[] = []
       if (runnable && this.run.companyId && this.ctx.browser && (s.adapterId === 'claude' || s.adapterId === 'codex')) {
         try {
-          const spec = this.ctx.browser.attachment({ companyId: this.run.companyId, agent: s.participantLabel ?? s.profile?.name ?? (s.adapterId === 'codex' ? 'Codex' : 'Claude'), sessionKey: scopeForRun({ taskId: this.task?.taskId, channelId: this.channelId, runId: this.run.id }) })
+          const spec = this.ctx.browser.attachment({ companyId: this.run.companyId, agent: s.participantLabel ?? s.profile?.name ?? (s.adapterId === 'codex' ? 'Codex' : 'Claude'), sessionKey: scopeForRun({ taskId: this.task?.taskId, channelId: this.channelId, runId: this.run.id }), ownerId: stepId })
           if (spec) {
             const dir = live?.channel?.dir ?? mem?.grant.spawnDir ?? join(this.ctx.paths.runLogsDir, this.run.id)
             const att = attachForum(s.adapterId, spec, this.ctx.browser.toolNames(), slackMcp ?? mem?.attachment ?? null, join(dir, `${stepId}.browser.mcp.json`))

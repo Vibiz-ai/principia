@@ -52,7 +52,7 @@ describe('QA runtime phase pass 3 (§13.3): serve service', () => {
   // instance). The service's own process hit the single-instance lock and quit with 0, so launchd never starts it again:
   // kill the running instance and nothing comes back (status: not running, not answering) until the next login or a
   // second install. The founder's usual case (the app is open when they install the service) ends unsupervised.
-  it.fails('install does not report a supervised service while another Principia holds the data folder', async () => {
+  it('install does not report a supervised service while another Principia holds the data folder', async () => {
     const { io, out, err } = alreadyRunning()
     const code = await runServe(['serve', 'service', 'install'], io)
     const said = [...out, ...err].join('\n')

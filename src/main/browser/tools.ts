@@ -87,6 +87,8 @@ export const EVAL_MAX_CHARS = 32 * 1024
 export interface Caller {
   agent: string
   sessionKey: string
+  /** §14: the founder (the command layer said so). Only the founder ever gets a cookie's value. */
+  founder?: boolean
   activity(doing: string): void
 }
 
@@ -321,7 +323,8 @@ async function run(b: CompanyBrowser, caller: Caller, tool: BrowserTool, a: Reco
         const url = str(a.url).trim()
         if (url && !b.checkUrl(addressToUrl(url)).ok) return fail('Give an http(s) url.')
         const all = await x.cookies.list({ ...(url ? { url: addressToUrl(url) } : {}), ...(str(a.domain) ? { domain: str(a.domain) } : {}) })
-        const cookies = a.values === true ? all : all.map(({ value: _v, ...rest }) => rest)
+        // §14: values only for the founder; an agent (MCP or CLI) gets names, domains and sizes whatever it asks
+        const cookies = a.values === true && caller.founder === true ? all : all.map(({ value: _v, ...rest }) => rest)
         const text = cookies.length
           ? cookies.slice(0, 200).map((c) => `${c.domain}${c.path} ${c.name}${'value' in c ? `=${c.value}` : ` (${c.valueLength} chars)`}${c.secure ? ' secure' : ''}${c.httpOnly ? ' httpOnly' : ''}${c.expires ? ` until ${c.expires}` : ' session'}`).join('\n')
           : 'No cookies.'

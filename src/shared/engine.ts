@@ -118,7 +118,7 @@ export interface EngineContext {
    * BROWSER.md §3: the principia-browser MCP server for one claude / codex spawn of a company (its own token, bound to
    * that company's browser). null = no company, or the browser is off.
    */
-  browser?: { attachment(req: { companyId: Id; agent: string; sessionKey: string }): McpServerSpec | null; toolNames(): string[] }
+  browser?: { attachment(req: { companyId: Id; agent: string; sessionKey: string; ownerId?: Id | null }): McpServerSpec | null; toolNames(): string[] }
   /**
    * CLI-FIRST.md §10: `principia mcp` (the generated server) for one claude / codex spawn, from its spawn tag (the
    * session's or step's token). null = the command layer is not up, or the spawn has no token.

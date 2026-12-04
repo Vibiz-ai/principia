@@ -9,6 +9,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import type { CallEnvelope, CallResult } from '../../shared/commands/types'
+import { STREAM_APP_CLOSING } from '../../shared/commands/types'
 import { COMMAND_SCHEMA_STRING } from '../../shared/commands/version'
 import type { PeerCred } from './peer'
 
@@ -61,6 +62,8 @@ export async function startCommandSocket(o: { path: string; handle: Handle; peer
   }
   // allowHalfOpen: a client that writes its request and end()s (`printf … | nc -U`) still gets its reply; the server
   // ends its side once every request read before the end has been answered (a stream's lines included)
+  /** §9: connections whose call has answered and that stay open (a watch stream): told when Principia goes away */
+  const live = new Set<() => void>()
   const server = net.createServer({ allowHalfOpen: true }, (sock) => {
     // the peer, once per connection (undefined: the check is unavailable)
     let peerPid: number | null | undefined
@@ -125,7 +128,14 @@ export async function startCommandSocket(o: { path: string; handle: Handle; peer
         t.unref?.()
       }
     }
+    // Principia quits or restarts (CommandSocket.close): an open stream ends with its closing line, so the client can
+    // tell "Principia went away, reconnect" from a normal end
+    const goingAway = (): void => {
+      if (replied && !ended && !sock.destroyed) stream.close(STREAM_APP_CLOSING)
+    }
+    live.add(goingAway)
     sock.on('close', () => {
+      live.delete(goingAway)
       runClosers()
     })
     sock.setEncoding('utf8')
@@ -183,6 +193,13 @@ export async function startCommandSocket(o: { path: string; handle: Handle; peer
     path: o.path,
     close: () =>
       new Promise<void>((resolve) => {
+        for (const f of [...live]) {
+          try {
+            f()
+          } catch {
+            /* closing */
+          }
+        }
         server.close(() => resolve())
         try {
           fs.unlinkSync(o.path)

@@ -138,7 +138,11 @@ describe('the new browser tools (§12.5)', () => {
     expect(text(hidden)).not.toContain('secret-session')
     expect(text(hidden)).toContain('sid (14 chars)')
     expect((hidden.data!.cookies as CookieView[])[0]).not.toHaveProperty('value')
-    const shown = await runBrowserTool(b, caller, 'browser_cookies', { action: 'list', values: true })
+    // §14: an agent asking for values still gets none; only the founder (in the window) does
+    const asked = await runBrowserTool(b, caller, 'browser_cookies', { action: 'list', values: true })
+    expect(text(asked)).not.toContain('secret-session')
+    expect((asked.data!.cookies as CookieView[])[0]).not.toHaveProperty('value')
+    const shown = await runBrowserTool(b, { ...caller, founder: true }, 'browser_cookies', { action: 'list', values: true })
     expect(text(shown)).toContain('sid=secret-session')
     expect((await runBrowserTool(b, caller, 'browser_cookies', { action: 'set', url: 'ftp://x', name: 'a', value: 'b' })).isError).toBe(true)
     expect((await runBrowserTool(b, caller, 'browser_cookies', { action: 'set', url: 'https://acme.test' })).isError).toBe(true)

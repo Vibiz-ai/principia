@@ -52,7 +52,7 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia business dashboard refresh`: Refresh a dashboard
 - `principia business show [--fresh]`: One business in full: what it is, its projects and agents, which Claude / Codex login it uses, and its thelastapi projects live (site, payments, inbox)
 - `principia business departments`: Your business's departments and agents (who does what)
-- `principia business file-task <title>`: File a task on your business's board for the right department
+- `principia business file-task <title>`: File a task on your business's board for the right department (start: true starts its agent now)
 - `principia business create-department`: Propose a new department (the founder confirms)
 
 ### agent
@@ -67,7 +67,7 @@ Agent commands of this version, by noun (the founder's own commands are not list
 
 ### chat
 
-- `principia chat list`: Chats and terminals
+- `principia chat list`: Chats and terminals (an agent: its own and what it started)
 - `principia chat start <prompt>`: Start a chat (or a terminal) in a business
 - `principia chat show <id>`: A chat's transcript
 - `principia chat result <id> [--wait-s <v>]`: How a chat is doing (working, needs_you, done) and its latest answer
@@ -213,6 +213,8 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia browser goto`: Open a URL in the browser
 - `principia browser nav`: Back, forward or reload
 - `principia browser tab`: New, close or select a tab
+- `principia browser navigate <url> [--new-tab] [--scope <v>]`: Open a url in your tabs (answers with the page snapshot)
+- `principia browser tabs <action> [--tab-id <v>] [--url <v>] [--scope <v>]`: List, open, select or close your tabs
 - `principia browser snapshot [--full] [--scope <v>]`: The page as an outline with element refs (e12) to act on
 - `principia browser click <ref> [--element <v>] [--double] [--button <v>] [--scope <v>]`: Click an element by ref (answers with the new snapshot)
 - `principia browser hover <ref> [--element <v>] [--scope <v>]`: Move the mouse over an element by ref
@@ -230,7 +232,7 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia browser eval <expression> [--scope <v>]`: Run a JavaScript expression in the page and get its value as JSON
 - `principia browser upload <ref> --files <v> [--element <v>] [--scope <v>]`: Put files into a file input by ref (files from the business's artifacts, folder or projects only)
 - `principia browser download <url> [--ref <v>] [--name <v>] [--scope <v>]`: Download a url (or the link / image at a ref) with the business's cookies into its artifacts
-- `principia browser cookies list [--url <v>] [--domain <v>] [--values] [--scope <v>]`: This business's browser cookies (values hidden unless --values)
+- `principia browser cookies list [--url <v>] [--domain <v>] [--values] [--scope <v>]`: This business's browser cookies: names, domains and sizes (values: in the Mac window only)
 - `principia browser cookies set --url <v> --name <v> --value <v> [--domain <v>] [--path <v>] [--secure] [--http-only] [--expires-in-s <v>] [--scope <v>]`: Set a cookie in this business's browser
 - `principia browser cookies clear [--url <v>] [--domain <v>]`: Forget this business's browser cookies (all, or for one url or domain) (asks the founder: delete)
 - `principia browser pdf [--landscape] [--background] [--name <v>] [--scope <v>]`: Print the page to a PDF in the business's artifacts
@@ -246,7 +248,7 @@ Agent commands of this version, by noun (the founder's own commands are not list
 
 ### spend
 
-- `principia spend summary`: What agents spent
+- `principia spend summary`: What agents spent (--range 7d|30d|90d|week|month; default 7d)
 - `principia spend tokens`: Tokens used
 - `principia spend limits show`: Depth, concurrency and spend limits for agents starting agents
 
@@ -310,6 +312,16 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia forum conversation run`: Run a conversation
 - `principia forum collab`: Agents work together on something
 - `principia forum to-task`: Turn a message into a task
+- `principia forum seat read`: Your unread mentions and new Forum messages (or one channel or thread); marks them read
+- `principia forum seat post`: Post in a Forum channel as your seat
+- `principia forum seat reply`: Reply in a Forum thread as your seat
+- `principia forum seat ask`: Ask a person in the Forum and wait for the answer
+- `principia forum seat create-channel`: Create a Forum channel (or propose a department or a hire)
+- `principia forum seat mention`: Mention someone in the Forum (an agent is woken)
+- `principia forum seat ask-agent`: Ask a teammate agent (it is woken to answer)
+- `principia forum team activity`: What your teammates ran recently
+- `principia forum team usage`: Your team's tokens and cost
+- `principia forum team board`: Your business's board as your team sees it
 
 ### slack
 

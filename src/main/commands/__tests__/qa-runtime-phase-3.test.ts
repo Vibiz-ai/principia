@@ -31,7 +31,7 @@ describe('QA runtime phase pass 3 (§13.3): open bugs', () => {
   // Repro (built app): `principia backup list --limit 1 --json` → both backups, `nextCursor: null`, `truncated: false`;
   // `principia agent-context --json` says `"paged": false` for it. §8.1: every list takes --limit (default 50) and
   // --cursor. The rotation alone keeps up to 24 + 14 + 3 × 10 = 68 backups, past the default page of 50.
-  it.fails('backup list pages like every other list (§8.1)', () => {
+  it('backup list pages like every other list (§8.1)', () => {
     expect(byPath(['backup', 'list'])?.list).toBeTruthy()
   })
 
@@ -39,7 +39,7 @@ describe('QA runtime phase pass 3 (§13.3): open bugs', () => {
   // `principia_backup_restore` have `inputSchema.properties` without `id` (restore: only `request_id`), though both
   // fail with "A backup id is required" without one. An MCP client cannot know to send it. (The same gap: approval
   // show|approve|deny, activity show|undo, request show, skills get, chat start's prompt, task create's title.)
-  it.fails('the input schema of backup verify and backup restore names their id', () => {
+  it('the input schema of backup verify and backup restore names their id', () => {
     for (const p of [['backup', 'verify'], ['backup', 'restore']]) {
       const spec = byPath(p)!
       const schema = inputSchemaOf(spec) as { properties?: Record<string, unknown> } | null
@@ -51,7 +51,7 @@ describe('QA runtime phase pass 3 (§13.3): open bugs', () => {
   // with exit 0 and no `stream:closed` line: a supervising agent cannot tell "Principia restarted, reconnect" from a
   // normal end. The quit path calls CommandSocket.close(), which only stops accepting; live streams are cut by the
   // process exit.
-  it.fails('closing the command socket (quit, restore, restart) ends live watch streams with stream:closed', async () => {
+  it('closing the command socket (quit, restore, restart) ends live watch streams with stream:closed', async () => {
     const sock = path.join(dir, 'p.sock')
     const s = await startCommandSocket({ path: sock, handle: async () => ok('watch') })
     const lines: unknown[] = []
@@ -68,7 +68,7 @@ describe('QA runtime phase pass 3 (§13.3): open bugs', () => {
 
   // Same repro, the CLI side: when the connection drops without `stream:closed` (Principia quit, crashed or restarted),
   // `principia watch` exits 0, as if the stream had ended on purpose.
-  it.fails('principia watch exits non-zero when Principia goes away mid-stream', async () => {
+  it('principia watch exits non-zero when Principia goes away mid-stream', async () => {
     const sock = path.join(dir, 'raw.sock')
     const server = net.createServer((c) => {
       c.once('data', () => {

@@ -16,6 +16,10 @@ interface HiveToolCommand {
   /** a Slack run may call it (the Slack toolset) */
   slack?: boolean
   positional?: readonly string[]
+  /** §8.2: it starts agent work (depth, concurrency and spend limits apply) */
+  startsAgent?: boolean
+  /** §8.2: it starts agent work when this request key is true */
+  startsAgentIf?: string
 }
 
 /** old tool name -> its command. Reads are business scope; writes act on the caller's own session or task (`mine`). */
@@ -35,7 +39,7 @@ export const HIVE_TOOL_COMMANDS: Readonly<Record<string, HiveToolCommand>> = {
   task_update: { path: 'task edit', risk: 'W', summary: 'Change a task this chat tracks (status, title, brief)' },
   // DEPARTMENTS.md §9: a chat's company tools
   company_departments: { path: 'business departments', risk: 'R', summary: 'Your business\'s departments and agents (who does what)' },
-  company_file_task: { path: 'business file-task', risk: 'W', summary: 'File a task on your business\'s board for the right department', positional: ['title'] },
+  company_file_task: { path: 'business file-task', risk: 'W', summary: 'File a task on your business\'s board for the right department (start: true starts its agent now)', positional: ['title'], startsAgentIf: 'start' },
   company_create_department: { path: 'business create-department', risk: 'W', summary: 'Propose a new department (the founder confirms)' },
   // SLACK.md §11: the Slack toolset (session owners; steps of Slack runs)
   slack_list_channels: { path: 'slack list-channels', risk: 'R', summary: 'Slack channels you may read' },
@@ -43,7 +47,7 @@ export const HIVE_TOOL_COMMANDS: Readonly<Record<string, HiveToolCommand>> = {
   slack_search: { path: 'slack find', risk: 'R', summary: 'Search Slack messages', positional: ['query'] },
   slack_draft_reply: { path: 'slack draft-reply', risk: 'W', summary: 'Draft a Slack reply for the founder to send', slack: true },
   slack_post: { path: 'slack post', risk: 'W', summary: 'Post to Slack (as set up for this run)', slack: true },
-  principia_start_session: { path: 'slack start-session', risk: 'W', summary: 'Start a coding chat from a Slack run', slack: true },
+  principia_start_session: { path: 'slack start-session', risk: 'W', summary: 'Start a coding chat from a Slack run', slack: true, startsAgent: true },
   // AUTHORING.md: routines (writes become a draft the founder approves on a card)
   hive_workflow_schema: { path: 'workflow schema', risk: 'R', summary: 'The routine (workflow) authoring schema: nodes, templating, examples' },
   hive_repos_list: { path: 'workflow repos', risk: 'R', summary: 'Projects a routine may work in' },
@@ -53,7 +57,7 @@ export const HIVE_TOOL_COMMANDS: Readonly<Record<string, HiveToolCommand>> = {
   hive_workflow_validate: { path: 'workflow check', risk: 'R', summary: 'Validate a routine draft (errors, warnings, normalized form)' },
   hive_workflow_create: { path: 'workflow propose', risk: 'W', summary: 'Propose a new routine: the founder approves it on a card' },
   hive_workflow_update: { path: 'workflow propose-update', risk: 'W', summary: 'Propose a change to a routine: the founder approves it on a card' },
-  hive_workflow_run: { path: 'workflow start', risk: 'W', summary: 'Run a saved routine (on a run grant, or after the founder approves)' },
+  hive_workflow_run: { path: 'workflow start', risk: 'W', summary: 'Run a saved routine (on a run grant, or after the founder approves)', startsAgent: true },
   hive_draft_status: { path: 'workflow draft-status', risk: 'R', summary: 'Where a routine you proposed stands (pending, approved, rejected)' },
   hive_run_get: { path: 'workflow run-status', risk: 'R', summary: 'A routine run you started: its status and steps', positional: ['run_id'] }
 }
@@ -70,6 +74,8 @@ export const HIVE_TOOL_SPECS: readonly TypedSpec<`@${string}`>[] = Object.values
   cmd(c.path, `@${HIVE_TOOL_COMPOSITE}`, 'A', c.risk === 'R' ? 'B' : 'M', c.risk, c.summary, {
     ...(c.slack ? { slack: true } : {}),
     ...(c.positional ? { positional: c.positional } : {}),
+    ...(c.startsAgent ? { startsAgent: true } : {}),
+    ...(c.startsAgentIf ? { startsAgentIf: c.startsAgentIf } : {}),
     notes: ['Runs inside a Principia session or step (it acts as that session or its task).']
   })
 )

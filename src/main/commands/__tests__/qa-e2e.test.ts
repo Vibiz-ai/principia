@@ -67,7 +67,7 @@ d('§5: an approval card is only raised for a call that can run once approved', 
   // stored call then failed: `request show` = failed, `conflict: This worktree belongs to a task. Remove it from the
   // task (Remove Worktree…).` (worktrees.ts). The founder's click did nothing and the agent learns only afterwards that
   // it should have used `task work remove`. The same answer should come before the card (exit 1, no card).
-  it.fails('worktree remove of a task\'s worktree is refused before a card is raised', async () => {
+  it('worktree remove of a task\'s worktree is refused before a card is raised', async () => {
     const f = makeFixture({ cli: host({}) })
     row(f.db, 'repos', { id: 'repo_acme', name: 'acme-app', path: '/tmp/acme', added_at: 'x' })
     row(f.db, 'company_repos', { repo_id: 'repo_acme', company_id: CO_A })

@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto'
 import { ArgvError, parseArgv } from '../shared/commands/argv'
 import { COMMANDS, matchArgv, NOUNS, pathKey } from '../shared/commands/registry'
 import type { CallEnvelope, CallResult, CommandSpec } from '../shared/commands/types'
-import { EXIT, exitCodeOf } from '../shared/commands/types'
+import { EXIT, exitCodeOf, STREAM_APP_CLOSING } from '../shared/commands/types'
 import { COMMAND_SCHEMA, COMMAND_SCHEMA_STRING, parseSchema } from '../shared/commands/version'
 import { isLocalServe } from './serve'
 import { afterLogout, runLogin, type LoginIo } from './login'
@@ -320,14 +320,20 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
   try {
     if (spec.stream) {
       let code: number = EXIT.ok
+      /** the reason of the server's closing line; null: the connection just dropped */
+      let closed: string | null = null
       await io.stream(
         socket,
         env,
         (r) => {
           code = exitCodeOf(r)
-          if (!r.ok || json) printResult(io, r, json)
+          // --json is JSON lines: the reply is one line too, like every event after it
+          if (json) io.out(JSON.stringify(r))
+          else if (!r.ok) printResult(io, r, json)
         },
         (line) => {
+          const ev = line as { event?: string; payload?: { reason?: string } }
+          if (ev?.event === 'stream:closed') closed = ev.payload?.reason ?? 'closed'
           if (json) io.out(JSON.stringify(line))
           else {
             const l = line as { at?: string; event?: string; companyId?: string; payload?: unknown }
@@ -335,6 +341,12 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           }
         }
       )
+      // §9: a stream that ends without its closing line, or because Principia is going away, is not a normal end: a
+      // supervising agent tells "Principia quit or restarted, reconnect" from "done" by the exit code
+      if (code === EXIT.ok && (closed === null || closed === STREAM_APP_CLOSING)) {
+        io.err(closed === null ? 'principia: the connection to Principia dropped (it quit, crashed or restarted)' : 'principia: Principia is closing (quit or restart); run it again once it is back')
+        return EXIT.unreachable
+      }
       return code
     }
     const r = await io.call(socket, env, timeoutFor(spec, env))

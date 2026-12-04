@@ -966,8 +966,19 @@ Acceptance:
   run-status`). The broker sends each such call through dispatch as its owner (`gate` -> `callHiveTool`: audience,
   scope, idempotency, audit), and dispatch runs the `@hive.tool` composite, which calls `broker.serve`, the one
   implementation; the CLI runs the same commands from a session. Their input schemas are the tools' own.
-  Still separate: the `principia-forum` server (`forum_*`, `team_*`, bound to a Forum seat token) and the
-  `principia-browser` server (`browser_*`, its own browser token).
+  `workflow start`, `slack start-session` and `business file-task` with `start: true` start agent work: they count
+  against the §8.2 depth, concurrency and spend limits (`startsAgent`, `startsAgentIf`).
+- **The Forum and browser servers are registry commands too** (`src/shared/commands/seatTools.ts`). The
+  `principia-forum` server keeps its Forum seat token and the `principia-browser` server its browser grant, but every
+  call runs through dispatch as the token's owner (its step, or its session): `forum_*` / `team_*` are `forum seat
+  read|post|reply|ask|create-channel|mention|ask-agent` and `forum team activity|usage|board` (composite
+  `@forum.tool`, the seat from the step, never the request; `ask-agent` and `mention` wake agents and count against
+  §8.2), and `browser_*` are the browser ops (`browser navigate|tabs|snapshot|click|…|cookies list|cookies set`).
+  Audit, idempotency, the rate caps (keyed by the token's owner) and the limits apply; the grant's own tabs ride
+  along (`bound`), and the browser tool's own answer (its images) goes back to the server as it was (`raw`).
+- **Cookie values stay in the window (§14).** `browser cookies list --values` answers only the founder in the Mac
+  window; an agent, General, a paired terminal and the phone get names, domains and sizes. General never uses a
+  business's browser profile (its sign-ins): its browser ops run in General's own.
 - **`principia mcp` in every session**: attached next to `hive` in every claude/codex session's `--mcp-config` (codex:
   `-c mcp_servers`) and every claude/codex step, with the spawn's own token (`commands/mcpAttach.ts`); claude
   pre-allows the read tools. It lists only `principia_*` there (`PRINCIPIA_MCP_ALIASES=0`): the old names stay the hive

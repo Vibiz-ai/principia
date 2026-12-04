@@ -24,7 +24,15 @@ export interface BrowserGrantRequest {
   agent: string
   /** the chat or task (BrowserScope: pane:<session>, task:<task>, run:<run>): its own tabs, never another's */
   sessionKey: string
+  /** CLI-FIRST.md §1 rule 4: the owner the token's calls run as in the command layer (s_… session, st_… step) */
+  ownerId?: string | null
 }
+
+/**
+ * CLI-FIRST.md §1 rule 4, §10: a tool call through the command layer as the grant's owner (dispatch: audience, scope,
+ * idempotency, audit, rate limits), which runs the same tools. null: no owner to run as (the call runs here directly).
+ */
+export type BrowserViaCommands = (grant: BrowserGrantRequest & { ownerId: string }, tool: string, args: unknown) => Promise<BrowserToolResult>
 
 interface Grant extends BrowserGrantRequest {
   expires: number
@@ -51,7 +59,15 @@ export class BrowserService {
   /** calls of one chat or task run one at a time (two agents in it never interleave clicks); chats run side by side */
   private queues = new Map<string, Promise<unknown>>()
 
+  /** set once the command layer is up (commands/wire.ts) */
+  private via: BrowserViaCommands | null = null
+
   constructor(private readonly o: BrowserServiceOptions) {}
+
+  /** From now on every token call with an owner goes through the command layer (one code path, audited). */
+  useCommands(via: BrowserViaCommands | null): void {
+    this.via = via
+  }
 
   get url(): string | null {
     return this.port ? `http://127.0.0.1:${this.port}` : null
@@ -106,6 +122,7 @@ export class BrowserService {
     if (!g) return null
     if (!isBrowserTool(tool)) return Promise.resolve({ content: [{ type: 'text', text: `Unknown tool ${tool}` }], isError: true })
     // the cookie jar is cleared by the founder only, through `principia browser cookies clear` (an approval)
+    if (this.via && g.ownerId) return this.via({ companyId: g.companyId, agent: g.agent, sessionKey: g.sessionKey, ownerId: g.ownerId }, tool, args)
     return this.run(g.companyId, g.sessionKey, g.agent, tool, args)
   }
 
@@ -113,13 +130,14 @@ export class BrowserService {
    * CLI-FIRST.md §12.5: one tool call for a company and scope the command layer has already decided (its caller's own
    * chat or task; never an argument). Same queue as the MCP path: two callers of one chat never interleave.
    */
-  run(companyId: string, scope: string, agent: string, tool: string, args: unknown): Promise<BrowserToolResult> {
+  run(companyId: string, scope: string, agent: string, tool: string, args: unknown, opts: { founder?: boolean } = {}): Promise<BrowserToolResult> {
     if (!isBrowserTool(tool)) return Promise.resolve({ content: [{ type: 'text', text: `Unknown tool ${tool}` }], isError: true })
     const g = { companyId, sessionKey: scope, agent }
     const b = this.o.backend.forCompany(g.companyId, g.sessionKey)
     const caller = {
       agent: g.agent,
       sessionKey: g.sessionKey,
+      founder: opts.founder === true,
       activity: (doing: string) => this.o.backend.setActivity(g.companyId, { agent: g.agent, doing, at: new Date(this.now()).toISOString(), sessionKey: g.sessionKey })
     }
     const key = `${g.companyId}|${g.sessionKey}`

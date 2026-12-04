@@ -28,7 +28,8 @@ export function refusal(spec: CommandSpec, caller: Caller): string | null {
   if (caller.kind === 'slack') {
     if (noun === 'browser') return 'A Slack run has no browser'
     if (spec.risk !== 'read' && !spec.slack) return `A Slack run cannot ${name}`
-    if (spec.startsAgent) return `A Slack run cannot ${name}`
+    // a Slack run starts no agent work, except what the Slack toolset is for (slack start-session: a flagged write)
+    if (spec.startsAgent && !spec.slack) return `A Slack run cannot ${name}`
   }
   if (caller.kind === 'task' && spec.risk !== 'read' && spec.scope !== 'mine' && noun !== 'task') return 'A task run changes only its own task and its children'
   return null

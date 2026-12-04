@@ -30,6 +30,11 @@ export function guardAgentArgs(spec: CommandSpec, caller: Caller, req: unknown):
       }
       return req
     }
+    // §14: secret values never leave the window. A cookie's value is a session (Stripe, Gmail…): only the founder
+    // reads values; everyone else gets names, domains and sizes
+    case 'browser cookies list':
+      if (r.values === true) throw forbidden('Cookie values are the founder\'s: an agent sees names, domains and sizes only (drop --values)')
+      return { ...r, values: false }
     // §12.5: an agent's browser is its own chat's or task's tabs, whatever scope the request names
     case 'browser state':
     case 'browser goto':

@@ -21,7 +21,7 @@ import type { Simctl } from '../../sim/simctl'
 export interface ExtrasHost {
   /** the company browser (null: not in this Principia) */
   browser(): {
-    run(companyId: string, scope: string, agent: string, tool: BrowserTool, args: unknown): Promise<BrowserToolResult>
+    run(companyId: string, scope: string, agent: string, tool: BrowserTool, args: unknown, opts?: { founder?: boolean }): Promise<BrowserToolResult>
     clearCookies(companyId: string, filter: { url?: string; domain?: string }): Promise<number>
   } | null
   /** shell.openExternal on the founder's screen */
@@ -177,9 +177,17 @@ export function makeExtrasComposites(get: () => ExtrasHost | null, now: () => nu
     'browser.op': async (args, ctx) => {
       const key = pathKey(ctx.spec.path)
       const companyId = businessOf(args, ctx)
-      const scope = browserScopeOf(ctx.caller, args)
+      // a browser grant's own tabs (a conversation run's chat tabs) when its server called; else the caller's own
+      const scope = ctx.caller.kind !== 'founder' && ctx.bound?.browserScope ? ctx.bound.browserScope : browserScopeOf(ctx.caller, args)
       const { tool, args: toolArgs } = toolOf(key, args)
-      return asResult(await browser().run(companyId, scope, agentName(ctx.caller), tool, toolArgs))
+      // §14: secret values never leave the window. A cookie's value is a sign-in: it is shown in the Mac window only,
+      // never to a terminal (a paired token is a file any process of the founder can read), the phone or an agent
+      const window = ctx.caller.kind === 'founder' && ctx.caller.via === 'ui'
+      if (key === 'browser cookies list' && args.values === true && !window) throw new HiveError('forbidden', 'Cookie values are shown in the Mac window only (a cookie is a sign-in); this answer has names, domains and sizes without --values')
+      const r = await browser().run(companyId, scope, agentName(ctx.caller), tool, toolArgs, { founder: window })
+      // the principia-browser server hands the tool's own answer on (its image blocks too)
+      ctx.raw?.(r)
+      return asResult(r)
     },
     'browser.cookies.clear': async (args, ctx) => {
       const companyId = businessOf(args, ctx)

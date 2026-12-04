@@ -460,6 +460,32 @@ export class ForumService implements ForumBridge {
     return this.tokens.get(token)?.caller ?? null
   }
 
+  /** The Forum seat a step holds (its token's caller); null when the step has none. */
+  seatOfStep(stepId: string): ForumCaller | null {
+    const token = this.stepTokens.get(stepId)
+    return token ? (this.tokens.get(token)?.caller ?? null) : null
+  }
+
+  /**
+   * One Forum tool as a seat (the command layer's `forum seat …` / `forum team …` commands run here). Throws
+   * ForumRefusal with the line the agent sees.
+   */
+  async callTool(caller: ForumCaller, tool: ForumTool, args: unknown, signal?: AbortSignal): Promise<string> {
+    if (!this.enabled()) throw new ForumRefusal('The Forum is off in this Principia')
+    const text = await this.api.call(caller, tool, args, signal ? { signal } : {})
+    if (FORUM_WRITES.has(tool) && caller.stepId) this.stepWrites.add(caller.stepId)
+    return text
+  }
+
+  /**
+   * CLI-FIRST.md §1 rule 4: once the command layer is up, every principia-forum call runs through it as the token's
+   * step (dispatch: audience, scope, idempotency, audit, rate and the §8.2 limits), then callTool.
+   */
+  useCommands(via: ((caller: ForumCaller, tool: ForumTool, args: unknown, signal: AbortSignal) => Promise<{ status: number; text: string }>) | null): void {
+    this.via = via
+  }
+  private via: ((caller: ForumCaller, tool: ForumTool, args: unknown, signal: AbortSignal) => Promise<{ status: number; text: string }>) | null = null
+
   private httpCall(token: string, tool: ForumTool, args: unknown, signal: AbortSignal): Promise<{ status: number; text: string }> | null {
     const entry = this.tokens.get(token)
     if (!entry) return null
@@ -468,12 +494,9 @@ export class ForumService implements ForumBridge {
     if (entry.hits.length >= FORUM_LIMITS.httpPerMinute) return Promise.resolve({ status: 429, text: `Too many Forum calls (limit ${FORUM_LIMITS.httpPerMinute} per minute). Wait a minute.` })
     entry.hits.push(t)
     if (!this.enabled()) return Promise.resolve({ status: 403, text: 'The Forum is off in this Principia' })
-    return this.api
-      .call(entry.caller, tool, args, { signal })
-      .then((text) => {
-        if (FORUM_WRITES.has(tool) && entry.caller.stepId) this.stepWrites.add(entry.caller.stepId)
-        return { status: 200, text }
-      })
+    if (this.via && entry.caller.stepId) return this.via(entry.caller, tool, args, signal)
+    return this.callTool(entry.caller, tool, args, signal)
+      .then((text) => ({ status: 200, text }))
       .catch((e: unknown) => (e instanceof ForumRefusal ? { status: 400, text: e.message } : { status: 500, text: `Forum error: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}` }))
   }
 

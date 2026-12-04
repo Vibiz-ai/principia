@@ -318,6 +318,13 @@ export function checkScope(spec: CommandSpec, caller: Caller, req: unknown, host
   }
 
   if (caller.kind === 'general') {
+    // §4: General never reaches a business's sign-ins. A business's browser profile holds them (its cookie jar, its
+    // signed-in pages), so General's browser is General's own; a business's browser is that business's agents'
+    if (spec.path[0] === 'browser') {
+      const named = req && typeof req === 'object' ? (req as { companyId?: unknown }).companyId : undefined
+      const other = [...companies].some((c) => c !== PERSONAL_COMPANY_ID) || (typeof named === 'string' && named !== PERSONAL_COMPANY_ID)
+      if (other) throw forbidden('General cannot use a business\'s browser (its sign-ins are that business\'s): start the work in the business with principia business ask')
+    }
     // generalAny (§4): General reads, sends to, stops and waits on any chat of any business, not only its own
     if (spec.scope === 'mine' && !spec.generalAny) for (const x of ids) if (!ownsEntity(caller, x.kind, x.id, host)) throw notFound()
     return { companyId: single(companies), req, visible: null }
@@ -386,6 +393,34 @@ export function ownsEntity(caller: Caller, kind: EntityKind, id: string, host: S
   if (kind === 'task') return caller.kind === 'task' ? host.taskTree(caller.taskId).has(id) : true
   // everything else is a business object: business scope already checked it
   return true
+}
+
+/**
+ * §11 "B (agents: M)": a business caller's own rows of a list (spec.listMine). `session`: a row is a session (its id);
+ * `owner`: a row names its session / run / step (an ask). Founder and General see every row. Rows that name none of
+ * these stay (they belong to no session).
+ */
+export function filterMine(result: unknown, caller: Caller, mode: 'session' | 'owner' | undefined, host: ScopeHost): unknown {
+  if (!mode || caller.kind === 'founder' || caller.kind === 'general') return result
+  const keep = (row: unknown): boolean => {
+    if (!row || typeof row !== 'object') return true
+    const r = row as { id?: unknown; sessionId?: unknown; runId?: unknown; stepId?: unknown }
+    if (mode === 'session') return typeof r.id !== 'string' || ownsEntity(caller, 'session', r.id, host)
+    const s = typeof r.sessionId === 'string' && r.sessionId ? r.sessionId : null
+    const run = typeof r.runId === 'string' && r.runId ? r.runId : null
+    const step = typeof r.stepId === 'string' && r.stepId ? r.stepId : null
+    if (!s && !run && !step) return true
+    return (!!s && ownsEntity(caller, 'session', s, host)) || (!!run && ownsEntity(caller, 'run', run, host)) || (!!step && ownsEntity(caller, 'step', step, host))
+  }
+  if (Array.isArray(result)) return result.filter(keep)
+  if (result && typeof result === 'object' && Array.isArray((result as { items?: unknown }).items)) {
+    const items = (result as { items: unknown[] }).items
+    const kept = items.filter(keep)
+    const out: Record<string, unknown> = { ...(result as object), items: kept }
+    if (kept.length !== items.length && typeof out.total === 'number') out.total = kept.length
+    return out
+  }
+  return result
 }
 
 /**
