@@ -23,6 +23,14 @@ function founderToken(env: NodeJS.ProcessEnv): string | null {
   }
 }
 
+// `principia … --json | head`: the reader went away; that is the end of the output, not a crash
+for (const s of [process.stdout, process.stderr]) {
+  s.on('error', (e: NodeJS.ErrnoException) => {
+    if (e.code === 'EPIPE') process.exit(process.exitCode ?? 0)
+    throw e
+  })
+}
+
 async function main(): Promise<void> {
   const env = process.env
   const code = await run(process.argv.slice(2), {

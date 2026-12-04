@@ -954,12 +954,36 @@ Acceptance:
 - **agent-context** lists each command's `usage` and `flags`; `--noun`, `--command` narrow it and `--schemas` adds the
   JSON Schema of the request (zod `toJSONSchema`). `principia mcp` reads it a noun at a time to stay under the 256 KiB
   agent cap; `agent-context` therefore skips the per-second burst limit (never the per-minute one).
-- **MCP.** `principia mcp` lists `principia_<noun>_<verb>` for every command the caller may run, plus the old names as
-  aliases (`hq_overview|start_chat|chat_result|create_company`, `principia_repos`, `hive_repos_list`,
-  `connections_list`, `hive_workflow_list`). Inside the app the hive server's `hq_*` tools now run through dispatch as
-  General (`callHqAlias`), so local and cloud chats (hostedMcp) share one copy. The other hive tool families (task_*,
-  forum_*, slack_*, browser_*, workflow writes) are still served by the hive server through the broker; generating them
-  from the registry is open.
+- **MCP.** `principia mcp` lists `principia_<noun>_<verb>` for every command the caller may run (an optional request
+  is its object: lists take `limit` and `cursor`, writes `request_id`), plus the old names as aliases
+  (`hq_overview|start_chat|chat_result|create_company`, `principia_repos`, `hive_repos_list`, `connections_list`,
+  `hive_workflow_list`, and every hive tool name below). Inside the app the hive server's `hq_*` tools run through
+  dispatch as General (`callHqAlias`, with the broker's abort signal).
+- **The hive tool families are registry commands** (`src/shared/commands/hiveTools.ts`): `task_*` (`task get|find|note|
+  report|ask|file|handoff|brief-edit|criterion|decide|proof|edit`), `company_*` (`business departments|file-task|
+  create-department`), `slack_*` (`slack list-channels|read-thread|find|draft-reply|post|start-session`) and
+  `hive_workflow_*` (`workflow schema|repos|profiles|find|get|check|propose|propose-update|start|draft-status|
+  run-status`). The broker sends each such call through dispatch as its owner (`gate` -> `callHiveTool`: audience,
+  scope, idempotency, audit), and dispatch runs the `@hive.tool` composite, which calls `broker.serve`, the one
+  implementation; the CLI runs the same commands from a session. Their input schemas are the tools' own.
+  Still separate: the `principia-forum` server (`forum_*`, `team_*`, bound to a Forum seat token) and the
+  `principia-browser` server (`browser_*`, its own browser token).
+- **`principia mcp` in every session**: attached next to `hive` in every claude/codex session's `--mcp-config` (codex:
+  `-c mcp_servers`) and every claude/codex step, with the spawn's own token (`commands/mcpAttach.ts`); claude
+  pre-allows the read tools. It lists only `principia_*` there (`PRINCIPIA_MCP_ALIASES=0`): the old names stay the hive
+  server's. A cloud chat hosts it on the Mac with the rest of its servers (chat/hostedMcp.ts), and the reaper adopts the
+  hosted process so the session token's peer check holds.
+- **Argv.** A switch (`--enter`, `--cloud`, `--stat`, `--draft`) never takes the next word: the spec's flags say, and for a
+  channel command the CLI asks agent-context for the flag types first. Flags a command does not take are `bad_request`
+  naming them (zod would strip them); a lone value fills a list flag (`--paths /one`); `--limit` must be a number. Help
+  is `--help`, `-h`, `principia help …` or `principia <noun> help`, never a `help` argument. Positional forms:
+  `project add <folder>…`, `task comment <id> <text>`, `chat start <prompt> [--project <name>] [--cloud]` (terminal size
+  defaults), `task list [--status] [--agent]`.
+- **General's limits**: a business named by name (`business ask`, `hq_start_chat`) or by a project (`worktree create`)
+  is resolved before the limits step, so concurrency and spend apply. A failed `worktree create` cancels the task it
+  filed; a started one returns the worktree, session and run ids and the next command.
+- **Waits end with their caller**: `wait` and `chat result` stop when the socket client goes (or the MCP call is
+  canceled). The socket answers a client that half-closes after its request.
 - **Founder token**: the CLI outside every session reads `<userData>/cli/founder.token` if present; `principia login`
   (pairing, §12.4) is not built yet.
 - **QA run** (built app, temp `HIVE_USER_DATA`, two shell sessions): `which principia` was the launcher; agent-context

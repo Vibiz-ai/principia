@@ -18,7 +18,8 @@ import { parseArgv } from '../../../shared/commands/argv'
 import type { CallEnvelope, Caller } from '../../../shared/commands/types'
 import { FOUNDER_CLI } from '../../../shared/commands/types'
 import { loadTools, mcpHandlers } from '../../../cli/mcp'
-import { AGENT_A, AGENT_B, CO_A, GENERAL, makeFixture, nativeOk, taskInput } from './fixture'
+import { AGENT_A, AGENT_B, CO_A, GENERAL, makeFixture, nativeOk, row, taskInput } from './fixture'
+import { callHqAlias } from '../mcpAliases'
 
 const d = nativeOk ? describe : describe.skip
 const as = (caller: Caller) => ({ kind: 'caller' as const, caller })
@@ -234,5 +235,53 @@ d('§3.3: the socket answers a client that half-closes after its request', () =>
       await s.close()
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+d('§8.2: General\'s starts count against the business it names by name or by project', () => {
+  const live = (f: ReturnType<typeof makeFixture>): void => {
+    for (let i = 0; i < 4; i++) row(f.db, 'sessions', { id: `s_live${i}`, title: 't', profile_id: 'p', adapter: 'claude', cwd: '/', status: 'running', cols: 80, rows: 24, started_at: 'x', artifacts_dir: '/', log_path: '/', company_id: CO_A, cmd_started_by: 's_general', cmd_depth: 1 })
+  }
+  it('`business ask Acme …` and hq_start_chat at the limit are limit_reached, and nothing starts', async () => {
+    const hqCall = vi.fn(async () => ({ session_id: 's_new' }))
+    const f = makeFixture({ cli: { hq: { overview: () => ({}), call: hqCall } } })
+    live(f)
+    const byName = await f.layer.call({ v: 1, command: ['business', 'ask'], args: { business: 'Acme', prompt: 'Write it' } }, as(GENERAL))
+    expect(code(byName)).toBe('limit_reached')
+    await expect(callHqAlias(f.layer, 's_general', 'hq_start_chat', { company: 'Acme', prompt: 'Write it' })).rejects.toThrow(/agent-started/)
+    expect(hqCall).not.toHaveBeenCalled()
+  })
+
+  it('`worktree create <project>` counts against the project\'s business', async () => {
+    const f = makeFixture({ cli: {}, handlers: { 'repos:list': () => [{ id: 'repo_1', name: 'qa-site', companyId: CO_A, path: '/tmp/qa-site', exists: true }] } })
+    live(f)
+    const r = await f.layer.call({ v: 1, command: ['worktree', 'create'], args: { project: 'qa-site', title: 'x', prompt: 'y' } }, as(GENERAL))
+    expect(code(r)).toBe('limit_reached')
+    expect(f.calls.some((c) => c.channel === 'tasks:create')).toBe(false)
+  })
+})
+
+d('§9: a wait stops when its caller goes away', () => {
+  it('wait and chat result end (canceled) once the caller\'s signal aborts, long before their timeout', async () => {
+    const t = 0
+    const f = makeFixture({
+      cli: {
+        session: () => ({ id: 's_agenta', status: 'running', title: 't', companyId: CO_A }) as never,
+        chat: () => ({ turn: 'working', items: [] }) as never,
+        // the clock never moves: only the caller going away can end these waits
+        now: () => t,
+        sleep: () => new Promise((r) => setTimeout(r, 1))
+      }
+    })
+    const ac = new AbortController()
+    setTimeout(() => ac.abort(), 5)
+    const started = Date.now()
+    const w = await f.layer.call({ v: 1, command: ['wait'], args: { for: 'done', chatId: 's_agenta', timeout: 3300 } }, { kind: 'caller', caller: AGENT_A, signal: ac.signal })
+    expect(code(w)).toBe('canceled')
+    const ac2 = new AbortController()
+    ac2.abort()
+    const c = await f.layer.call({ v: 1, command: ['chat', 'result'], args: { id: 's_agenta', waitS: 600 } }, { kind: 'caller', caller: AGENT_A, signal: ac2.signal })
+    expect(code(c)).toBe('canceled')
+    expect(Date.now() - started).toBeLessThan(5000)
   })
 })
