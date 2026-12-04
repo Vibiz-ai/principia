@@ -1,6 +1,6 @@
 # Principia, CLI-first (one command layer)
 
-Status: approved design, ready to build. Branch `feat/cli-first`. This doc wins on the command layer; CONTRACT.md still
+Status: approved design; the Foundation (§13.1) is built (see §13.1.1 for where it differs from the design and why). Branch `feat/cli-first`. This doc wins on the command layer; CONTRACT.md still
 wins on the IPC types it describes. If code and this doc disagree, fix one of them in the same commit.
 
 Principia is a business IDE: businesses with their own keys, memory, agents, board, Forum, Slack, connections, autopilot
@@ -797,6 +797,59 @@ Acceptance:
    cursors walk a 120-item list in 3 pages; a 1 MiB result to an agent comes back `truncated: true` under 256 KiB.
 9. Running the built app (temp userData): every existing view still loads and works (the UI goes through `dispatch`);
    `ls <userData>/run` shows `principia.sock` with mode `srw-------`.
+
+#### 13.1.1 Foundation as built (where reality differs, and why)
+
+Built: `src/shared/commands/` (types, version, `define.ts` shorthand, `nouns/*`, registry with the compile-time
+channel check, `access.ts` coarse matrix, argv parser) and `src/main/commands/` (dispatch, callers, context, tokens,
+peer, socket, scope, approvals, requests, audit + `undo.ts`, limits, paging, events scoping, composites, wire, hooks),
+`native/peercred/` (the N-API addon). Tests: `src/shared/commands/registry.test.ts`, `src/main/commands/__tests__/`.
+
+Differences from the design above, each on purpose:
+
+- **No `SCHEMA_VERSION` bump.** The command tables (`DDL_COMMANDS`) and columns (`COMMANDS_ADDED_COLUMNS`) are added
+  in `healV2Columns` like every table since v2 (Forum, orchestrator, phone): an older build keeps opening the same
+  hive.db. A version bump would lock the founder's installed app out of a db a dev build touched.
+- **Column names.** `runs` already has `started_by_json` (authoring), so the §8.2 stamp is `cmd_started_by` /
+  `cmd_depth` on `sessions` and `runs`. The stamp holds the starting caller's **owner id** (`s_…` / `st_…`), NULL = the
+  founder, so `mine` and child-token depth read it directly. It is written by `stampSpawn` right after the insert, from
+  the call context (AsyncLocalStorage).
+- **Approval cards** are stored like the other non-CHECK kinds: `kind 'command'` / `channel 'cli'` are rows
+  `'question'/'mcp'` + `asks.cmd_approval_id`. They survive boot recovery and session end like author and Slack cards.
+  A denial or timeout answers `approval_denied` / `approval_expired` (exit 8).
+- **Token caller** is resolved from the owner on first use and frozen then (the session row may not exist yet when the
+  spawn env is built); parent and depth are fixed at mint from the call context, else from the row's stamp. Tokens are
+  minted through the reaper's `tag()` (every session, chat and step spawn already goes through it) and revoked in
+  `reap()` (every owner end already does). Startup revokes every owned token (nothing survives a restart yet; the
+  runtime phase's daemon changes that).
+- **The window (founder/ui)** goes through `CommandLayer.ui()`: results and errors are exactly the handler's, writes are
+  audited with their undo, reads are not; nothing is paged or cut for the window (it needs whole results). The UI's own
+  request ids (double-click replay) come with the UI phase, when the renderer calls `cmd()`.
+- **The phone (founder/phone)** is audited for writes only: it reads to draw its views like the window does, and
+  recording those reads would bury the log. Its `newChat` (`sessions:create`) goes through the same path.
+- **Order in dispatch:** audience and the coarse scope (`refusal`) run before the args are parsed, so a refused caller
+  learns nothing from validation errors. A business caller's own business is filled in before validation where the
+  request takes one (top level, or one level down where it is required, e.g. `tasks:create`'s `task.companyId`).
+- **One command per channel in the foundation.** Where the design maps two channels to one command with a flag, the
+  foundation has two commands: `business overview` (`company:overview`), `business dashboard` (`app:dashboard`),
+  `business import-preview`, `cloud keys set`, `cloud phone set`, `cloud pause business`, `business autopilot set`,
+  `app providers sign-in-wait|sign-in-code|sign-in-cancel`. The CLI phase may add the flag forms as aliases.
+  `request show` is its own noun (`request`). `open-url` is founder-only (`app:openExternal`) until the extras phase
+  adds the agent version with its rate limit.
+- **Composites built now:** `approval list|show|approve|deny`, `activity list|show|undo`, `request show`,
+  `spend limits show`, `agent-context`. Not yet (CLI phase and later): `business show`, `chat result`, `search tasks`,
+  the merged `search`, `wait`, `watch`, `terminal read|send|wait`, the browser tool ops, `slack draft|post` tools,
+  `workflow schema`, `forum ask|mention|…` tools, `spend limits set`.
+- **Undo** exists for: business pause/archive/autopilot/playbook on+pause, agent pause/resume, schedule enable, Slack
+  trigger enable, memory pause, cloud pause (+ per business), task update (previous fields), settings (previous
+  values). Others record no undo.
+- **Limits settings** are read from the `settings` row `commandLimits` (JSON) directly; there is no Settings UI or
+  `spend limits set` yet. A `money` approval past the spend cap, once approved, allows one more cap for that UTC day.
+- **peercred packaging:** the addon is not in the asar: `electron-builder.yml` copies it to
+  `Contents/Resources/native/peercred.node` (`extraResources`), built by `npm run build:peercred` (also at the end of
+  `postinstall`; a failed build leaves `peerCheck: unavailable`, tokens still work). It is plain N-API, so the same
+  binary loads in Node (tests) and Electron. `scripts/mac-sign.mjs` signs it with the other nested binaries (it walks
+  every Mach-O file under `Contents`).
 
 ### 13.2 CLI
 
