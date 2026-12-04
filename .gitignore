@@ -17,3 +17,4 @@ cloud/workspace/
 dist-phone-site/
 .vercel/
 test-results/
+native/*/build/

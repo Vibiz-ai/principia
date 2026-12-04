@@ -20,6 +20,9 @@ extraResources:
   - from: resources
     to: resources
     filter: ['**/*', '!brand/**'] # README art, not needed in the app
+  # CLI-FIRST.md §3.3: the command socket's peer check (N-API addon, npm run build:peercred)
+  - from: native/peercred/build/Release/peercred.node
+    to: native/peercred.node
 mac:
   # docs/RELEASING.md: dmg for people downloading from the site, zip for the updater (electron-updater installs
   # from the zip). Apple Silicon only. Stable names, so

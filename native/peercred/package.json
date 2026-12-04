@@ -1,0 +1,8 @@
+{
+  "name": "peercred",
+  "private": true,
+  "version": "1.0.0",
+  "description": "CLI-FIRST.md §3.3: the pid and uid of a unix socket's peer (macOS, N-API)",
+  "main": "build/Release/peercred.node",
+  "gypfile": true
+}
