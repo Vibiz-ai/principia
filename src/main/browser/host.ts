@@ -634,7 +634,15 @@ export class BrowserHost {
         })()
         return { data: Buffer.concat(chunks), name, mime: res.headers.get('content-type'), finalUrl: res.url || url }
       },
-      uploadRefusal: (file) => (this.o.uploadRefusal ? this.o.uploadRefusal(companyId, file) : 'Uploads are not available in this browser.')
+      uploadRefusal: (file) => (this.o.uploadRefusal ? this.o.uploadRefusal(companyId, file) : 'Uploads are not available in this browser.'),
+      pdf: async (o) => {
+        const tab = await this.ensureTab(companyId, scope)
+        try {
+          return await tab.view.webContents.printToPDF({ landscape: o.landscape === true, printBackground: o.background !== false })
+        } catch (e) {
+          throw new BrowserError(`The page could not be printed: ${String(e).split('\n')[0]}`)
+        }
+      }
     }
   }
 

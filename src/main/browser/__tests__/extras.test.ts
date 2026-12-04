@@ -160,6 +160,18 @@ describe('the new browser tools (§12.5)', () => {
     expect(b.cdp.calls.find((c) => c.method === 'Page.printToPDF')?.params).toMatchObject({ landscape: true, printBackground: true })
   })
 
+  it('pdf uses the browser\'s own printer when the host has one (CDP printToPDF is not served by Electron)', async () => {
+    const b = new FakeBrowser()
+    const x = b.extras as FakeExtras & { pdf?: BrowserExtras['pdf'] }
+    const asked: unknown[] = []
+    x.pdf = async (o) => (asked.push(o), Buffer.from('%PDF electron'))
+    const r = await runBrowserTool(b, caller, 'browser_pdf', {})
+    expect(r.isError).toBeFalsy()
+    expect(asked).toEqual([{ landscape: false, background: true }])
+    expect(x.saved[0]!.data.toString()).toBe('%PDF electron')
+    expect(b.cdp.methods()).not.toContain('Page.printToPDF')
+  })
+
   it('download: by url or a link ref into artifacts; blocked and runnable files are refused', async () => {
     const b = new FakeBrowser()
     const x = b.extras as FakeExtras
@@ -174,6 +186,8 @@ describe('the new browser tools (§12.5)', () => {
     const exe = await runBrowserTool(b, caller, 'browser_download', { url: 'https://acme.test/setup.pkg' })
     expect(exe.isError).toBe(true)
     expect(text(exe)).toContain('can run programs')
+    // refused before anything is fetched
+    expect(x.fetched).not.toContain('https://acme.test/setup.pkg')
     expect(x.saved.map((s) => s.name)).toEqual(['q3.pdf', 'invoice.pdf'])
   })
 

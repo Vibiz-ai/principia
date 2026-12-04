@@ -75,6 +75,8 @@ export interface BrowserExtras {
   fetch(url: string, maxBytes: number): Promise<{ data: Buffer; name: string | null; mime: string | null; finalUrl: string }>
   /** null: this file may be put into a page; otherwise why not */
   uploadRefusal(file: string): string | null
+  /** the active tab printed to PDF by the browser itself (Electron's printToPDF: CDP's Page.printToPDF is not served) */
+  pdf?(o: { landscape?: boolean; background?: boolean }): Promise<Buffer>
 }
 
 /** A download through `browser_download` is capped here (the panel's own downloads have their own cap). */
@@ -301,6 +303,8 @@ async function run(b: CompanyBrowser, caller: Caller, tool: BrowserTool, a: Reco
       const v = b.checkUrl(addressToUrl(raw))
       if (!v.ok) return fail(v.reason)
       if (!/^https?:/i.test(v.url)) return fail('Only http and https files can be downloaded.')
+      const asked = safeDownloadName(str(a.name).trim() || nameFromUrl(v.url) || 'download')
+      if (isExecutableName(asked)) return fail(`${asked} can run programs on the Mac: download it in the browser panel, where the founder says yes to it.`)
       caller.activity(`Downloading from ${hostOf(v.url)}`)
       const got = await x.fetch(v.url, FETCH_MAX_BYTES)
       const after2 = b.checkUrl(got.finalUrl)
@@ -346,8 +350,8 @@ async function run(b: CompanyBrowser, caller: Caller, tool: BrowserTool, a: Reco
     case 'browser_pdf': {
       const x = need(b)
       caller.activity('Printing the page to PDF')
-      const { driver } = await b.driver()
-      const pdf = await driver.pdf({ landscape: a.landscape === true, background: a.background !== false })
+      const o = { landscape: a.landscape === true, background: a.background !== false }
+      const pdf = x.pdf ? await x.pdf(o) : await (await b.driver()).driver.pdf(o)
       const base = str(a.name).trim() || `page-${new Date().toISOString().replace(/[:.]/g, '-')}`
       const name = safeDownloadName(/\.pdf$/i.test(base) ? base : `${base}.pdf`)
       const saved = x.saveArtifact(name, pdf)
