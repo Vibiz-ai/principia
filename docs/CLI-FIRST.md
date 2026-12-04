@@ -1,6 +1,6 @@
 # Principia, CLI-first (one command layer)
 
-Status: approved design; the Foundation (§13.1) is built (see §13.1.1 for where it differs from the design and why). Branch `feat/cli-first`. This doc wins on the command layer; CONTRACT.md still
+Status: approved design; the Foundation (§13.1), the CLI (§13.2) and the Runtime (§13.3, minus the session daemon and Web Push) are built (see §13.1.1, §13.2.1 and §13.3.1 for where each differs from the design and why). Branch `feat/cli-first`. This doc wins on the command layer; CONTRACT.md still
 wins on the IPC types it describes. If code and this doc disagree, fix one of them in the same commit.
 
 Principia is a business IDE: businesses with their own keys, memory, agents, board, Forum, Slack, connections, autopilot
@@ -700,7 +700,7 @@ The `forum` shim stays as an alias: `forum <args>` → `principia forum <args>`.
 | `app linear status` | `linear:status` | H | F | R |
 | `open-url <url>` | NEW (extras §12.5; founder: `app:openExternal`) | A | B | W |
 | `agent-context`, `watch`, `wait`, `request show`, `skills list|get`, `mcp`, `login`, `logout`, `version` | CLI/composite | A (login/logout: H) | — | R |
-| `serve`, `serve service install|status|uninstall`, `daemon status|restart`, `backup list|create|verify|restore` | runtime §13.3 | H | F | R/W (restore: X delete) |
+| `serve`, `serve service install|status|uninstall` (CLI-local, §13.3.1), `serve restore status|pause|resume`, `daemon status`, `backup list|create|verify|restore` | runtime §13.3 | H | F | R/W (restore: X delete) |
 
 U: `app:home`, `app:canvas` (view composites, replaced by commands in the UI phase), `app:quit`, `app:showItemInFolder`,
 `app:hideWindow`, `ui:contextMenu`, `ui:confirm`, `ui:setEdited`, `clipboard:writeText`, `linear:*` except status (out of
@@ -1035,6 +1035,91 @@ Acceptance:
 5. `cloud.serveOnVm` exists, is false, and no test or QA step calls the VM.
 6. `push.test.ts` with a fake sender: an approval sends exactly `{title, askId}`; nothing is sent when the cloud is not
    linked.
+
+#### 13.3.1 Runtime as built (where reality differs, and why)
+
+Built (commits on `feat/cli-first`, command schema **1.2**):
+
+- **Backups** (`src/main/db/backup.ts`): a backup is a folder `<userData>/backups/bk_<UTC stamp>-<rand>/` with a copy of
+  `hive.db` and `memory.db` (SQLite online backup through the app's own connection, so a copy taken mid-write is whole)
+  and `manifest.json` (reason, sizes, fingerprint, app version, note). Every copy passes `integrity_check` or the whole
+  backup is removed and the call fails. Hourly (first check 2 min after start) only when the fingerprint (mtime + size of
+  each db and its WAL) changed; `HIVE_NO_BACKUPS=1` turns the loop off. Rotation: the newest 24 hourly plus the newest
+  of each of the last 14 days, and the newest 10 of each of manual / pre-migration / pre-restore.
+  - *Differs:* `passport-index.db` is not backed up: it is an index rebuilt from the vault. Chromium's own `.db` files are
+    not Principia's data.
+  - *Differs:* the pre-migration copy is `VACUUM INTO` (synchronous: nothing may run between it and the migration), of
+    hive.db only, in `openDatabase` when `schema_version` is behind. The existing `Hive-backups/hive.pre-company.*` copy
+    stays as it was.
+  - *Differs:* "the current DB kept as `pre-restore-<ts>.db`" is a backup of kind `pre-restore` instead of a loose file,
+    so it is listed, verified and restorable like any other: a restore can be undone with `backup restore <that id>`.
+  - Restore: `backup restore <id> --yes` (X delete; the founder's CLI needs `--yes`, an agent can never reach it) checks
+    the backup, writes `<userData>/run/restore.json`, answers, and restarts the app 0.6 s later (`app.relaunch()`, same
+    argv, so a headless instance comes back headless). At start, before any database is opened (`index.ts`),
+    `applyPendingRestore` keeps what is there as a pre-restore backup, swaps the files (removing stale `-wal`/`-shm`),
+    removes the marker whatever happens (a restore that cannot be done never loops the app) and writes
+    `run/restore-result.json`, shown by `backup list`. Sessions that were "running" inside the restored backup are not
+    brought back (their rows are from the backup's time).
+- **Sessions come back** (`src/main/runtime/wake.ts`, columns `sessions.interrupted_at|interrupted_reason|
+  interrupted_open|wake_state|wake_note|resumed_as`, added like the other command-layer columns, no SCHEMA_VERSION bump):
+  a quit marks the live sessions (and whether each was on screen) before they are stopped; a crash is found at the next
+  start (`Store.recoverSessions`). The wake queue brings back what was interrupted in the last 24 h (at most 20) with the
+  session's own Restart (Claude/Codex conversation resumed, terminal scrollback kept above "— restarted —"), 2 at a time,
+  5 s apart: open panes first, then General's chats, then the newest; paused businesses skipped; the interrupted row is
+  removed and the window swaps the new session into its place (`session:updated` with `resumedFrom`, never stored).
+  `serve restore pause` holds across restarts (meta `wake_paused`) until `resume`. Settings `resumeSessions` (default
+  true) turns it off; the quit dialog now says the sessions come back.
+- **`principia serve`** (`src/main/runtime/serve.ts`, `src/cli/serve.ts`): the same binary with `--headless` (or
+  `PRINCIPIA_HEADLESS=1`): no window, no Dock icon, no menu bar icon, no "Quit?" dialog (SIGTERM quits). Opening
+  Principia while it runs hits the per-data-folder single-instance lock and shows that process's window (Dock icon
+  back). `principia serve` runs it in the terminal; `--detach` starts it in the background (output in
+  `<userData>/logs/serve.log`) and returns once it answers. `serve service install|status|uninstall` writes
+  `~/Library/LaunchAgents/ai.vibiz.principia.<sha256(userData)[0..8]>.plist` (RunAtLoad, KeepAlive on a crash only,
+  `HIVE_USER_DATA` only when set), then `launchctl bootout` + `bootstrap gui/<uid>`; `status` reads `launchctl print`
+  and pings the socket; `uninstall` boots it out and removes the plist.
+  - *Differs:* `serve` and `serve service …` are **CLI-local**, not registry commands: they start or install the app, so
+    they cannot go through it. They are refused inside any Principia session (exit 5). `serve restore status|pause|
+    resume`, `backup …` and `daemon status` are registry commands (H, F).
+  - *New:* `principia status` with **no token** gets an anonymous answer (`src/main/commands/publicStatus.ts`): running,
+    app version, schema, pid, headless, peer check. Nothing else; every other command still needs a token. This is how
+    `serve --detach` and `serve service status` know the app is up before pairing exists.
+  - *New, dev/QA only:* a **dev** build started with `HIVE_DEV_FOUNDER_CLI=1` writes `<userData>/cli/founder.token`
+    (0600, 1 day) so QA can run founder commands from a plain terminal until §12.4 pairing exists. Never in a packaged
+    app; the peer check still refuses that token inside any session.
+- **`cloud.serveOnVm`** is the setting `serveOnVm` (default false, founder only through `app settings set`); nothing
+  reads it to turn anything on, and no test or QA step calls the VM.
+- **Found by running it:** a status update scheduled by a session ending during the quit ran after `will-quit` closed
+  hive.db; the throw opened Electron's modal error box, which a headless process can never dismiss, so SIGTERM hung.
+  Fixed in `Hive.statusChanged`.
+
+Not built in this phase (remaining, exactly):
+
+1. **The session daemon** (`src/daemon/main.ts`, `ProcessHost`, `daemon-v1.sock`, 2 MB ring buffers, reattach): PTYs
+   still live in the app process. "Survive a restart" is therefore *resume*, not *reattach*: the agent's conversation
+   and the terminal's scrollback come back, but a process running inside a terminal (a dev server, a long build) is
+   stopped at quit and is not running after it. Doing it needs `SessionManager.create` to become async (its PTY's pid
+   is used synchronously by the reaper, tokens and the row) and the chat hub, live hooks, memory grants and tokens to
+   survive the app process; `daemon status` reports `host: "in-app"` until then. Acceptance 2 ("reattaches both")
+   is met as "both come back with their scrollback"; acceptance 3's `kill -9` is of the app (there is no daemon).
+2. **Web Push for approvals** (`src/cloud/control/push.ts`, VAPID, `push.test.ts`): not built; approval cards show in
+   Needs you on the Mac and in the phone's views as before.
+3. **`principia` on cloud chat VMs** forwarding over the chat socket: not built.
+4. **The Mac comparing the cloud runtime's `schemaVersion`**: the runtime has it (`CloudRuntime.schemaVersion`), but the
+   control plane's workspace summary does not send it and the Mac does not read the summary in main yet.
+5. **The VM running `principia serve`** behind `serveOnVm`: only the setting exists (off).
+6. Not verified: the packaged build (`Contents/Resources/bin/principia serve`, a LaunchAgent pointing at
+   `/Applications/Principia.app`); only the dev build was run. The window shown by opening the app while headless
+   runs was not seen on screen (screen capture shows no app windows in this environment); the code path is the
+   existing `second-instance` → `windows.show()`.
+
+QA run (dev build, `HIVE_USER_DATA` a temp folder, `HIVE_DEV_FOUNDER_CLI=1`; the founder's data and
+/Applications/Principia.app untouched; everything started was stopped):
+`serve --detach` → `status` answers, log says "headless: no window"; `backup create` → `backup list` shows it;
+`app settings set --tone plain`, `backup restore <id>` → exit 1 `confirm_required`, `--yes` → the app restarted
+headless into the backup (tone back to playful, a pre-restore backup listed); a Claude chat and a shell (with
+`echo QA-MARKER-123`) → SIGTERM → relaunch → both back, the shell's scrollback has the marker above "— restarted —";
+5 sessions + `kill -9` → back at 04:40:08 (2), :13 (2), :18 (1); `serve restore pause` + `kill -9` → nothing came back
+until `resume`; `serve service install` → `status` running, `kill -9` → launchd restarted it → `uninstall` removed it.
 
 ### 13.4 Business
 
