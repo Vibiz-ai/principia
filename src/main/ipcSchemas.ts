@@ -205,6 +205,9 @@ const settingsPatch = z
     soundVolume: z.number().min(0).max(1),
     // RELEASING.md §4.1
     betaUpdates: z.boolean(),
+    // CLI-FIRST.md §13.3: sessions come back after a restart or a crash; the cloud VM may run `principia serve` (off)
+    resumeSessions: z.boolean(),
+    serveOnVm: z.boolean(),
     slackBackfillDays: z.number().int().min(0).max(90),
     slackTriggerCatchupMin: z.number().int().min(0).max(120),
     slackAutoPaused: z.boolean(),

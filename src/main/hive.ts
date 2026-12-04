@@ -164,6 +164,8 @@ export class Hive {
   browser: import('./browser/wire').BrowserWiring | null = null
   /** CLI-FIRST.md: the command layer (registry, tokens, approvals, audit, socket); null until it is up */
   commands: import('./commands/wire').CommandWiring | null = null
+  /** CLI-FIRST.md §13.3: backups, the wake-up of interrupted sessions, headless serve (runtime/wire.ts) */
+  runtime: import('./runtime/wire').RuntimeWiring | null = null
   private cloudWiring: CloudWiring | null = null
   /** CLOUD.md §4.1: this Mac's link to a Principia Cloud workspace (built on first use; idle until paired). */
   get cloud(): CloudWiring {
@@ -988,7 +990,7 @@ export class Hive {
     const opts = {
       type: 'warning' as const,
       message: `${parts.join(' and ')} will be stopped. Quit?`,
-      detail: 'Exited Claude sessions can be resumed later with Restart.',
+      detail: this.settings().resumeSessions === false ? 'Exited Claude sessions can be resumed later with Restart.' : 'They come back when Principia opens again.',
       buttons: ['Quit', 'Cancel'],
       defaultId: 0,
       cancelId: 1
@@ -1010,6 +1012,12 @@ export class Hive {
     // DEPARTMENTS.md §3: before the engine cancels its runs, so their run ends start nothing new during the quit
     await step('dispatcher', () => this.dispatcher?.dispose())
     await step('taskWork', () => this.taskWork?.dispose())
+    // CLI-FIRST.md §13.3: what runs now comes back at the next start (marked before the sessions are stopped)
+    await step('wake', () => {
+      const n = this.runtime?.markQuit() ?? 0
+      if (n) log.info('quit: sessions will come back at the next start', { count: n })
+    })
+    await step('backups', () => this.runtime?.close())
     // ptys first: every one must have exited before the process does (index.ts guardedExit)
     const timeout = new Promise<void>((r) => setTimeout(r, 6000))
     await Promise.race([Promise.all([step('sessions', () => this.sessions?.shutdown()), step('engine', () => this.engine?.shutdown())]), timeout])

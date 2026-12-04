@@ -881,5 +881,12 @@ export const COMMANDS_ADDED_COLUMNS: [table: string, column: string, ddl: string
   // §5/§8.2: an approved call runs as its caller did: at its depth, under its owner and token
   ['cmd_approvals', 'depth', 'INTEGER'],
   ['cmd_approvals', 'owner_id', 'TEXT'],
-  ['cmd_approvals', 'token_id', 'TEXT']
+  ['cmd_approvals', 'token_id', 'TEXT'],
+  // §13.3: sessions interrupted by a quit or a crash, and how they came back (runtime/wake.ts)
+  ['sessions', 'interrupted_at', 'TEXT'],
+  ['sessions', 'interrupted_reason', 'TEXT'],
+  ['sessions', 'interrupted_open', 'INTEGER'],
+  ['sessions', 'wake_state', 'TEXT'],
+  ['sessions', 'wake_note', 'TEXT'],
+  ['sessions', 'resumed_as', 'TEXT']
 ]

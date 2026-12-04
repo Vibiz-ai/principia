@@ -157,6 +157,11 @@ export interface Session extends CompanyStamped {
   taskId?: Id | null
   /** docs/CLOUD-CHATS.md: 'cloud' when its Claude runs on the person's cloud machine. Absent / null = on this Mac. */
   location?: 'cloud' | null
+  /**
+   * CLI-FIRST.md §13.3: only on the session:updated event of a session Principia brought back after a restart or a
+   * crash: the interrupted session it replaces (that row is removed, as the window's Restart does). Never stored.
+   */
+  resumedFrom?: Id | null
 }
 
 // ---------- workflows ----------
@@ -587,6 +592,16 @@ export interface Settings {
   soundVolume?: number
   /** RELEASING.md §4.1: Settings › About › "Get beta updates": prereleases too (beta-mac.yml). Absent = false. */
   betaUpdates?: boolean
+  /**
+   * CLI-FIRST.md §13.3: sessions running when Principia quit or crashed come back at the next start (two at a time).
+   * Absent = true.
+   */
+  resumeSessions?: boolean
+  /**
+   * CLI-FIRST.md §13.3, §14: the linked cloud VM may run `principia serve` (the brain) instead of only chats and runs.
+   * Founder only; default false and nothing turns it on. The brain stays on the Mac.
+   */
+  serveOnVm?: boolean
   /** SLACK.md §6.2: backfill window in days. Default 7, 0..90. */
   slackBackfillDays?: number
   /** SLACK.md §6.3: gap-filled messages newer than this still trigger. Default 10, 0..120. */

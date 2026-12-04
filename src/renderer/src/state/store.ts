@@ -472,10 +472,14 @@ export async function refreshProviders(refresh = false): Promise<void> {
 }
 
 export function upsertSession(sess: Session): void {
+  const from = sess.resumedFrom ?? null
   setState((s) => {
-    const i = s.sessions.findIndex((x) => x.id === sess.id)
-    const sessions = i < 0 ? [sess, ...s.sessions] : s.sessions.map((x) => (x.id === sess.id ? sess : x))
-    return { sessions }
+    const rest = from ? s.sessions.filter((x) => x.id !== from) : s.sessions
+    const i = rest.findIndex((x) => x.id === sess.id)
+    const sessions = i < 0 ? [sess, ...rest] : rest.map((x) => (x.id === sess.id ? sess : x))
+    if (!from) return { sessions }
+    // CLI-FIRST.md §13.3: a session brought back after a restart takes the interrupted one's place on screen
+    return { sessions, grid: s.grid.map((g) => (g === from ? sess.id : g)), focusedSession: s.focusedSession === from ? sess.id : s.focusedSession }
   })
 }
 
