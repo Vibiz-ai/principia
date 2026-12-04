@@ -21,6 +21,7 @@ import { ownerIdsOf } from './scope'
 import { makeCliComposites, type CliHost } from './composite/cli'
 import { makeRuntimeComposites, type RuntimeHost } from './composite/runtime'
 import { makeBusinessComposites, type BusinessHost, type CliDevicesHost } from './composite/business'
+import { makeExtrasComposites, type ExtrasHost } from './composite/extras'
 import type { People } from './people'
 import { flagsOfSchema, inputSchemaOf, usageOf } from './flags'
 import type { CommandSpec } from '../../shared/commands/types'
@@ -81,6 +82,9 @@ export interface CompositeDeps {
   cliDevices?(): CliDevicesHost | null
   /** §12.3: the people who may act */
   people?(): People | null
+  /** §12.5: browser ops, open-url, artifact share, the iOS Simulator */
+  extras?(): ExtrasHost | null
+  now?(): number
 }
 
 export function makeComposites(d: CompositeDeps): Record<string, Composite> {
@@ -88,6 +92,7 @@ export function makeComposites(d: CompositeDeps): Record<string, Composite> {
     ...makeCliComposites({ ...(d.cli ?? {}), appVersion: d.appVersion }),
     ...makeRuntimeComposites(() => d.runtime?.() ?? null),
     ...makeBusinessComposites(() => d.business?.() ?? null, () => d.cliDevices?.() ?? null, () => d.people?.() ?? null),
+    ...makeExtrasComposites(() => d.extras?.() ?? null, d.now),
     'approval.list': (args, ctx) => {
       const status = (str(args.status) ?? 'pending') as 'pending' | 'all'
       return d.approvals.list({ status, principals: principalsOf(ctx.caller) ?? undefined, companyId: str(args.companyId) ?? null }).map((a) => approvalFor(ctx.caller, a))

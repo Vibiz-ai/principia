@@ -46,14 +46,18 @@ import { defaultCloneDir } from '../handlers/onboarding'
 import { PERSONAL_COMPANY_ID } from '../../shared/company'
 import { FOUNDER_CLI } from '../../shared/commands/types'
 import { execFile } from 'node:child_process'
-import { BrowserWindow, dialog } from 'electron'
+import { BrowserWindow, dialog, shell } from 'electron'
 import { People } from './people'
 import { isPairingCommand, pairOverSocket, Pairing, recordPairing, type PairView } from './pairing'
 import { VibizLinks, VibizReader, VIBIZ_KEY, type VibizExec } from '../business/vibiz'
 import type { BusinessHost } from './composite/business'
 import { baseChildEnv } from '../loginEnv'
 import { ApprovalPush, PhonePushTokens } from '../push/approvalPush'
-import type { PushSendResponse } from '../../shared/cloud'
+import type { PushSendResponse, ShareCreated, ShareView } from '../../shared/cloud'
+import type { ExtrasHost } from './composite/extras'
+import { artifactSink } from '../browser/wire'
+import { guardedArtifact } from '../handlers/artifacts'
+import { Simctl } from '../sim/simctl'
 
 export interface CommandWiring {
   layer: CommandLayer
@@ -370,6 +374,39 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
 
   const takes = new Map<string, string[] | null>()
   const fields = new Map<string, Map<string, FieldKind> | null>()
+  // §12.5: browser ops, open-url, artifact share, the iOS Simulator
+  const sim = new Simctl()
+  const extras: ExtrasHost = {
+    browser: () => {
+      const b = h.browser
+      if (!b) return null
+      return {
+        run: (companyId, scope, agent, tool, args) => b.service.run(companyId, scope, agent, tool, args),
+        clearCookies: (companyId, filter) => b.host.extras(companyId, 'founder').cookies.clear(filter)
+      }
+    },
+    openExternal: (url) => shell.openExternal(url),
+    cloud: () => {
+      const link = h.cloud?.link
+      const linked = !!link?.linked
+      return {
+        linked,
+        createShare: (req) => link!.call((c) => c.call<ShareCreated>('shareCreate', { body: req, timeoutMs: 120_000 })),
+        listShares: (companyId) => link!.call((c) => c.call<ShareView[]>('shares', companyId ? { query: { companyId } } : {})),
+        deleteShare: async (id) => {
+          await link!.call((c) => c.call('shareDelete', { params: { id } }))
+        }
+      }
+    },
+    artifact: (id) => guardedArtifact(h, id),
+    artifacts: artifactSink(h),
+    sim: () => sim,
+    showSimulator: () =>
+      new Promise<void>((resolve) => {
+        execFile('open', ['-a', 'Simulator'], () => resolve())
+      })
+  }
+  app.once('will-quit', () => sim.stopAll())
   const layer = new CommandLayer({
     db,
     invoke: (channel, req) => invokeLocal(channel, req as never),
@@ -399,6 +436,7 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
       runtime: () => h.runtime?.host ?? null,
       business: () => business,
       people: () => people,
+      extras: () => extras,
       cliDevices: () => ({
         tokens,
         pairing,

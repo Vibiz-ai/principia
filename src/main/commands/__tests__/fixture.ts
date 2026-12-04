@@ -18,6 +18,7 @@ import type { CliHost } from '../composite/cli'
 import type { RuntimeHost } from '../composite/runtime'
 import type { BusinessHost, CliDevicesHost } from '../composite/business'
 import { People } from '../people'
+import type { ExtrasHost } from '../composite/extras'
 
 export let nativeOk = true
 try {
@@ -87,7 +88,7 @@ export function parse(channel: InvokeChannel, raw: unknown): unknown {
   return r.data
 }
 
-export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; peerStatus?: 'ok' | 'unavailable'; handlers?: Record<string, FakeHandler>; noSeed?: boolean; agentRoutes?: Record<string, AgentRoute>; cli?: Omit<CliHost, 'appVersion'>; requestSchema?: (channel: string) => Record<string, unknown> | null; runtime?: RuntimeHost; business?: BusinessHost; cliDevices?: (f: { tokens: Tokens }) => CliDevicesHost; people?: boolean } = {}): Fixture {
+export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; peerStatus?: 'ok' | 'unavailable'; handlers?: Record<string, FakeHandler>; noSeed?: boolean; agentRoutes?: Record<string, AgentRoute>; cli?: Omit<CliHost, 'appVersion'>; requestSchema?: (channel: string) => Record<string, unknown> | null; runtime?: RuntimeHost; business?: BusinessHost; cliDevices?: (f: { tokens: Tokens }) => CliDevicesHost; people?: boolean; extras?: ExtrasHost } = {}): Fixture {
   const db = openDatabase(o.file ?? ':memory:')
   if (!o.noSeed) seed(db)
   const clock = { now: Date.parse(NOW) }
@@ -138,7 +139,9 @@ export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; peerStatu
       ...(o.runtime ? { runtime: () => o.runtime ?? null } : {}),
       ...(o.business ? { business: () => o.business ?? null } : {}),
       ...(o.cliDevices ? { cliDevices: () => o.cliDevices!({ tokens }) } : {}),
-      ...(o.people ? { people: () => people } : {})
+      ...(o.people ? { people: () => people } : {}),
+      ...(o.extras ? { extras: () => o.extras ?? null } : {}),
+      now
     }),
     ...(o.people ? { people } : {}),
     companyIdOf: (q) => (q === CO_A || q.toLowerCase() === 'acme' ? CO_A : q === CO_B || q.toLowerCase() === 'beta' ? CO_B : null),

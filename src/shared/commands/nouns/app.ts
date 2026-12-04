@@ -16,7 +16,6 @@ export const APP = [
   cmd('app update check', 'updates:check', 'H', 'F', 'W', 'Check for an update'),
   cmd('app update restart', 'updates:restart', 'H', 'F', 'W', 'Restart into the update'),
   cmd('app linear status', 'linear:status', 'H', 'F', 'R', 'Linear sync state'),
-  cmd('open-url', 'app:openExternal', 'H', 'F', 'W', 'Open a URL on the founder\'s screen'),
   cmd('agent-context', '@agent-context', 'A', '-', 'R', 'Exactly what this caller may run', {
     flags: [
       { name: 'noun', type: 'string', description: 'Only this noun\'s commands' },

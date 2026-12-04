@@ -409,6 +409,21 @@ export class CommandLayer {
         return fail(err.code, err.message, meta)
       }
     }
+    // 7b. a composite's own check before anything runs or is asked (§12.5: `artifact share` with no linked cloud
+    // fails now, not after the founder approved a card for it)
+    const pre = channel ? undefined : this.d.composites?.[`${compositeOf(spec)}:precheck`]
+    if (pre) {
+      try {
+        await pre((req ?? {}) as Record<string, unknown>, { caller: who.caller, token: who.token, layer: this, spec, decision, env: { limit: env.limit, cursor: env.cursor, wait: env.wait } })
+      } catch (e) {
+        const err = HiveError.from(e)
+        this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'error', errorCode: err.code, t0, requestId, companyId: decision.companyId })
+        // nothing ran: the request id is free again
+        this.release(principal, requestId)
+        return fail(err.code, err.message, meta)
+      }
+    }
+
     const finish = (status: 'done' | 'failed' | 'waiting' | 'denied' | 'expired', r: CallResult, approvalId?: string | null): CallResult => {
       if (requestId) {
         try {

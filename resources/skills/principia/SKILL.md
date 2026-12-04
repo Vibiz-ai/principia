@@ -1,12 +1,12 @@
 ---
 name: principia
-version: 1.3
+version: 1.4
 description: Use Principia from inside a Principia session with the principia CLI - its businesses, chats, board tasks, agents, projects, worktrees, terminals, workflows, approvals and events. Use when you need to start or check work in a business, file or update a task, read or message another chat, wait for something, or see what you may do here.
 ---
 
 # principia
 
-Principia's command line (command schema 1.3). It is on your PATH inside every Principia session, and it already knows who you are: your session's token is in the environment. Never print, copy or pass PRINCIPIA_TOKEN anywhere.
+Principia's command line (command schema 1.4). It is on your PATH inside every Principia session, and it already knows who you are: your session's token is in the environment. Never print, copy or pass PRINCIPIA_TOKEN anywhere.
 
 ## Start here
 
@@ -213,6 +213,28 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia browser goto`: Open a URL in the browser
 - `principia browser nav`: Back, forward or reload
 - `principia browser tab`: New, close or select a tab
+- `principia browser snapshot [--full] [--scope <v>]`: The page as an outline with element refs (e12) to act on
+- `principia browser click <ref> [--element <v>] [--double] [--button <v>] [--scope <v>]`: Click an element by ref (answers with the new snapshot)
+- `principia browser hover <ref> [--element <v>] [--scope <v>]`: Move the mouse over an element by ref
+- `principia browser type <ref> <text> [--element <v>] [--submit] [--append] [--scope <v>]`: Type into an input by ref (replaces what is there unless --append)
+- `principia browser press <key> [--scope <v>]`: Press a key or chord (Enter, Tab, Escape, Meta+a)
+- `principia browser select <ref> <values> [--element <v>] [--scope <v>]`: Choose option(s) in a <select> by ref
+- `principia browser scroll [--ref <v>] [--direction <v>] [--pages <v>] [--scope <v>]`: Scroll the page, or an element by ref into view
+- `principia browser screenshot [--ref <v>] [--full-page] [--scope <v>]`: A picture of the page (or one element) saved in the business folder
+- `principia browser back [--scope <v>]`: Go back
+- `principia browser forward [--scope <v>]`: Go forward
+- `principia browser reload [--scope <v>]`: Reload the page
+- `principia browser console [--level <v>] [--limit <v>] [--scope <v>]`: Recent console messages and page errors
+- `principia browser network [--failed] [--filter <v>] [--limit <v>] [--scope <v>]`: Recent network requests (method, status, url)
+- `principia browser wait [--for <v>] [--selector <v>] [--text <v>] [--gone] [--seconds <v>] [--scope <v>]`: Wait for the page, a selector or text (or its going), or some seconds
+- `principia browser eval <expression> [--scope <v>]`: Run a JavaScript expression in the page and get its value as JSON
+- `principia browser upload <ref> --files <v> [--element <v>] [--scope <v>]`: Put files into a file input by ref (files from the business's artifacts, folder or projects only)
+- `principia browser download <url> [--ref <v>] [--name <v>] [--scope <v>]`: Download a url (or the link / image at a ref) with the business's cookies into its artifacts
+- `principia browser cookies list [--url <v>] [--domain <v>] [--values] [--scope <v>]`: This business's browser cookies (values hidden unless --values)
+- `principia browser cookies set --url <v> --name <v> --value <v> [--domain <v>] [--path <v>] [--secure] [--http-only] [--expires-in-s <v>] [--scope <v>]`: Set a cookie in this business's browser
+- `principia browser cookies clear [--url <v>] [--domain <v>]`: Forget this business's browser cookies (all, or for one url or domain) (asks the founder: delete)
+- `principia browser pdf [--landscape] [--background] [--name <v>] [--scope <v>]`: Print the page to a PDF in the business's artifacts
+- `principia browser device <name> [--width <v>] [--height <v>] [--scale <v>] [--mobile] [--reset] [--scope <v>]`: Make this tab look like a device (iphone-15, iphone-se, pixel-8, ipad, desktop…) or --reset
 
 ### search
 
@@ -238,6 +260,9 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia artifact list`: Files agents made
 - `principia artifact peek <id>`: Read an artifact (bounded)
 - `principia artifact trash <id>`: Move an artifact to the Trash (asks the founder: delete)
+- `principia artifact share <id> [--expires <v>]`: A private link to one artifact, through your linked cloud (expires; 7 days by default) (asks the founder: public post)
+- `principia artifact shares`: The business's shared links that still work (the links themselves are only shown once)
+- `principia artifact unshare <id>`: Stop a shared link at once
 
 ### ask
 
@@ -307,6 +332,19 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia slack post`: Post to Slack (as set up for this run)
 - `principia slack start-session`: Start a coding chat from a Slack run
 
+### sim
+
+- `principia sim list [--booted]`: iOS simulators on this Mac (booted first)
+- `principia sim boot <device> [--open]`: Boot a simulator (and show the Simulator app)
+- `principia sim shutdown <device>`: Shut a simulator down (or all)
+- `principia sim install <app> [--device <v>]`: Install a .app on a simulator
+- `principia sim launch <bundleId> [--device <v>] [--args <v>]`: Launch an app by bundle id
+- `principia sim open-url <url> [--device <v>]`: Open a link (a web page or an app's deep link) in a simulator
+- `principia sim screenshot [--device <v>] [--name <v>]`: A screenshot of a simulator into the business's artifacts
+- `principia sim record start [--device <v>] [--name <v>]`: Start recording a simulator's screen (stops by itself after 10 minutes)
+- `principia sim record stop [--device <v>]`: Stop the recording; the movie goes into the business's artifacts
+- `principia sim logs [--device <v>] [--last <v>] [--process <v>] [--predicate <v>]`: A simulator's recent log (bounded)
+
 ### app
 
 - `principia app info`: Version and paths
@@ -315,6 +353,10 @@ Agent commands of this version, by noun (the founder's own commands are not list
 ### status
 
 - `principia status`: Is Principia running, and how
+
+### open-url
+
+- `principia open-url <url>`: Open an http(s) link on the founder's screen (their default browser)
 
 ### agent-context
 

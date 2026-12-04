@@ -1,4 +1,4 @@
-/** CLI-FIRST.md §11 browser (browser:*). The browser tool ops (snapshot, click, …) arrive with the MCP phase. */
+/** CLI-FIRST.md §11 browser (browser:*): the window's channels. The tool ops (snapshot, click, eval, pdf, …) are in nouns/extras.ts. */
 import { cmd } from '../define'
 
 export const BROWSER = [

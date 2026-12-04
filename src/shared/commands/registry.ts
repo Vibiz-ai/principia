@@ -26,12 +26,15 @@ import { SLACK } from './nouns/slack'
 import { APP } from './nouns/app'
 import { RUNTIME } from './nouns/runtime'
 import { BUSINESS_LAYER } from './nouns/businessLayer'
+import { EXTRAS } from './nouns/extras'
 import { HIVE_TOOL_SPECS } from './hiveTools'
 
 const ALL = [
   ...BUSINESS, ...AGENT, ...CHAT, ...TASK, ...PROJECT, ...WORKTREE, ...TERMINAL, ...WORKFLOW, ...MEMORY, ...KEYS,
   ...CONNECTION, ...BROWSER, ...SEARCH, ...SPEND, ...CLOUD, ...ARTIFACT, ...ASK, ...ACTIVITY, ...FORUM, ...SLACK, ...APP, ...RUNTIME,
   ...BUSINESS_LAYER,
+  // §12.5: browser ops, open-url, artifact share, the iOS Simulator
+  ...EXTRAS,
   // the hive server's tool families, as commands (hiveTools.ts)
   ...HIVE_TOOL_SPECS
 ]
@@ -42,7 +45,7 @@ export const COMMANDS: readonly CommandSpec[] = ALL
 export const NOUNS = [
   'business', 'agent', 'chat', 'task', 'project', 'worktree', 'terminal', 'workflow', 'memory', 'keys', 'connection',
   'browser', 'search', 'spend', 'cloud', 'artifact', 'ask', 'approval', 'proposal', 'suggestion', 'activity', 'request',
-  'forum', 'slack', 'app', 'backup', 'serve', 'daemon', 'status', 'open-url', 'agent-context', 'watch', 'wait', 'skills', 'version',
+  'forum', 'slack', 'sim', 'app', 'backup', 'serve', 'daemon', 'status', 'open-url', 'agent-context', 'watch', 'wait', 'skills', 'version',
   'login', 'logout'
 ] as const
 

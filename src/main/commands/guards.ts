@@ -8,6 +8,7 @@
 import { HiveError } from '../../shared/errors'
 import { pathKey } from '../../shared/commands/registry'
 import type { Caller, CommandSpec } from '../../shared/commands/types'
+import { browserScopeOf } from './composite/extras'
 
 /** Task moves only the founder makes. */
 export const FOUNDER_TASK_STATUSES = new Set(['done', 'canceled'])
@@ -29,6 +30,16 @@ export function guardAgentArgs(spec: CommandSpec, caller: Caller, req: unknown):
       }
       return req
     }
+    // §12.5: an agent's browser is its own chat's or task's tabs, whatever scope the request names
+    case 'browser state':
+    case 'browser goto':
+    case 'browser nav':
+    case 'browser tab':
+      return { ...r, scope: browserScopeOf(caller, {}) }
+    case 'browser scopes':
+      // every chat's tabs of the business: the founder's (and General's) view only
+      if (caller.kind !== 'general') throw forbidden('An agent sees only its own tabs: principia browser state')
+      return req
     default:
       return req
   }
