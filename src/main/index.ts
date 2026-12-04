@@ -59,11 +59,17 @@ import { SlackService } from './connectors/slack/service'
 import { DeepLinkInbox, PROTOCOL, deepLinkFromArgv, shouldRegisterProtocol } from './deepLinks'
 import { UpdateService, appCannotSelfUpdate, type Updater } from './updates'
 import { updatesOffReason } from '../shared/updates'
+import { applyPendingRestore } from './db/backup'
+import { wireRuntime } from './runtime/wire'
+import { isHeadless } from './runtime/serve'
 
 /** a quit during startup waits this long for it to finish, then exits */
 const BOOT_QUIT_CAP_MS = 20_000
 
 applyUserDataOverride()
+// CLI-FIRST.md §13.3: `principia serve` / the LaunchAgent: no window, no Dock icon, no menu bar icon until asked
+const HEADLESS = isHeadless(process.argv, process.env)
+const STARTED_AT = Date.now()
 // BROWSER.md §2: agents drive the company browser while Principia sits behind other windows. An occluded window must
 // keep rendering: clicks are hit-tested against rendered frames and screenshots need one.
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
@@ -82,6 +88,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', (_e, argv) => {
     const url = deepLinkFromArgv(argv)
     if (url) links.receive(url)
+    // opening Principia while `principia serve` runs shows this process's window
+    if (HEADLESS) app.dock?.show().catch(() => undefined)
     if (hive?.windows) hive.windows.show()
     else pendingShow = true
   })
@@ -183,9 +191,12 @@ if (!app.requestSingleInstanceLock()) {
     const paths = resolvePaths()
     initLog(paths.mainLog)
     installVisualizeSkill(paths.userData) // DIAGRAMS.md §6: /visualize in the Claude chats Principia starts
-    log.info('Hive starting', { version: app.getVersion(), userData: paths.userData, packaged: app.isPackaged })
+    log.info('Hive starting', { version: app.getVersion(), userData: paths.userData, packaged: app.isPackaged, headless: HEADLESS })
+    if (HEADLESS) app.dock?.hide()
     // Connect configs hold this app's path: outside /Applications ask to move it (it relaunches from there)
-    if (await offerMoveToApplicationsNow(paths.userData)) return
+    if (!HEADLESS && (await offerMoveToApplicationsNow(paths.userData))) return
+    // CLI-FIRST.md §13.3: a restore asked for before the restart swaps the files now, before anything opens them
+    const restored = await applyPendingRestore(paths.userData, { appVersion: app.getVersion(), log })
     const envState = await resolveLoginEnv()
     if (!envState.ok) log.warn('login shell env resolution failed; using fallback PATH', { shell: envState.shell })
 
@@ -209,6 +220,8 @@ if (!app.requestSingleInstanceLock()) {
 
     const h = new Hive(db, store, vault, paths)
     hive = h
+    // headless: nobody to ask "Quit?" (launchctl stops it with SIGTERM)
+    if (HEADLESS) h.forceQuit = true
     // COMPANY.md §6: a connection limited to some companies reaches only their spawns
     h.gateway = new GatewayService({ userData: paths.userData, mainDir: __dirname, cipher, vault, baseEnv: () => baseChildEnv(), seedDefaults: true,
       companies: { forCwd: (cwd) => h.company.companyForCwd(cwd).id, enforced: () => store.companyGuardsEnforced(), warn: (m, meta) => log.warn(m, meta) },
@@ -679,7 +692,7 @@ if (!app.requestSingleInstanceLock()) {
       () => h.trayInput(),
       (a) => h.onTrayAction(a)
     )
-    h.tray.create()
+    if (!HEADLESS) h.tray.create()
     h.rebuildMenu = () =>
       buildAppMenu({
         ui: (cmd) => h.ui(cmd),
@@ -713,8 +726,9 @@ if (!app.requestSingleInstanceLock()) {
     // a cold launch from a link (Windows / Linux argv, or HIVE_DEEP_LINK in dev) shows the window like a click would
     const launchLink = deepLinkFromArgv(process.argv) ?? process.env.HIVE_DEEP_LINK ?? null
     if (launchLink && links.receive(launchLink)) pendingShow = true
-    h.windows.create(!hidden || pendingShow)
-    if (hidden) log.info('launched at login: starting hidden in the menu bar')
+    if (!HEADLESS || pendingShow) h.windows.create(!hidden || pendingShow)
+    if (HEADLESS) log.info('headless: no window until Principia is opened')
+    else if (hidden) log.info('launched at login: starting hidden in the menu bar')
     links.attach({ deliver: (url) => h.windows.command({ kind: 'openLink', url }), log })
     if (shouldRegisterProtocol({ packaged: app.isPackaged, env: process.env })) {
       try {
@@ -735,6 +749,12 @@ if (!app.requestSingleInstanceLock()) {
     // CONTRACT §13: list (never kill) processes an earlier Hive run left behind
     setTimeout(() => void h.scanLeftovers(), 1500)
     h.updates.start()
+    // CLI-FIRST.md §13.3: hourly backups, and the sessions a quit or crash interrupted come back (2 at a time)
+    try {
+      h.runtime = wireRuntime(h, { headless: HEADLESS, restored, startedAt: STARTED_AT })
+    } catch (e) {
+      log.error('runtime unavailable (no backups, sessions not brought back)', { e: String(e) })
+    }
   }).finally(() => {
     booted = true
     // startup settled: the deferred quit now takes the normal path, whose confirm Cancel must stand

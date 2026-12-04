@@ -1,12 +1,12 @@
 ---
 name: principia
-version: 1.1
+version: 1.2
 description: Use Principia from inside a Principia session with the principia CLI - its businesses, chats, board tasks, agents, projects, worktrees, terminals, workflows, approvals and events. Use when you need to start or check work in a business, file or update a task, read or message another chat, wait for something, or see what you may do here.
 ---
 
 # principia
 
-Principia's command line (command schema 1.1). It is on your PATH inside every Principia session, and it already knows who you are: your session's token is in the environment. Never print, copy or pass PRINCIPIA_TOKEN anywhere.
+Principia's command line (command schema 1.2). It is on your PATH inside every Principia session, and it already knows who you are: your session's token is in the environment. Never print, copy or pass PRINCIPIA_TOKEN anywhere.
 
 ## Start here
 

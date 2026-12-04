@@ -19,6 +19,7 @@ import type { Limits } from './limits'
 import type { Requests } from './requests'
 import { ownerIdsOf } from './scope'
 import { makeCliComposites, type CliHost } from './composite/cli'
+import { makeRuntimeComposites, type RuntimeHost } from './composite/runtime'
 import { flagsOfSchema, inputSchemaOf, usageOf } from './flags'
 import type { CommandSpec } from '../../shared/commands/types'
 
@@ -70,11 +71,14 @@ export interface CompositeDeps {
   cli?: Omit<CliHost, 'appVersion'>
   /** a channel's request as JSON Schema (agent-context flags and the generated MCP tools) */
   requestSchema?(channel: string): Record<string, unknown> | null
+  /** §13.3: backups, the wake queue and daemon status (set once the runtime is up; null: not available) */
+  runtime?(): RuntimeHost | null
 }
 
 export function makeComposites(d: CompositeDeps): Record<string, Composite> {
   return {
     ...makeCliComposites({ ...(d.cli ?? {}), appVersion: d.appVersion }),
+    ...makeRuntimeComposites(() => d.runtime?.() ?? null),
     'approval.list': (args, ctx) => {
       const status = (str(args.status) ?? 'pending') as 'pending' | 'all'
       return d.approvals.list({ status, principals: principalsOf(ctx.caller) ?? undefined, companyId: str(args.companyId) ?? null }).map((a) => approvalFor(ctx.caller, a))

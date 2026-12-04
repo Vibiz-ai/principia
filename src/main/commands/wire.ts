@@ -3,6 +3,7 @@
  * window's IPC (founder/ui), the phone (founder/phone), the local socket (session tokens). Tokens are minted into every
  * spawn's env through the reaper's tag and die with their owner. Failure here leaves Principia working as before.
  */
+import fs from 'node:fs'
 import path from 'node:path'
 import type { z } from 'zod'
 import { app } from 'electron'
@@ -30,6 +31,7 @@ import { Requests } from './requests'
 import { dbScopeHost } from './scope'
 import { socketPathFor, startCommandSocket, type CommandSocket } from './socket'
 import { Tokens } from './tokens'
+import { isPublicStatus, publicStatus } from './publicStatus'
 import { companyPath, topFields, type FieldKind } from './schemaShape'
 import { TOOL_SCHEMA_PREFIX } from './flags'
 import { setPrincipiaCli } from './mcpAttach'
@@ -42,6 +44,7 @@ import type { CliHost } from './composite/cli'
 import { clone as gitClone, defaultGhExec, ghEnv } from '../onboarding/github'
 import { defaultCloneDir } from '../handlers/onboarding'
 import { PERSONAL_COMPANY_ID } from '../../shared/company'
+import { FOUNDER_CLI } from '../../shared/commands/types'
 
 export interface CommandWiring {
   layer: CommandLayer
@@ -215,6 +218,19 @@ function cliHost(h: Hive): Omit<CliHost, 'appVersion'> {
   }
 }
 
+/** HIVE_DEV_FOUNDER_CLI (dev builds only): `<userData>/cli/founder.token`, 0600, one day, a fresh one each start. */
+function writeDevFounderToken(userData: string, tokens: Tokens): void {
+  try {
+    const { token } = tokens.mintWithCaller(FOUNDER_CLI, { depth: 0, ttlMs: 86_400_000 })
+    const dir = path.join(userData, 'cli')
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    fs.writeFileSync(path.join(dir, 'founder.token'), `${token}\n`, { mode: 0o600 })
+    log.warn('commands: dev founder token written (HIVE_DEV_FOUNDER_CLI); never in a packaged app')
+  } catch (e) {
+    log.warn('commands: dev founder token not written', { e: String(e) })
+  }
+}
+
 export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
   const db = h.db
   const redact = (s: string): string => {
@@ -264,7 +280,7 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
     requests,
     audit,
     limits,
-    composites: makeComposites({ approvals, audit, requests, limits, appVersion: app.getVersion(), cli: cliHost(h), requestSchema }),
+    composites: makeComposites({ approvals, audit, requests, limits, appVersion: app.getVersion(), cli: cliHost(h), requestSchema, runtime: () => h.runtime?.host ?? null }),
     agentRoutes: makeAgentRoutes({
       run: (owner, args, signal) => {
         if (!h.author) throw new HiveError('not_implemented', 'Workflow runs by agents are not available in this Principia')
@@ -309,10 +325,23 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
   const socketPath = socketPathFor(h.paths.userData)
   let sock: CommandSocket | null = null
   try {
-    sock = await startCommandSocket({ path: socketPath, peerCred, log, handle: (env, peerPid, stream) => layer.call(env, { kind: 'socket', token: env.token ?? null, peerPid: peerStatus === 'ok' ? peerPid : undefined, stream }) })
+    sock = await startCommandSocket({
+      path: socketPath,
+      peerCred,
+      log,
+      handle: (env, peerPid, stream) => {
+        // §13.3: `principia status` with no token says only that Principia runs (serve, serve service status)
+        if (!env.token && isPublicStatus(env.command)) return Promise.resolve(publicStatus({ appVersion: app.getVersion(), headless: h.runtime?.host.headless() ?? false, peerCheck: peerStatus }))
+        return layer.call(env, { kind: 'socket', token: env.token ?? null, peerPid: peerStatus === 'ok' ? peerPid : undefined, stream })
+      }
+    })
   } catch (e) {
     log.error('commands: socket unavailable', { path: socketPath, e: String(e) })
   }
+  // Dev and QA only, until §12.4 pairing (business phase): a dev build started with HIVE_DEV_FOUNDER_CLI=1 writes a
+  // founder token for the terminal that started it. Never in a packaged app; the peer check still refuses it from
+  // inside any Principia session.
+  if (sock && !app.isPackaged && process.env.HIVE_DEV_FOUNDER_CLI === '1') writeDevFounderToken(h.paths.userData, tokens)
   // §3.2: the `principia` launcher (this build's binary + CLI bundle), first on every session's PATH
   const cliScript = path.join(__dirname, 'principia-cli.js')
   const binDir = sock ? writeCliLauncher({ userData: h.paths.userData, execPath: process.execPath, cliScript, socketPath, log }) : null

@@ -12,6 +12,9 @@ import { callOnce, callStream } from './client'
 import { loadTools, mcpHandlers } from './mcp'
 import { run } from './run'
 import { socketPathFor } from '../main/commands/socket'
+import { spawn, execFile } from 'node:child_process'
+import { runServe } from './serve'
+import { COMMAND_SCHEMA_STRING } from '../shared/commands/version'
 
 /** The app's data folder: HIVE_USER_DATA (a test or dev instance), else the installed app's. */
 function userDataOf(env: NodeJS.ProcessEnv): string {
@@ -51,6 +54,56 @@ async function main(): Promise<void> {
       return s.done
     },
     founderToken: () => founderToken(env),
+    serve: (args) => {
+      const userData = userDataOf(env)
+      return runServe(args, {
+        env,
+        out: (s) => process.stdout.write(`${s}\n`),
+        err: (s) => process.stderr.write(`${s}\n`),
+        execPath: process.execPath,
+        cliDir: __dirname,
+        home: os.homedir(),
+        uid: process.getuid?.() ?? 501,
+        userData,
+        ping: async () => {
+          try {
+            const r = await callOnce(socketPathFor(userData), { v: 1, schema: COMMAND_SCHEMA_STRING, command: ['status'] }, 3000)
+            return r.ok && !r.status && r.result && typeof r.result === 'object' ? (r.result as Record<string, unknown>) : null
+          } catch {
+            return null
+          }
+        },
+        run: (file, args2, childEnv) =>
+          new Promise((resolve) => {
+            const c = spawn(file, args2, { env: childEnv, stdio: 'inherit' })
+            const fwd = (sig: NodeJS.Signals): void => void c.kill(sig)
+            process.on('SIGINT', fwd)
+            process.on('SIGTERM', fwd)
+            c.on('exit', (code) => resolve(code ?? 0))
+            c.on('error', () => resolve(1))
+          }),
+        spawnDetached: (file, args2, childEnv, logPath) => {
+          const fd = fs.openSync(logPath, 'a', 0o600)
+          const c = spawn(file, args2, { env: childEnv, detached: true, stdio: ['ignore', fd, fd] })
+          c.unref()
+          fs.closeSync(fd)
+        },
+        exec: (file, args2) =>
+          new Promise((resolve) => {
+            execFile(file, args2, { timeout: 15_000 }, (e, stdout, stderr) => {
+              const code = e ? (typeof (e as NodeJS.ErrnoException & { code?: unknown }).code === 'number' ? ((e as unknown as { code: number }).code) : 1) : 0
+              resolve({ code, stdout: String(stdout), stderr: String(stderr) })
+            })
+          }),
+        fs: {
+          exists: (p) => fs.existsSync(p),
+          write: (p, text) => fs.writeFileSync(p, text, { mode: 0o644 }),
+          remove: (p) => fs.rmSync(p, { force: true }),
+          mkdir: (p) => fs.mkdirSync(p, { recursive: true })
+        },
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms))
+      })
+    },
     defaultSocket: () => socketPathFor(userDataOf(env)),
     mcp: async (socket, token) => {
       // stdout is JSON-RPC only from here

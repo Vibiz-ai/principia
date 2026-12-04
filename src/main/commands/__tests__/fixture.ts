@@ -15,6 +15,7 @@ import { dbScopeHost } from '../scope'
 import { Tokens } from '../tokens'
 import { companyPath, topFields } from '../schemaShape'
 import type { CliHost } from '../composite/cli'
+import type { RuntimeHost } from '../composite/runtime'
 
 export let nativeOk = true
 try {
@@ -84,7 +85,7 @@ export function parse(channel: InvokeChannel, raw: unknown): unknown {
   return r.data
 }
 
-export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; peerStatus?: 'ok' | 'unavailable'; handlers?: Record<string, FakeHandler>; noSeed?: boolean; agentRoutes?: Record<string, AgentRoute>; cli?: Omit<CliHost, 'appVersion'>; requestSchema?: (channel: string) => Record<string, unknown> | null } = {}): Fixture {
+export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; peerStatus?: 'ok' | 'unavailable'; handlers?: Record<string, FakeHandler>; noSeed?: boolean; agentRoutes?: Record<string, AgentRoute>; cli?: Omit<CliHost, 'appVersion'>; requestSchema?: (channel: string) => Record<string, unknown> | null; runtime?: RuntimeHost } = {}): Fixture {
   const db = openDatabase(o.file ?? ':memory:')
   if (!o.noSeed) seed(db)
   const clock = { now: Date.parse(NOW) }
@@ -123,7 +124,7 @@ export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; peerStatu
     requests,
     audit,
     limits,
-    composites: makeComposites({ approvals, audit, requests, limits, appVersion: '0.0.0-test', ...(o.cli ? { cli: o.cli } : {}), ...(o.requestSchema ? { requestSchema: o.requestSchema } : {}) }),
+    composites: makeComposites({ approvals, audit, requests, limits, appVersion: '0.0.0-test', ...(o.cli ? { cli: o.cli } : {}), ...(o.requestSchema ? { requestSchema: o.requestSchema } : {}), ...(o.runtime ? { runtime: () => o.runtime ?? null } : {}) }),
     companyIdOf: (q) => (q === CO_A || q.toLowerCase() === 'acme' ? CO_A : q === CO_B || q.toLowerCase() === 'beta' ? CO_B : null),
     peerCheck: o.peerCheck ?? null,
     ...(o.peerStatus ? { peerStatus: () => o.peerStatus! } : {}),
