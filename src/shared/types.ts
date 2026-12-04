@@ -157,6 +157,11 @@ export interface Session extends CompanyStamped {
   taskId?: Id | null
   /** docs/CLOUD-CHATS.md: 'cloud' when its Claude runs on the person's cloud machine. Absent / null = on this Mac. */
   location?: 'cloud' | null
+  /**
+   * CLI-FIRST.md §13.3: only on the session:updated event of a session Principia brought back after a restart or a
+   * crash: the interrupted session it replaces (that row is removed, as the window's Restart does). Never stored.
+   */
+  resumedFrom?: Id | null
 }
 
 // ---------- workflows ----------
@@ -587,6 +592,16 @@ export interface Settings {
   soundVolume?: number
   /** RELEASING.md §4.1: Settings › About › "Get beta updates": prereleases too (beta-mac.yml). Absent = false. */
   betaUpdates?: boolean
+  /**
+   * CLI-FIRST.md §13.3: sessions running when Principia quit or crashed come back at the next start (two at a time).
+   * Absent = true.
+   */
+  resumeSessions?: boolean
+  /**
+   * CLI-FIRST.md §13.3, §14: the linked cloud VM may run `principia serve` (the brain) instead of only chats and runs.
+   * Founder only; default false and nothing turns it on. The brain stays on the Mac.
+   */
+  serveOnVm?: boolean
   /** SLACK.md §6.2: backfill window in days. Default 7, 0..90. */
   slackBackfillDays?: number
   /** SLACK.md §6.3: gap-filled messages newer than this still trigger. Default 10, 0..120. */
@@ -793,6 +808,24 @@ export type HiveErrorCode =
   | 'not_implemented'
   /** CONNECTIONS.md §3.2: the service is not connected for this purpose (the message carries the connect link) */
   | 'not_connected'
+  /** CLI-FIRST.md §2: the command layer's refusals */
+  | 'version_mismatch'
+  | 'confirm_required'
+  | 'rate_limited'
+  | 'request_conflict'
+  | 'limit_reached'
+  | 'token_expired'
+  | 'peer_refused'
+  | 'unknown_command'
+  /** CLI-FIRST.md §9: `wait` ran out of time (CLI exit 7) */
+  | 'wait_timeout'
+  /** CLI-FIRST.md §5: the founder said no, or nobody answered in time (CLI exit 8) */
+  | 'approval_denied'
+  | 'approval_expired'
+  /** CLI-FIRST.md §12.5: `artifact share` needs this Mac linked to a cloud */
+  | 'cloud_not_linked'
+  /** CLI-FIRST.md §12.5: `sim …` needs Xcode (xcrun simctl) */
+  | 'xcode_missing'
 export interface HiveErrorShape {
   code: HiveErrorCode
   message: string

@@ -4,7 +4,7 @@
  * linear:*, slack:*, dashboards:*); these only add the one-service view and the shared connect flow.
  */
 import crypto from 'node:crypto'
-import { BrowserWindow, dialog, safeStorage, shell } from 'electron'
+import { safeStorage, shell } from 'electron'
 import { HiveError } from '../../shared/errors'
 import { connectionsFor } from '../../shared/gateway'
 import { dashboardDef, type DashboardKind } from '../../shared/dashboards'
@@ -15,6 +15,7 @@ import { emit, handle } from '../ipc'
 import { cleanSettings } from '../connections/store'
 import { connectionsChanged } from '../connections/events'
 import type { ConnectionResolver } from '../connections/resolver'
+import { nativeConfirm } from './nativeConfirm'
 
 const VALUE_MAX = 64 * 1024
 
@@ -169,7 +170,6 @@ export function registerConnectionHandlers(h: Hive): void {
     }
     const borrowers = plan.borrowers.map((b) => b.name)
     const used = st.usedBy.filter((u) => u.kind !== 'company').map((u) => u.label)
-    const win = BrowserWindow.fromWebContents(sender)
     const opts: Electron.MessageBoxOptions = {
       type: 'warning',
       buttons: ['Disconnect', 'Cancel'],
@@ -183,8 +183,7 @@ export function registerConnectionHandlers(h: Hive): void {
         borrowers.length ? `${borrowers.join(', ')} ${borrowers.length === 1 ? 'uses' : 'use'} this company’s ${s.name} and ${borrowers.length === 1 ? 'loses' : 'lose'} it too.` : ''
       ].filter(Boolean).join('\n\n')
     }
-    const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
-    if (r.response !== 0) return st
+    if (!(await nativeConfirm(sender, opts, 'connections'))) return st
     for (const n of ownKeys) company.remove(companyId, n)
     for (const c of ownConns) {
       if ((c.companyIds?.length ?? 0) > 1) {

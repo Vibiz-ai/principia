@@ -65,6 +65,8 @@ export const QUIT_SHUTDOWN_CAP_MS = 15_000
 
 export class Hive {
   private companyStore: HookedCompanyStore | null = null
+  /** CLI-FIRST.md §12.2: each business's own Claude / Codex login (set in index.ts) */
+  businessLogins: import('./business/logins').BusinessLogins | null = null
   /** DEPARTMENTS.md §3: the store tells the dispatcher about every task write (routing on create, wakes on comments). */
   get company(): CompanyStore {
     return (this.companyStore ??= new HookedCompanyStore(this.store, this.paths?.companiesRoot ? { companiesRoot: this.paths.companiesRoot } : {}))
@@ -133,6 +135,8 @@ export class Hive {
   /** CHAT-UI.md §12: a whole company from a name and a brief (set by the onboarding handlers). */
   createCompany: ((req: { name: string; brief: string; website: string | null }) => Promise<FromBriefResult>) | null = null
   worktrees: WorktreeManager | null = null
+  /** CHAT-UI.md §11: General's headlines and start/create (author/wire.ts); the command layer's business composites */
+  hq: import('./company/hq').Hq | null = null
   /** WORKTREE.md: a task's own worktree, branch and PR (company/taskWork.ts; null until wired) */
   taskWork: import('./company/taskWork').TaskWorkService | null = null
   notifyNode: NotifyNode | null = null
@@ -160,6 +164,10 @@ export class Hive {
   updates: import('./updates').UpdateService | null = null
   /** BROWSER.md: the company browser (views + agent endpoint); null = unavailable */
   browser: import('./browser/wire').BrowserWiring | null = null
+  /** CLI-FIRST.md: the command layer (registry, tokens, approvals, audit, socket); null until it is up */
+  commands: import('./commands/wire').CommandWiring | null = null
+  /** CLI-FIRST.md §13.3: backups, the wake-up of interrupted sessions, headless serve (runtime/wire.ts) */
+  runtime: import('./runtime/wire').RuntimeWiring | null = null
   private cloudWiring: CloudWiring | null = null
   /** CLOUD.md §4.1: this Mac's link to a Principia Cloud workspace (built on first use; idle until paired). */
   get cloud(): CloudWiring {
@@ -665,6 +673,9 @@ export class Hive {
     if (this.statusTimer) return
     this.statusTimer = setTimeout(() => {
       this.statusTimer = null
+      // a session that ended during the quit lands here after will-quit closed hive.db: nothing left to show (an
+      // uncaught throw here opened Electron's error box, which a headless quit could never dismiss)
+      if ((this.db as { open?: boolean }).open === false) return
       // §4.4: a session that closed while holding a task parks it (no_report); session changes land here
       this.safe(() => this.dispatcher?.checkSessions(), undefined)
       const s = this.status()
@@ -984,7 +995,7 @@ export class Hive {
     const opts = {
       type: 'warning' as const,
       message: `${parts.join(' and ')} will be stopped. Quit?`,
-      detail: 'Exited Claude sessions can be resumed later with Restart.',
+      detail: this.settings().resumeSessions === false ? 'Exited Claude sessions can be resumed later with Restart.' : 'They come back when Principia opens again.',
       buttons: ['Quit', 'Cancel'],
       defaultId: 0,
       cancelId: 1
@@ -1006,6 +1017,12 @@ export class Hive {
     // DEPARTMENTS.md §3: before the engine cancels its runs, so their run ends start nothing new during the quit
     await step('dispatcher', () => this.dispatcher?.dispose())
     await step('taskWork', () => this.taskWork?.dispose())
+    // CLI-FIRST.md §13.3: what runs now comes back at the next start (marked before the sessions are stopped)
+    await step('wake', () => {
+      const n = this.runtime?.markQuit() ?? 0
+      if (n) log.info('quit: sessions will come back at the next start', { count: n })
+    })
+    await step('backups', () => this.runtime?.close())
     // ptys first: every one must have exited before the process does (index.ts guardedExit)
     const timeout = new Promise<void>((r) => setTimeout(r, 6000))
     await Promise.race([Promise.all([step('sessions', () => this.sessions?.shutdown()), step('engine', () => this.engine?.shutdown())]), timeout])

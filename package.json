@@ -7,7 +7,8 @@
   "author": "Vibiz",
   "main": "./out/main/index.js",
   "scripts": {
-    "postinstall": "electron-rebuild -f -o better-sqlite3,node-pty && (chmod +x node_modules/node-pty/prebuilds/*/spawn-helper 2>/dev/null || true)",
+    "postinstall": "electron-rebuild -f -o better-sqlite3,node-pty && (chmod +x node_modules/node-pty/prebuilds/*/spawn-helper 2>/dev/null || true) && npm run -s build:peercred",
+    "build:peercred": "node-gyp rebuild -C native/peercred >/dev/null 2>&1 || echo 'native/peercred not built: the command socket runs without its peer check'",
     "rebuild:native": "electron-rebuild -f -o better-sqlite3,node-pty",
     "dev": "electron-vite dev --watch",
     "start": "electron-vite preview",

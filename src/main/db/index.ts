@@ -1,9 +1,11 @@
 import Database from 'better-sqlite3'
-import { AUTHORING_ADDED_COLUMNS, COMPANY_ADDED_COLUMNS, DDL_AUTHORING, DDL_COMPANY, DDL_COMPANY_INDEXES, DDL_ORCHESTRATOR, DDL_PHONE, DDL_SLACK, DDL_V1, DDL_V2_SCHEDULE_EVENTS, DDL_V2_TABLES, PRAGMAS, SCHEMA_VERSION, SLACK_ADDED_COLUMNS, V2_ADDED_COLUMNS } from './schema'
+import path from 'node:path'
+import { AUTHORING_ADDED_COLUMNS, COMMANDS_ADDED_COLUMNS, COMPANY_ADDED_COLUMNS, DDL_AUTHORING, DDL_COMMANDS, DDL_COMPANY, DDL_COMPANY_INDEXES, DDL_ORCHESTRATOR, DDL_PHONE, DDL_SLACK, DDL_V1, DDL_V2_SCHEDULE_EVENTS, DDL_V2_TABLES, PRAGMAS, SCHEMA_VERSION, SLACK_ADDED_COLUMNS, V2_ADDED_COLUMNS } from './schema'
 import { backupBeforeCompanyMigration, migrateCompanyData } from './companyMigration'
 import { migrateSlackData } from './slackMigration'
 import { ensureForumSchema } from '../forum/schema'
 import { log } from '../log'
+import { backupBeforeMigration } from './backup'
 
 export type DB = Database.Database
 
@@ -96,6 +98,11 @@ function healV2Columns(db: DB): void {
   db.exec(DDL_ORCHESTRATOR)
   // REMOTE.md RA2: paired phones (token hashes only), still schema v2
   db.exec(DDL_PHONE)
+  // CLI-FIRST.md §3-§8: the command layer's tables + who started a session/run, still schema v2
+  db.exec(DDL_COMMANDS)
+  for (const [table, column, ddl] of COMMANDS_ADDED_COLUMNS) {
+    if (!hasColumn(db, table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`)
+  }
   removeAgentLimits(db)
 }
 
@@ -130,6 +137,17 @@ function healColumns(db: DB): void {
 export function openDatabase(file: string): DB {
   const db = new Database(file)
   for (const p of PRAGMAS) db.pragma(p)
+  // CLI-FIRST.md §13.3: a copy before a schema migration changes the file (a first start has nothing to keep)
+  if (file !== ':memory:') {
+    const v = currentVersion(db)
+    if (v > 0 && v < SCHEMA_VERSION) {
+      try {
+        backupBeforeMigration(db, path.dirname(path.resolve(file)), v)
+      } catch (err) {
+        log.warn('hive.db backup before the migration failed', { error: String(err) })
+      }
+    }
+  }
   migrate(db)
   return db
 }

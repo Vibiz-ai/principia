@@ -15,6 +15,7 @@ import { FactsTable } from '../components/memory/FactsTable'
 import { ReviewQueue } from '../components/memory/ReviewQueue'
 import { AskProvider, mutate } from '../components/memory/actions'
 import { EntityPicker, type EntityPick } from '../components/memory/EntityPicker'
+import { copyMenu, memoryCommands } from '../lib/copyCommands'
 import { AutoTextarea, Button, EmptyState, ErrorState, Field, IconButton, Kbd, Loading, Segmented, Sheet, Switch, Toolbar } from '../components/ui'
 import { ENTITY_TYPES, KIND_GLYPH, KIND_LABEL, KIND_SINGULAR, TIME_WINDOW_LABEL, adapterName, briefPinned, entityHue, factsByEntity, keyKnowledge, recentOffGraph, runsFrom, typeCounts, whyText, withinWindow, type TimeWindow } from '../lib/memory'
 import { confirmNative, errorMessage, hive, nativeMenu, useHiveEvent } from '../lib/hive'
@@ -59,7 +60,7 @@ export function MemoryView({ view }: { view: MemoryViewState }): React.JSX.Eleme
   }, [view])
   return (
     <div className="view">
-      <Toolbar title="Knowledge" />
+      <Toolbar title="Memory" />
       <Loading />
     </div>
   )
@@ -392,7 +393,7 @@ function MemoryPage({ view }: { view: Extract<ViewState, { name: 'memory' }> }):
   if (ovError && !overview) {
     return (
       <div className="view">
-        <Toolbar title="Knowledge" />
+        <Toolbar title="Memory" />
         <ErrorState error={`Couldn’t open memory: ${ovError}`} onRetry={loadOverview} />
       </div>
     )
@@ -400,7 +401,7 @@ function MemoryPage({ view }: { view: Extract<ViewState, { name: 'memory' }> }):
   if (!overview || !scope) {
     return (
       <div className="view">
-        <Toolbar title="Knowledge" />
+        <Toolbar title="Memory" />
         <Loading />
       </div>
     )
@@ -422,7 +423,7 @@ function MemoryPage({ view }: { view: Extract<ViewState, { name: 'memory' }> }):
   return (
     <div className="view mview">
       <Toolbar
-        title="Knowledge"
+        title="Memory"
         sub={
           !nothingAtAll && (
             <div className="mview__pickers">
@@ -448,6 +449,7 @@ function MemoryPage({ view }: { view: Extract<ViewState, { name: 'memory' }> }):
         </label>
         <IconButton icon="plus" label="Add memory" onClick={() => setAdding(true)} />
         <IconButton icon="more" label="More" onClick={() => void moreMenu()} />
+        <IconButton icon="copy" label="Copy as Command" title="Copy as Command: memory as principia lines" onClick={() => void copyMenu(memoryCommands(scopeCompanyId() ?? PERSONAL_COMPANY_ID))} />
       </Toolbar>
 
       <MemoryConnectionStatus />

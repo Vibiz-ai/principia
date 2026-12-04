@@ -73,7 +73,8 @@ export function logoStoreFor(h: Hive): CompanyLogoStore {
 }
 export function registerCompanyHandlers(h: Hive): void {
   const c=h.company
-  const changed=(domain:'company'|'tasks'|'departments')=>emit('data:changed',{domain})
+  // CLI-FIRST.md §9: a change of one business says which (watch hands it to that business's agents)
+  const changed=(domain:'company'|'tasks'|'departments',companyId?:string|null)=>emit('data:changed',companyId?{domain,companyId}:{domain})
   // DEPARTMENTS.md §0.8: every departments/companyAgents channel refuses unless experimental.companies and .departments are on
   const gate=()=>departmentsGate(h)
   const boardOff=()=>{ try { gate(); return false } catch { return true } }
@@ -150,9 +151,16 @@ export function registerCompanyHandlers(h: Hive): void {
   handle('company:previewImport',({json})=>c.previewImport(json))
   handle('company:import',({json,repoIds})=>{const p=c.importPassport(json,repoIds);changed('company');reposChanged();return p})
   handle('tasks:previewGithub', async ({url})=>{ const preview=await previewGithubIssue(url,baseChildEnv());return {...preview,title:h.vault.redact(preview.title),description:h.vault.redact(preview.description)} })
-  handle('tasks:list',q=>c.listTasks(q?.companyId))
-  handle('tasks:create',({task})=>{const t=createTaskGuarded(h,task);changed('tasks');return t})
-  handle('tasks:update',({id,patch})=>{noBoardFields(patch);if(!boardOff())d.assertTaskPatch(c.task(id),patch);const t=c.updateTask(id,patch);changed('tasks');return t})
+  handle('tasks:list',q=>{
+    const all=c.listTasks(q?.companyId)
+    const st=q?.status===undefined?null:new Set(Array.isArray(q.status)?q.status:[q.status])
+    const who=q?.agent?.toLowerCase()
+    // --agent: an agent's id, or its name (case-insensitive)
+    const named=who?new Set(d.listAgents({companyId:q?.companyId,includeArchived:true}).filter(a=>a.id===q!.agent||a.name.toLowerCase()===who).map(a=>a.id)):null
+    return all.filter(t=>(!st||st.has(t.status))&&(!named||(!!t.agentId&&named.has(t.agentId))||t.assigneeProfileId===q!.agent))
+  })
+  handle('tasks:create',({task})=>{const t=createTaskGuarded(h,task);changed('tasks',t.companyId);return t})
+  handle('tasks:update',({id,patch})=>{noBoardFields(patch);if(!boardOff())d.assertTaskPatch(c.task(id),patch);const t=c.updateTask(id,patch);changed('tasks',t.companyId);return t})
   handle('tasks:get',({id})=>c.detail(id))
   // §3.4: a board Run goes through the dispatcher (task link, seat, task tools, session capture, wake reset)
   handle('tasks:start',async({id,profileId})=>{if(c.task(id).plan){const pt=await planBoardStart(id);changed('tasks');h.statusChanged();return pt};const t=h.dispatcher?h.dispatcher.runNow(id,profileId):c.startTask(id,profileId,(target,companyId,link)=>h.engine.runs.start(target.kind==='prompt'?{...target,prompt:h.vault.redact(target.prompt)}:target,{trigger:'task',companyId,taskId:link.taskId,agentId:link.agentId,resumeSessionId:link.resumeSessionId}));changed('tasks');h.statusChanged();return t})

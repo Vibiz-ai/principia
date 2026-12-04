@@ -17,6 +17,7 @@ import { ENV_TEMPLATE, initSecrets, loadConfig, secretsDir, type LoadedConfig } 
 import { openControlDb } from './db'
 import { createDevRuntime } from './devRuntime'
 import { createControlApp, ensureWorkspace } from './server'
+import { ApnsSender, apnsConfigFrom } from './push'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -178,9 +179,11 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
   }
   if (loaded.embeddedPassport && !config.passport) process.stderr.write('principia-cloud: PRINCIPIA_PASSPORT=embedded but no passport admin token was found; starting without a passport host.\n')
   const passport = loaded.embeddedPassport && config.passport ? startEmbeddedPassport(loaded, agentUser ? idsFrom(env, 'PRINCIPIA_PASSPORT', 1002) : null, m => process.stderr.write(`principia-cloud: ${m}\n`)) : null
+  const apns = apnsConfigFrom(env)
   const app = createControlApp({
     config: { ...config, connectHint: hint },
     masterKey: loaded.masterKey,
+    push: apns ? new ApnsSender(apns) : null,
     createRuntime: ports => loaded.runtime === 'fake'
       ? createDevRuntime(ports, { autoComplete: true })
       : createCloudRuntime({ dataDir: config.dataDir, workspaceDir: config.workspaceDir, ports, agentUser })

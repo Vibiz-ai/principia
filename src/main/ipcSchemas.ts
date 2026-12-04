@@ -4,6 +4,7 @@ import { assignRepoSchema, companyAgentSaveSchema, companyCreateSchema, companyR
  * handler runs; failures answer `bad_request` with per-field errors. `satisfies` keeps this map exhaustive.
  */
 import { z } from 'zod'
+import { TASK_STATUSES } from '../shared/company'
 import { EMBLEM_VARIANTS } from '../shared/chatCompany'
 import { CLOUD_REQUEST_SCHEMAS } from './cloud/schemas'
 import { PLANS_REQUEST_SCHEMAS } from './company/plansSchemas'
@@ -204,6 +205,9 @@ const settingsPatch = z
     soundVolume: z.number().min(0).max(1),
     // RELEASING.md §4.1
     betaUpdates: z.boolean(),
+    // CLI-FIRST.md §13.3: sessions come back after a restart or a crash; the cloud VM may run `principia serve` (off)
+    resumeSessions: z.boolean(),
+    serveOnVm: z.boolean(),
     slackBackfillDays: z.number().int().min(0).max(90),
     slackTriggerCatchupMin: z.number().int().min(0).max(120),
     slackAutoPaused: z.boolean(),
@@ -623,7 +627,8 @@ export const REQUEST_SCHEMAS = {
     .refine((q)=>q.kind!=='text'||!!q.text?.trim(),'Paste some text to import').refine((q)=>q.kind!=='url'||/^https?:\/\//i.test(q.source??''),'Enter the website address (https://…)'),
   'company:importOpenPassport': z.object({source: z.string().min(1).max(4096), mode: z.enum(['new','merge']), companyId: id.optional(), repoIds: z.array(id).max(500).optional()}).strict().refine((q)=>q.mode==='new'||!!q.companyId,'Choose the company to merge into'),
   'tasks:previewGithub': z.object({url:z.string().url().max(4000)}),
-  'tasks:list': optObj({companyId: id.optional()}),
+  /** CLI-FIRST.md §11 `task list [--status] [--agent]`: optional filters (a status, several, or an agent's id or name) */
+  'tasks:list': optObj({companyId: id.optional(), status: z.union([z.enum(TASK_STATUSES), z.array(z.enum(TASK_STATUSES)).max(8)]).optional(), agent: z.string().trim().min(1).max(200).optional()}),
   'tasks:create': z.object({task:taskInputSchema.omit(TASK_SYSTEM_FIELDS)}),
   'tasks:update': z.object({id,patch:taskPatchSchema.omit(TASK_SYSTEM_FIELDS)}),
   'tasks:get': z.object({id}),
@@ -1069,7 +1074,15 @@ export const REQUEST_SCHEMAS = {
   // RELEASING.md §4: updates:*
   'updates:state': none,
   'updates:check': none,
-  'updates:restart': none
+  'updates:restart': none,
+  // CLI-FIRST.md §13.6: the window's command door (dispatch validates the command's own args)
+  'cmd:run': z.object({
+    command: z.union([z.string().min(1).max(200), z.array(z.string().min(1).max(60)).min(1).max(6)]),
+    args: z.record(z.string(), z.unknown()).optional(),
+    requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+    cursor: z.string().max(400).optional(),
+    limit: z.number().int().min(1).max(2000).optional()
+  })
 } satisfies Record<InvokeChannel, z.ZodType>
 
 export const SEND_SCHEMAS = {

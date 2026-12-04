@@ -791,3 +791,134 @@ CREATE TABLE IF NOT EXISTS phone_devices (        -- (M)
 );
 CREATE INDEX IF NOT EXISTS phone_devices_active ON phone_devices(revoked_at);
 `
+
+/**
+ * CLI-FIRST.md §3-§8: the command layer. Session tokens (hashes only), idempotent requests, ask-first approvals and the
+ * audit log. Still schema v2 (like every table since: older builds ignore them and keep opening the db).
+ */
+/** §6 idempotency records (own constant: a restore carries them into the restored hive.db, db/backup.ts) */
+export const DDL_CMD_REQUESTS = /* sql */ `
+CREATE TABLE IF NOT EXISTS cmd_requests (
+  principal    TEXT NOT NULL,                     -- 'founder' or the token's owner
+  request_id   TEXT NOT NULL,
+  command      TEXT NOT NULL,
+  args_hash    TEXT NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('running','done','failed','waiting','denied','expired')),
+  outcome_json TEXT,
+  approval_id  TEXT,
+  person_id    TEXT NOT NULL DEFAULT 'founder',
+  created_at   TEXT NOT NULL,
+  finished_at  TEXT,
+  PRIMARY KEY (principal, request_id)
+);
+CREATE INDEX IF NOT EXISTS cmd_requests_created ON cmd_requests(created_at);
+`
+
+export const DDL_COMMANDS = /* sql */ `
+CREATE TABLE IF NOT EXISTS cmd_tokens (
+  id           TEXT PRIMARY KEY,                  -- 'tok_…' (not the secret)
+  hash         TEXT NOT NULL UNIQUE,              -- sha256(token), hex
+  owner_id     TEXT,                              -- s_… / st_… / r_…; NULL for the founder's CLI token
+  caller_json  TEXT,                              -- frozen at first use (owner resolved), never changed after
+  person_id    TEXT NOT NULL DEFAULT 'founder',
+  depth        INTEGER NOT NULL DEFAULT 1,
+  parent_id    TEXT,
+  issued_at    TEXT NOT NULL,
+  expires_at   TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS cmd_tokens_owner ON cmd_tokens(owner_id, revoked_at);
+
+${DDL_CMD_REQUESTS}
+
+CREATE TABLE IF NOT EXISTS cmd_approvals (
+  id           TEXT PRIMARY KEY,                  -- 'ap_…'
+  request_id   TEXT NOT NULL,
+  principal    TEXT NOT NULL,
+  person_id    TEXT NOT NULL DEFAULT 'founder',
+  caller_json  TEXT NOT NULL,
+  company_id   TEXT,
+  command      TEXT NOT NULL,
+  args_json    TEXT NOT NULL,                     -- what runs on approve (never shown)
+  args_redacted TEXT NOT NULL,                    -- what the card shows
+  kind         TEXT NOT NULL,
+  summary      TEXT NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('pending','approved','denied','expired','failed')),
+  ask_id       TEXT,
+  outcome_json TEXT,
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT NOT NULL,
+  decided_at   TEXT,
+  decided_by   TEXT,
+  decided_via  TEXT
+);
+CREATE INDEX IF NOT EXISTS cmd_approvals_status ON cmd_approvals(status, expires_at);
+
+CREATE TABLE IF NOT EXISTS cmd_audit (
+  id            TEXT PRIMARY KEY,                 -- 'au_…'
+  at            TEXT NOT NULL,
+  person_id     TEXT NOT NULL DEFAULT 'founder',
+  caller_kind   TEXT NOT NULL,
+  caller_id     TEXT NOT NULL,
+  company_id    TEXT,
+  command       TEXT NOT NULL,
+  channel       TEXT,
+  args_redacted TEXT,
+  request_id    TEXT,
+  outcome       TEXT NOT NULL CHECK (outcome IN ('ok','error','waiting','denied','expired','replayed')),
+  error_code    TEXT,
+  duration_ms   INTEGER NOT NULL DEFAULT 0,
+  approval_id   TEXT,
+  undo_json     TEXT,
+  undone_by     TEXT
+);
+CREATE INDEX IF NOT EXISTS cmd_audit_at ON cmd_audit(at);
+CREATE INDEX IF NOT EXISTS cmd_audit_company ON cmd_audit(company_id, at);
+
+-- §12.1: a business linked to its thelastapi (vibiz) projects (read through the vibiz CLI, never written)
+CREATE TABLE IF NOT EXISTS cmd_links (
+  company_id   TEXT NOT NULL,
+  kind         TEXT NOT NULL,                     -- 'vibiz'
+  ref          TEXT NOT NULL,                     -- the vibiz project's slug
+  added_at     TEXT NOT NULL,
+  added_by     TEXT NOT NULL,                     -- caller label
+  PRIMARY KEY (company_id, kind, ref)
+);
+
+-- §12.3: the people who may act. One row today (the founder); company_ids NULL = every business.
+CREATE TABLE IF NOT EXISTS people (
+  id           TEXT PRIMARY KEY,                  -- 'founder', later 'pe_…'
+  name         TEXT NOT NULL,
+  role         TEXT NOT NULL DEFAULT 'founder',
+  company_ids  TEXT,                              -- JSON array of business ids; NULL = all
+  created_at   TEXT NOT NULL
+);
+INSERT OR IGNORE INTO people(id, name, role, company_ids, created_at) VALUES ('founder', 'Founder', 'founder', NULL, '1970-01-01T00:00:00.000Z');
+`
+/** CLI-FIRST.md §8.2: who started a session or run (a caller label, NULL = the founder) and at what depth. */
+export const COMMANDS_ADDED_COLUMNS: [table: string, column: string, ddl: string][] = [
+  ['sessions', 'cmd_started_by', 'TEXT'],
+  ['sessions', 'cmd_depth', 'INTEGER'],
+  ['runs', 'cmd_started_by', 'TEXT'],
+  ['runs', 'cmd_depth', 'INTEGER'],
+  ['asks', 'cmd_approval_id', 'TEXT'],
+  // §5/§8.2: an approved call runs as its caller did: at its depth, under its owner and token
+  ['cmd_approvals', 'depth', 'INTEGER'],
+  ['cmd_approvals', 'owner_id', 'TEXT'],
+  ['cmd_approvals', 'token_id', 'TEXT'],
+  // §13.3: sessions interrupted by a quit or a crash, and how they came back (runtime/wake.ts)
+  ['sessions', 'interrupted_at', 'TEXT'],
+  ['sessions', 'interrupted_reason', 'TEXT'],
+  ['sessions', 'interrupted_open', 'INTEGER'],
+  ['sessions', 'wake_state', 'TEXT'],
+  ['sessions', 'wake_note', 'TEXT'],
+  ['sessions', 'resumed_as', 'TEXT'],
+  // §12.4: a paired terminal's founder token (a label to list it by; expiry slides by sliding_ms on use, no idle cap)
+  ['cmd_tokens', 'label', 'TEXT'],
+  ['cmd_tokens', 'sliding_ms', 'INTEGER'],
+  // §5 / §13.4: the phone's APNs device token (push for approval cards); cleared on sign-out with the device
+  ['phone_devices', 'push_token', 'TEXT'],
+  ['phone_devices', 'push_env', 'TEXT'],
+  ['phone_devices', 'push_at', 'TEXT']
+]

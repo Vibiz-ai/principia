@@ -69,6 +69,7 @@
 .ask-card:not(.ask-card--compact) .ask-card__title { white-space: normal; }
 .ask-card__age { color: var(--text-tertiary); font-size: var(--text-xs); white-space: nowrap; flex: none; }
 .ask-card__detail { font-size: 11.5px; color: var(--text-secondary); background: var(--term-bg); border-radius: var(--radius-sm); padding: 5px 8px; white-space: pre-wrap; word-break: break-word; max-height: 90px; overflow: auto; }
+.ask-card__detail--whole { max-height: 320px; }
 .ask-card__full { align-self: flex-start; font-size: var(--text-xs); }
 .ask-card__json { margin: 0; max-height: 360px; overflow: auto; font-size: 11px; white-space: pre-wrap; word-break: break-word; color: var(--text-secondary); }
 .ask-card__input { height: 26px; }

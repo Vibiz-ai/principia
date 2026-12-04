@@ -118,7 +118,12 @@ export interface EngineContext {
    * BROWSER.md §3: the principia-browser MCP server for one claude / codex spawn of a company (its own token, bound to
    * that company's browser). null = no company, or the browser is off.
    */
-  browser?: { attachment(req: { companyId: Id; agent: string; sessionKey: string }): McpServerSpec | null; toolNames(): string[] }
+  browser?: { attachment(req: { companyId: Id; agent: string; sessionKey: string; ownerId?: Id | null }): McpServerSpec | null; toolNames(): string[] }
+  /**
+   * CLI-FIRST.md §10: `principia mcp` (the generated server) for one claude / codex spawn, from its spawn tag (the
+   * session's or step's token). null = the command layer is not up, or the spawn has no token.
+   */
+  principia?: { attachment(spawnTag: Readonly<Record<string, string>> | null | undefined): McpServerSpec | null; toolNames(which: 'read' | 'all'): string[] }
   /**
    * Company context for one spawn; never global chat context. COMPANY.md §5: with `companyId` it is that company's
    * Passport (passportContextFor); without it, the company of the working directory (older callers).
@@ -131,6 +136,8 @@ export interface EngineContext {
    * harvester parses `<passport-notes>` from `output`. Must not throw or block; errors are logged and ignored.
    */
   onStepOutput?(e: StepOutputEvent): void
+  /** CLI-FIRST.md §12.2: `{ CLAUDE_CONFIG_DIR }` / `{ CODEX_HOME }` of the business's own login, else {} (the system login) */
+  businessLoginEnv?(companyId: Id | null, adapter: string): Record<string, string>
   paths: EnginePaths
   store: EngineStore
   /** Login-shell environment (resolved PATH, HOME, LANG...). No secrets. Fresh copy per call. */
@@ -382,6 +389,8 @@ export interface ProcessReaper {
   tag(spawnId: string): Record<string, string>
   /** An owner's leader started (descendants are sampled while it runs). */
   register(spawnId: string, rootPid: number | null | undefined): void
+  /** A process started for an owner outside its tree (a cloud chat's hosted MCP server): part of that owner. */
+  adopt?(spawnId: string, pid: number | null | undefined): void
   /** The owner's tree right now; call before killing the leader. */
   collect(spawnId: string, rootPids?: number[]): Promise<ReaperRow[]>
   /** Kill the owner's whole tree (group + descendants + env-tagged), SIGTERM then SIGKILL. Never throws. */

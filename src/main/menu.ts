@@ -38,14 +38,14 @@ export function buildAppMenu(a: MenuActions): void {
     {
       label: 'File',
       submenu: [
-        { label: 'New Session', accelerator: 'CmdOrCtrl+N', click: () => a.ui({ kind: 'newSession' }) },
+        { label: 'New Chat in Project…', accelerator: 'CmdOrCtrl+N', click: () => a.ui({ kind: 'newSession' }) },
         { label: 'New Chat', accelerator: 'Alt+CmdOrCtrl+N', click: () => a.ui({ kind: 'newChat' }) },
         { label: 'New Workflow', accelerator: 'Shift+CmdOrCtrl+N', click: () => a.ui({ kind: 'newWorkflow' }) },
         { type: 'separator' },
-        { label: 'Add Repository…', accelerator: 'CmdOrCtrl+O', click: () => a.ui({ kind: 'addRepo' }) },
+        { label: 'Add Project…', accelerator: 'CmdOrCtrl+O', click: () => a.ui({ kind: 'addRepo' }) },
         { label: 'Import Workflow…', click: () => a.importWorkflow() },
         { type: 'separator' },
-        { label: 'Close Session', accelerator: 'CmdOrCtrl+W', click: () => a.ui({ kind: 'closeSession' }) },
+        { label: 'Close Chat', accelerator: 'CmdOrCtrl+W', click: () => a.ui({ kind: 'closeSession' }) },
         { label: 'Close Window', accelerator: 'Shift+CmdOrCtrl+W', click: () => a.hideWindow() }
       ]
     },
@@ -66,13 +66,16 @@ export function buildAppMenu(a: MenuActions): void {
     {
       label: 'View',
       submenu: [
-        // five doors: the same labels and ⌘1-⌘5 as the sidebar (renderer lib/nav PRIMARY)
+        // the doors, by CLI noun: the same labels and ⌘1-⌘8 as the sidebar (renderer lib/nav PRIMARY)
         nav('Chats', 'chats', '1'),
-        nav('Workflows', 'workflows', '2'),
-        nav('Memory', 'knowledge', '3'),
-        nav('Keys', 'keys', '4'),
-        nav('Cloud', 'cloud', '5'),
-        { label: 'Live Chats', accelerator: 'Shift+CmdOrCtrl+A', click: () => a.ui({ kind: 'navigate', view: 'agents' }) },
+        nav('Tasks', 'tasks', '2'),
+        nav('Projects', 'projects', '3'),
+        nav('Agents', 'agents', '4'),
+        nav('Workflows', 'workflows', '5'),
+        nav('Memory', 'knowledge', '6'),
+        nav('Keys', 'keys', '7'),
+        nav('Cloud', 'cloud', '8'),
+        { label: 'Activity', accelerator: 'Shift+CmdOrCtrl+A', click: () => a.ui({ kind: 'navigate', view: 'activity' }) },
         { type: 'separator' },
         { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+B', click: () => a.ui({ kind: 'toggleSidebar' }) },
         { label: 'Command Palette', accelerator: 'CmdOrCtrl+K', click: () => a.ui({ kind: 'commandPalette' }) },

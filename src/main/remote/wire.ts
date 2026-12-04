@@ -4,7 +4,7 @@
  */
 import path from 'node:path'
 import type { Hive } from '../hive'
-import { emit, handle, invokeLocal, onEmit } from '../ipc'
+import { emit, handle, onEmit } from '../ipc'
 import { log } from '../log'
 import { HiveError } from '../../shared/errors'
 import type { InvokeReq, InvokeRes } from '../../shared/ipc'
@@ -15,6 +15,9 @@ import type { DB } from '../db'
 import { SqliteDeviceStore } from './devices'
 import { RemoteService } from './service'
 import { fileKeep, findCloudflared } from './tunnel'
+import { phoneInvoke } from '../commands/hooks'
+import { PhonePushTokens } from '../push/approvalPush'
+import { approvalKindOf } from '../commands/approvals'
 
 const allowed = new Set<string>(PHONE_CHANNELS)
 
@@ -23,13 +26,18 @@ export function createRemote(o: { cloudReady?: () => boolean; mainDir: string; e
     invoke: <C extends PhoneChannel>(channel: C, req: InvokeReq<C>): Promise<InvokeRes<C>> => {
       // defense in depth: the type already limits the list
       if (!allowed.has(channel)) return Promise.reject(new HiveError('forbidden', 'Not from the phone'))
-      return invokeLocal(channel, req)
+      // CLI-FIRST.md §1 rule 2: through the command layer as founder/phone
+      return phoneInvoke(channel, req)
     },
     onEvent: (fn) => onEmit(fn),
     // the Mac's New conversation › Claude directly (TeamComposer): no folder, Claude, the first message
-    newChat: ({ companyId, text, title, cloud }) => invokeLocal('sessions:create', { companyId, adapter: 'claude', repoId: null, cols: 120, rows: 32, initialPrompt: text, title, ...(cloud ? { location: 'cloud' as const } : {}) }),
+    newChat: ({ companyId, text, title, cloud }) => phoneInvoke('sessions:create', { companyId, adapter: 'claude', repoId: null, cols: 120, rows: 32, initialPrompt: text, title, ...(cloud ? { location: 'cloud' as const } : {}) }),
     ...(o.cloudReady ? { cloudReady: o.cloudReady } : {}),
     ...(o.terminal ? { terminal: o.terminal, redact: (t: string) => o.terminal!.redact(t) } : {}),
+    // CLI-FIRST.md §13.4: the phone's APNs token, for approval pushes through the linked cloud
+    ...(o.db ? { pushToken: (deviceId: string, token: string | null, env: 'sandbox' | 'production') => new PhonePushTokens(o.db!).set(deviceId, token, env) } : {}),
+    // §5: which approvals a notification's Approve may answer (never money, a customer email or a public post)
+    ...(o.db ? { approvalKindOf: (id: string) => approvalKindOf(o.db!, id) } : {}),
     log
   }
   return new RemoteService({

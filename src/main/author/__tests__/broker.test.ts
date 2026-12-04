@@ -512,3 +512,35 @@ describe('SLACK.md §9.5: slack_trigger rides on create (one card, one click)', 
     ])
   })
 })
+
+describe('CLI-FIRST.md §1 rule 4: the tools go through the command layer when it is up', () => {
+  it('a routine tool call goes to the gate (dispatch), which runs serve(); no gate answer = served directly', async () => {
+    const seen: { tool: string; hints: unknown }[] = []
+    const g = harness({
+      gate: (owner, tool, args, hints, signal) => {
+        seen.push({ tool, hints })
+        return h.broker.serve(owner, tool, args, hints, signal).then((r) => ({ ...r, viaLayer: true }))
+      }
+    })
+    h = g
+    const answers: unknown[] = []
+    g.broker.handleCall({ sessionId: 's_0000000001' }, { hive: 'author_call', call_id: 'hac_0000000101', tool: 'hive_workflow_list', args: {}, company_id: 'co_x' }, (_c, p) => answers.push(p))
+    await flush()
+    await flush()
+    expect(seen).toEqual([{ tool: 'hive_workflow_list', hints: { company_id: 'co_x', task_id: null, agent_hint: null } }])
+    expect(answers[0]).toMatchObject({ ok: true, result: { viaLayer: true } })
+    // the layer not up yet: the gate answers null and the tool runs here
+    const direct = harness({ gate: () => null })
+    const out: unknown[] = []
+    direct.broker.handleCall({ sessionId: 's_0000000001' }, { hive: 'author_call', call_id: 'hac_0000000102', tool: 'hive_workflow_list', args: {} }, (_c, p) => out.push(p))
+    await flush()
+    await flush()
+    expect(out[0]).toMatchObject({ ok: true })
+    expect((out[0] as { result: Record<string, unknown> }).result.viaLayer).toBeUndefined()
+  })
+
+  it('serve() refuses what handleCall refuses: an unknown tool, a step owner on a session tool', async () => {
+    await expect(h.broker.serve({ sessionId: 's_0000000001' }, 'hive_secrets_set', {}, {}, signal())).rejects.toThrow('Unknown tool')
+    await expect(h.broker.serve({ stepId: 'st_0000000001', runId: 'r_0000000001' }, 'hive_workflow_create', {}, {}, signal())).rejects.toThrow('Unknown tool')
+  })
+})

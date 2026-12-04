@@ -3,6 +3,7 @@
  * SPEC 7.3 + A3 (resume on retry), A4 (check loop body + gating), A5 (rooms), A7 (ARTIFACTS_DIR), A8 (headless).
  * AUTHORING.md §5 (stop-if), §6 (worktree per run + PO5 push guard), §7 (wait, notify).
  */
+import { withCliOnPath } from '../commands/cliBin'
 import { attachGateway, GATEWAY_TOOLS } from '../gateway/attach'
 import { attachForum } from '../forum/attach'
 import { principiaOps } from '../company/principiaOps'
@@ -888,7 +889,7 @@ export class Execution {
       let browserTools: string[] = []
       if (runnable && this.run.companyId && this.ctx.browser && (s.adapterId === 'claude' || s.adapterId === 'codex')) {
         try {
-          const spec = this.ctx.browser.attachment({ companyId: this.run.companyId, agent: s.participantLabel ?? s.profile?.name ?? (s.adapterId === 'codex' ? 'Codex' : 'Claude'), sessionKey: scopeForRun({ taskId: this.task?.taskId, channelId: this.channelId, runId: this.run.id }) })
+          const spec = this.ctx.browser.attachment({ companyId: this.run.companyId, agent: s.participantLabel ?? s.profile?.name ?? (s.adapterId === 'codex' ? 'Codex' : 'Claude'), sessionKey: scopeForRun({ taskId: this.task?.taskId, channelId: this.channelId, runId: this.run.id }), ownerId: stepId })
           if (spec) {
             const dir = live?.channel?.dir ?? mem?.grant.spawnDir ?? join(this.ctx.paths.runLogsDir, this.run.id)
             const att = attachForum(s.adapterId, spec, this.ctx.browser.toolNames(), slackMcp ?? mem?.attachment ?? null, join(dir, `${stepId}.browser.mcp.json`))
@@ -900,6 +901,22 @@ export class Execution {
           }
         } catch (e) {
           this.ctx.log.warn('engine: browser MCP attach failed; the step runs without the browser', { stepId, error: String(e) })
+        }
+      }
+      // CLI-FIRST.md §10: `principia mcp` as this step (its token in its spawn tag); the CLI is on its PATH either way
+      if (runnable && this.ctx.principia && (s.adapterId === 'claude' || s.adapterId === 'codex')) {
+        try {
+          const spec = this.ctx.principia.attachment(this.ctx.reaper?.tag(stepId) ?? null)
+          if (spec) {
+            const dir = live?.channel?.dir ?? mem?.grant.spawnDir ?? join(this.ctx.paths.runLogsDir, this.run.id)
+            const att = attachForum(s.adapterId, spec, this.ctx.principia.toolNames(s.adapterId === 'codex' ? 'all' : 'read'), slackMcp ?? mem?.attachment ?? null, join(dir, `${stepId}.principia.mcp.json`))
+            if (att) {
+              writeMcpFiles(att.files)
+              slackMcp = att
+            }
+          }
+        } catch (e) {
+          this.ctx.log.warn('engine: principia MCP attach failed; the step keeps the principia CLI', { stepId, error: String(e) })
         }
       }
       // PROACTIVE.md §1: a board task turn ends with the "Use Principia" section, from the tools this step really has;
@@ -1044,16 +1061,26 @@ export class Execution {
         ...(this.ctx.reaper?.tag(stepId) ?? {})
       }, this.secretOverride(), this.run.companyId)
       if (s.extraEnv) Object.assign(env, s.extraEnv)
+      // CLI-FIRST.md §12.2: the run's business signs Claude / Codex in with its own login, when it has one
+      try {
+        Object.assign(env, this.ctx.businessLoginEnv?.(this.run.companyId ?? null, s.adapterId) ?? {})
+      } catch {
+        /* the system login */
+      }
       // AUTOPILOT.md §6: a money autopilot's step never holds the ads account's own keys (only the gateway does)
       if (money) for (const k of Object.keys(env)) if (ADS_KEY_NAME.test(k)) delete env[k]
       // ORCHESTRATOR.md §1.2: the step's report file, for agents that write files more reliably than they format
       if (principia.reportPath) env[RUN_REPORT_ENV] = principia.reportPath
-      if (mem?.attachment) Object.assign(env, mem.attachment.env)
+      // the MCP attachment's env (codex reads its servers' secrets from here by name, never from argv)
+      const attEnv = (slackMcp ?? mem?.attachment)?.env
+      if (attEnv) Object.assign(env, attEnv)
       // FORUM.md §4.1: PRINCIPIA_FORUM_* and the `forum` CLI on PATH, for any harness
       if (forum) {
         Object.assign(env, forum.env)
         if (forum.binDir) env.PATH = `${forum.binDir}:${env.PATH ?? process.env.PATH ?? '/usr/bin:/bin'}`
       }
+      // CLI-FIRST.md §3.2: the `principia` command on PATH for every step (its token is in PRINCIPIA_TOKEN)
+      withCliOnPath(env)
       // older gemini memory file vs the merged live settings file: the live one carries hooks (and hivemem when verified)
       Object.assign(env, hookEnv)
       // A5: claude's MCP client must outlive an ask_user wait (per spawn, never global config)

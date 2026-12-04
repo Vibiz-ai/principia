@@ -28,14 +28,14 @@ export function installKeyboard(): () => void {
     if (!e.metaKey || e.ctrlKey) return
     const code = e.code
     const handled = (): void => e.preventDefault()
-    if (/^Digit[1-5]$/.test(code) && !e.shiftKey && !e.altKey) {
-      // five doors: ⌘1-⌘5 = Chats, Workflows, Memory, Keys, Cloud in every mode (the app menu sends the same commands)
+    if (/^Digit[1-8]$/.test(code) && !e.shiftKey && !e.altKey) {
+      // the doors (CLI nouns): ⌘1-⌘8 = Chats, Tasks, Projects, Agents, Workflows, Memory, Keys, Cloud in every mode (the app menu sends the same commands)
       handled()
       runCommand({ kind: 'navigate', view: doorForDigit(Number(code.slice(5)))! })
     } else if (code === 'KeyA' && e.shiftKey && !e.altKey) {
-      // the old Agents hub: Chats on Live
+      // ⇧⌘A: Activity (every command run, with who ran it); the app menu sends the same
       handled()
-      runCommand({ kind: 'navigate', view: 'agents' })
+      runCommand({ kind: 'navigate', view: 'activity' })
     } else if (code === 'KeyL' && e.shiftKey && !e.altKey) {
       // SLACK.md §12.2: ⌘⇧L opens the Slack page
       handled()

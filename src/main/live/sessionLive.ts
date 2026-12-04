@@ -436,6 +436,7 @@ export class SessionLive {
     if (ask.status !== 'open') throw new HiveError('conflict', 'Already answered in the terminal')
     if (ask.kind === 'approval') throw new HiveError('bad_request', 'Approval cards are decided with author:decide')
     if (ask.kind === 'slack_reply') throw new HiveError('bad_request', 'Slack drafts are decided with slack:draftDecide')
+    if (ask.kind === 'command') throw new HiveError('bad_request', 'Command approvals are decided with approval approve / deny')
     const chatGate = ask.channel === 'stdio' && this.chat ? this.applier.gateOf(ask.id) : null
     if (chatGate && this.chat) return this.chat.answer(ask, a, chatGate)
     const opt = a.optionId ? ask.options.find((o) => o.id === a.optionId) : null
@@ -504,7 +505,7 @@ export class SessionLive {
   /** Why a phone message cannot go in right now (plain words), or null: it can. */
   typeHeld(): string | null {
     if (this.ended) return 'This session has ended'
-    if (this.d.store.listOpenAsks({ rootId: this.root.id }).some((a) => a.kind !== 'approval' && a.kind !== 'slack_reply')) return 'It is asking you something. Answer that first, then send your message.'
+    if (this.d.store.listOpenAsks({ rootId: this.root.id }).some((a) => a.kind !== 'approval' && a.kind !== 'slack_reply' && a.kind !== 'command')) return 'It is asking you something. Answer that first, then send your message.'
     if (detectPtyPrompt(this.session.adapter, this.raw)) return 'It is asking you something in the terminal. Answer it there, or wait for its card.'
     // any CLI's numbered choice with its pointer (Codex's trust and approval menus have no card): Enter would pick it
     if (MENU.test(renderScreen(this.raw, 15))) return 'It is showing a choice in the terminal. Answer it on your Mac first.'
@@ -536,7 +537,7 @@ export class SessionLive {
     this.ended = true
     // backstop: anything the tracker did not know about
     // approval cards (AUTHORING.md §2.1) outlive the pane: the draft stays pending
-    for (const a of this.d.store.listOpenAsks({ rootId: this.root.id })) if (a.kind !== 'approval' && a.kind !== 'slack_reply') this.applier.resolveAsk(a.id, 'canceled', null)
+    for (const a of this.d.store.listOpenAsks({ rootId: this.root.id })) if (a.kind !== 'approval' && a.kind !== 'slack_reply' && a.kind !== 'command') this.applier.resolveAsk(a.id, 'canceled', null)
     const r = this.d.store.getAgent(this.root.id)
     if (r && (r.status === 'starting' || r.status === 'working' || r.status === 'needs_you' || r.status === 'idle')) {
       this.d.store.updateAgent(r.id, { status, needs: null, endedAt: new Date(this.nowMs()).toISOString() })

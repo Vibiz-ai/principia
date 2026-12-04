@@ -25,6 +25,8 @@ import { WorkFlow, WorkSection, companyRepoIds } from './TaskWork'
 import { canStartWork, workQueued, workStarted } from '@shared/taskWork'
 import { COLUMN_LABEL, columnOfLane, followsPr } from '../../lib/boardFlow'
 import { nativeMenu } from '../../lib/hive'
+import { cmd } from '../../lib/cmd'
+import { copyMenu, taskCommands } from '../../lib/copyCommands'
 import { TextWithDiagrams } from '../diagrams/TextWithDiagrams'
 import { LinearChip } from './LinearSheet'
 import { linearWorkLabel, startedInLinear } from '../../lib/linear'
@@ -120,10 +122,11 @@ export function TaskInspector({ id, tasks, companies, linear = null, onClose, on
       { id: 'checkout', label: 'Start on my checkout', enabled: actions.has('run') && !runBlocked }
     ])
     if (id === 'chat') openSession(false)
-    if (id === 'checkout') void mutate(() => hive.tasks.start({ id: task.id }), `Started ${task.identifier} on your checkout`)
+    if (id === 'checkout') void mutate(() => cmd('task start', { id: task.id }), `Started ${task.identifier} on your checkout`)
   }
 
-  const assign = (patch: { departmentId?: string | null; agentId?: string | null }): void => void mutate(() => hive.tasks.assign({ id: task.id, ...patch }))
+  // CLI-FIRST.md §13.6: the board's actions (move, assign, start work) are the commands `principia task …` runs
+  const assign = (patch: { departmentId?: string | null; agentId?: string | null }): void => void mutate(() => cmd('task assign', { id: task.id, ...patch }))
   const pickDepartment = (depId: string | null): void => {
     // the agent stays only when it works in the new department (or company-wide)
     const keep = agent && (agent.departmentId === null || agent.departmentId === depId)
@@ -135,7 +138,7 @@ export function TaskInspector({ id, tasks, companies, linear = null, onClose, on
   }
   const setStatus = (v: string): void => {
     const patch: Partial<CompanyTaskInput> = v === 'blocked:manual' ? { status: 'blocked', blockReason: 'manual' } : { status: v as CompanyTaskInput['status'] }
-    void mutate(() => hive.tasks.update({ id: task.id, patch }))
+    void mutate(() => cmd('task update', { id: task.id, patch }))
   }
   const openSession = (takeover: boolean): void => void mutate(async () => {
     const q = { id: task.id, cols: termSize.cols, rows: termSize.rows }
@@ -150,7 +153,7 @@ export function TaskInspector({ id, tasks, companies, linear = null, onClose, on
   const actionsPanel = (
       <section className="task-agent-panel board-actions"><div className="task-agent-heading"><Icon name="agents" size={16} /><h3>{agent ? agent.name : 'Agent'}</h3>{inFlight && <span className="task-live-dot" />}</div>
         <p>{elsewhere ? `${linearWorkLabel(linear).replace(/^i/, 'I')} (${linear!.key}). Move it to Todo to run an agent here.` : inFlight ? (liveSession ? 'Open in an interactive session. Submit or park it from the session.' : 'An agent is working on this task. Take over to continue it yourself in a session.') : task.status === 'in_review' ? (prDecides ? 'The pull request decides: approved or merged on GitHub, this task moves to Done by itself. Or send it back with what to change.' : 'The agent finished. Approve it with a done note, or send it back with what to change.') : actions.has('run') ? (task.status === 'todo' && company && !company.autopilot && !company.pausedAt ? `Autopilot is off in ${company.name}, so this waits for you: ${code ? 'Run now' : 'Start'} puts ${agent?.name ?? 'the agent'} on it. Turn Autopilot on in Automations and agents start their work by themselves.` : code ? 'Run now starts the agent on this task. With Autopilot on, auto agents start by themselves.' : 'Start puts the agent on this task. Agents that act on their own start by themselves while Autopilot is on.') : runBlocked || 'Nothing to do here right now.'}</p>
-        {actions.has('run') && !branchLed && <Button icon="play" variant={task.status === 'in_review' || startOffered ? 'secondary' : 'primary'} disabled={busy || !!runBlocked} title={runBlocked} onClick={() => void mutate(() => hive.tasks.start({ id: task.id }), `Started ${code ? task.identifier : task.title}`)}>{code ? 'Run now' : 'Start'}</Button>}
+        {actions.has('run') && !branchLed && <Button icon="play" variant={task.status === 'in_review' || startOffered ? 'secondary' : 'primary'} disabled={busy || !!runBlocked} title={runBlocked} onClick={() => void mutate(() => cmd('task start', { id: task.id }), `Started ${code ? task.identifier : task.title}`)}>{code ? 'Run now' : 'Start'}</Button>}
         {code && actions.has('openSession') && !branchLed && <Button icon="terminal" disabled={busy || !!runBlocked} title={runBlocked} onClick={() => openSession(false)}>Open as session</Button>}
         {code && actions.has('takeover') && <Button icon="terminal" disabled={busy} onClick={() => openSession(true)}>Take over</Button>}
         {actions.has('stop') && <Button icon="pause" disabled={busy} onClick={() => void mutate(() => hive.tasks.pause({ id: task.id }), `Paused ${task.title}. The work so far is kept; Start picks it up again.`)}>Pause this task</Button>}
@@ -166,7 +169,7 @@ export function TaskInspector({ id, tasks, companies, linear = null, onClose, on
       </section>
   )
   return <aside className="task-inspector board-inspector" aria-label="Task details">
-    <header className="task-inspector-top"><span className="board-inspector__id">{code ? task.identifier : 'Task'}{elsewhere ? <Pill tone="idle">{linearWorkLabel(linear).replace(/^i/, 'I')}</Pill> : slotWait ? <Pill tone="idle" title={SLOT_WAIT_WHY}>{SLOT_WAIT_LABEL}</Pill> : <Pill tone={lane === 'needs_you' ? 'warning' : lane === 'working' ? 'running' : lane === 'done' ? 'passed' : 'idle'}>{COLUMN_LABEL[columnOfLane(lane)]}</Pill>}</span><div><IconButton icon="edit" label="Edit task" disabled={busy || inFlight} title={inFlight ? 'Stop the agent before editing' : 'Edit task'} onClick={() => setEditing(true)} /><IconButton icon="close" label="Close task details" onClick={onClose} /></div></header>
+    <header className="task-inspector-top"><span className="board-inspector__id">{code ? task.identifier : 'Task'}{elsewhere ? <Pill tone="idle">{linearWorkLabel(linear).replace(/^i/, 'I')}</Pill> : slotWait ? <Pill tone="idle" title={SLOT_WAIT_WHY}>{SLOT_WAIT_LABEL}</Pill> : <Pill tone={lane === 'needs_you' ? 'warning' : lane === 'working' ? 'running' : lane === 'done' ? 'passed' : 'idle'}>{COLUMN_LABEL[columnOfLane(lane)]}</Pill>}</span><div><IconButton icon="copy" label="Copy as Command" title="Copy as Command: this task's actions as principia lines" onClick={() => void copyMenu(taskCommands({ id: task.id, status: task.status, agentId: task.agentId }))} /><IconButton icon="edit" label="Edit task" disabled={busy || inFlight} title={inFlight ? 'Stop the agent before editing' : 'Edit task'} onClick={() => setEditing(true)} /><IconButton icon="close" label="Close task details" onClick={onClose} /></div></header>
     {error && <div className="company-error" role="alert">{error}</div>}
     <div className="task-inspector-scroll">
       <div className="task-detail-company"><Icon name="passport" size={12} />{companies.find((c) => c.id === task.companyId)?.name}{department && <> · <span className="board-dot" style={{ background: department.color ?? 'var(--series-other)' }} />{department.name}</>}</div>
@@ -186,8 +189,8 @@ export function TaskInspector({ id, tasks, companies, linear = null, onClose, on
         {routing && <div className="board-routing"><span>Routing</span><span className="selectable">{routing.by === 'model' ? 'Suggested' : routing.by === 'rule' ? 'Rule' : 'You'}: {routing.reason}{routing.confidence != null && ` (${Math.round(routing.confidence * 100)}%)`}</span></div>}
         {suggestion && <div><span /><span><Button size="sm" variant="primary" icon="check" disabled={busy} onClick={() => void mutate(() => hive.tasks.acceptRoute({ id: task.id }), 'Suggestion accepted')}>Accept suggestion</Button></span></div>}
         <label><span>Status</span><div><TaskStatusIcon status={task.status} />{inFlight || task.status === 'in_review' || (task.status === 'blocked' && task.blockReason !== 'manual') ? <span>{task.status === 'blocked' && task.blockReason ? `Needs you · ${REASON_LABEL[task.blockReason]}` : (STATUS_WORD[task.status] ?? STATUS_LABEL[task.status])}</span> : <select aria-label="Task status" disabled={busy} value={statusValue} onChange={(e) => setStatus(e.target.value)}>{task.status === 'done' && <option value="done" disabled>Done</option>}{elsewhere && <option value="in_progress" disabled>{linearWorkLabel(linear).replace(/^i/, 'I')}</option>}{statusChoices(task).map((v) => <option key={v} value={v}>{(task.status === 'done' || task.status === 'canceled') && v !== 'canceled' ? `Reopen: ${STATUS_CHOICE_LABEL[v]}` : task.status === 'blocked' && v === 'todo' ? `Back to ${STATUS_CHOICE_LABEL[v]}` : STATUS_CHOICE_LABEL[v]}</option>)}</select>}</div></label>
-        <label><span>Priority</span><div><TaskPriority priority={task.priority} /><select aria-label="Task priority" value={task.priority} disabled={busy || inFlight} onChange={(e) => void mutate(() => hive.tasks.update({ id: task.id, patch: { priority: Number(e.target.value) as CompanyTaskInput['priority'] } }))}>{PRIORITIES.map((p, i) => <option key={p} value={i}>{p}</option>)}</select></div></label>
-        {code && <label><span>Repository</span><div><select aria-label="Repository" value={task.repoId ?? ''} disabled={busy || inFlight} onChange={(e) => void mutate(() => hive.tasks.update({ id: task.id, patch: { repoId: e.target.value || null } }))}><option value="">Company workspace</option>{reposOf(repos, task.companyId).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></div></label>}
+        <label><span>Priority</span><div><TaskPriority priority={task.priority} /><select aria-label="Task priority" value={task.priority} disabled={busy || inFlight} onChange={(e) => void mutate(() => cmd('task update', { id: task.id, patch: { priority: Number(e.target.value) as CompanyTaskInput['priority'] } }))}>{PRIORITIES.map((p, i) => <option key={p} value={i}>{p}</option>)}</select></div></label>
+        {code && <label><span>Repository</span><div><select aria-label="Repository" value={task.repoId ?? ''} disabled={busy || inFlight} onChange={(e) => void mutate(() => cmd('task update', { id: task.id, patch: { repoId: e.target.value || null } }))}><option value="">Company workspace</option>{reposOf(repos, task.companyId).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></div></label>}
         <div><span>Source</span>{task.sourceUrl ? <button className="task-source-link" onClick={() => void hive.app.openExternal({ url: task.sourceUrl! }).catch((e) => setError(errorMessage(e)))}><TaskSourceBadge source={task.source} /><Icon name="external" size={12} /></button> : <TaskSourceBadge source={task.source} />}</div>
         {linear && <div><span>Linear</span><span><LinearChip issueKey={linear.key} url={linear.url} /></span></div>}
         {(task.labels?.length ?? 0) > 0 && <div><span>Labels</span><span className="selectable">{(task.labels ?? []).join(', ')}</span></div>}

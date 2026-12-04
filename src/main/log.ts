@@ -4,6 +4,7 @@ import type { EngineLogger } from '../shared/engine'
 const MAX_LOG_BYTES = 10 * 1024 * 1024
 
 let stream: fs.WriteStream | null = null
+let toConsole = true
 let redactFn: (s: string) => string = (s) => s
 
 /** Opens logs/main.log (rotated to main.log.1 when > 10 MB). Safe to call once at boot. */
@@ -14,6 +15,14 @@ export function initLog(file: string): void {
   } catch {
     stream = null
   }
+}
+
+/**
+ * Headless (`principia serve`, the LaunchAgent): stdout/stderr go to logs/serve.log, so every line written there too
+ * would be a second, unrotated copy of main.log. main.log keeps them all.
+ */
+export function setLogConsole(on: boolean): void {
+  toConsole = on
 }
 
 /** Secret redaction for everything we log (vault installs it once loaded). */
@@ -31,7 +40,9 @@ function write(level: string, msg: string, meta?: Record<string, unknown>): void
     }
   }
   line = redactFn(line)
-  if (level === 'ERROR') console.error(line)
+  if (!toConsole) {
+    /* headless: main.log only */
+  } else if (level === 'ERROR') console.error(line)
   else if (!process.env.VITEST) console.log(line)
   stream?.write(`${line}\n`)
 }

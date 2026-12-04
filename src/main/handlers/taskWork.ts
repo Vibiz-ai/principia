@@ -4,7 +4,7 @@
  * when one is installed, else in Finder.
  */
 import { spawn } from 'node:child_process'
-import { app, BrowserWindow, dialog, shell, type MessageBoxOptions } from 'electron'
+import { shell, type MessageBoxOptions } from 'electron'
 import { HiveError } from '../../shared/errors'
 import { workStarted } from '../../shared/taskWork'
 import type { TaskWorkService } from '../company/taskWork'
@@ -13,20 +13,11 @@ import type { Hive } from '../hive'
 import { handle } from '../ipc'
 import { baseChildEnv } from '../loginEnv'
 import { log } from '../log'
+import { nativeConfirm } from './nativeConfirm'
 
 const EDITORS = ['cursor', 'code', 'zed']
 
-/** A native confirm. HIVE_TEST_CONFIRM=yes|no answers it in a dev build (QA through CDP cannot click native dialogs). */
-async function confirm(sender: Electron.WebContents | undefined, opts: MessageBoxOptions): Promise<boolean> {
-  const test = process.env.HIVE_TEST_CONFIRM
-  if (!app.isPackaged && (test === 'yes' || test === 'no')) {
-    log.info('taskWork: confirm answered by HIVE_TEST_CONFIRM', { answer: test, message: opts.message, detail: opts.detail })
-    return test === 'yes'
-  }
-  const win = (sender && BrowserWindow.fromWebContents(sender)) || BrowserWindow.getFocusedWindow()
-  const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
-  return r.response === 0
-}
+const confirm = (sender: Electron.WebContents | null | undefined, opts: MessageBoxOptions): Promise<boolean> => nativeConfirm(sender, opts, 'taskWork')
 
 export function registerTaskWorkHandlers(h: Hive): void {
   const svc = (): TaskWorkService => h.taskWork ?? (() => { throw new HiveError('not_implemented', 'Task worktrees are not available') })()

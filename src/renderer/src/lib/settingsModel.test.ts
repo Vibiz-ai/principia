@@ -3,10 +3,10 @@ import { APP_SECTIONS, companySections, normalizeSection, pickTarget, prefixHint
 
 describe('Settings in two scopes (design §2.4)', () => {
   it('This company and App list the sections the step asks for', () => {
-    expect(companySections({ personal: false, code: true }).map((s) => s.label)).toEqual(['General', 'Connections', 'Repositories', 'Danger zone'])
-    // no code: no Repositories (Diego's page stays out of Maya's way)
+    // CLI-FIRST.md §13.6: Repositories is the Projects door, not a Settings page (one place per noun)
+    expect(companySections({ personal: false, code: true }).map((s) => s.label)).toEqual(['General', 'Connections', 'Danger zone'])
     expect(companySections({ personal: false, code: false }).map((s) => s.id)).not.toContain('repos')
-    expect(companySections({ personal: true, code: false }).map((s) => s.id)).toEqual(['company', 'connections', 'repos'])
+    expect(companySections({ personal: true, code: false }).map((s) => s.id)).toEqual(['company', 'connections'])
     expect(APP_SECTIONS.map((s) => s.label)).toEqual(['General', 'AI providers', 'Notifications', 'Phone', 'Storage', 'Experimental', 'About'])
   })
   it('old names still open: Agents → AI providers, Data → Storage', () => {

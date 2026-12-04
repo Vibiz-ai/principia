@@ -67,8 +67,8 @@ describe('company focus', () => {
     // nothing to go back to from the previous company
     m.goBack({ name: 'agents' })
     await Promise.resolve()
-    // five doors: the old Agents route is an alias of Chats on Live
-    expect(m.getState().view).toEqual({ name: 'chats', filter: 'live' })
+    // CLI-FIRST.md §13.6: Agents is a door of its own again (`principia agent`)
+    expect(m.getState().view).toEqual({ name: 'agents' })
   })
 
   it('switching back to a company opens the screen it was left on, not Chats', async () => {

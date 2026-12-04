@@ -180,7 +180,7 @@ describe('console sessions and CSRF', () => {
 })
 
 describe('auth matrix: every route in CLOUD_ROUTES', () => {
-  const sample: Record<string, string> = { id: 'x1', cid: 'co_x', pid: 'p1', decision: 'accept', adapter: 'claude', loginId: 'l1', name: 'KEY', rid: 'r1', wid: 'w1', sid: 's1', hid: 'h1', secret: 's', chid: 'c1' }
+  const sample: Record<string, string> = { id: 'x1', cid: 'co_x', pid: 'p1', decision: 'accept', adapter: 'claude', loginId: 'l1', name: 'KEY', rid: 'r1', wid: 'w1', sid: 's1', hid: 'h1', secret: 's', chid: 'c1', token: 'tok' }
   const names = Object.keys(CLOUD_ROUTES) as CloudRouteName[]
 
   it('routes cut from v1 answer 501 not_in_v1, whoever asks', async () => {

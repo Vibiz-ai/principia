@@ -120,18 +120,21 @@ The camera does not scan in the simulator (the scan sheet says so); paste the li
    would open Safari), and pair.
 4. Optional: Settings in the app › Lock with Face ID.
 
-### Push notifications (deferred)
+### Push notifications (approval cards)
 
-The client side is wired: Settings › Allow notifications asks iOS, registers with APNs and hands the device token to
-`PushRegistration`. Today that is `DeferredPushRegistration`, which keeps the token on the phone and sends nothing.
-To turn pushes on:
+Built with CLI-FIRST.md §13.4.1. Settings › Allow notifications asks iOS and registers with APNs; once paired,
+`MacPushRegistration` sends the token to the Mac (`POST /api/push {token, environment}`; `null` turns it off, and
+Forget this Mac does that). When an agent's irreversible command waits for the founder, the Mac asks the founder's
+linked cloud to push: a title with no work content ("Approval needed: a delete") and the ask id. The notification's
+category `PRINCIPIA_APPROVAL` offers Approve (needs the phone unlocked) and Deny, which answer through
+`POST /api/asks/:askId/answer`; a tap opens Needs you. When the card is decided or expires, a last push with the same
+collapse id replaces it. The approval card in Needs you shows when it expires and that nothing is done if nobody
+answers.
 
-- add the Push Notifications capability (Signing & Capabilities; needs the paid account) and an `aps-environment`
-  entitlement;
-- build the relay: the Mac cannot reach APNs on its own, so a small Principia relay holds the APNs key and sends
-  "something needs you" (no work content: a count and an id, the app fetches the rest from the Mac); the app registers
-  its token with the Mac, and the Mac tells the relay when to push;
-- replace `DeferredPushRegistration` with a call to that registration; a tap opens `principia://tab/needs` or the chat.
+Still needed for real pushes: the Push Notifications capability on the paid team (the `aps-environment` entitlement is
+in `Principia/Principia.entitlements`, Release only) and the APNs key on the cloud (`APNS_KEY_P8`, `APNS_KEY_ID`,
+`APNS_TEAM_ID`, `APNS_TOPIC`). A phone paired with a cloud (not a Mac) has no Mac approvals: those routes say "This is
+on your Mac, not your cloud."
 
 ## Demo mode ("Try it without a Mac")
 

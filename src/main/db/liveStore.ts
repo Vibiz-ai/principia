@@ -130,6 +130,7 @@ interface AskRow {
   expires_at: string | null
   draft_id?: string | null
   slack_draft_id?: string | null
+  cmd_approval_id?: string | null
   company_id?: string | null
   task_id?: string | null
 }
@@ -197,8 +198,9 @@ export const askFromRow = (r: AskRow): Ask & CompanyStamped => ({
   provider: r.provider as AdapterId,
   // asks.kind/channel CHECKs predate approvals: those are stored as 'question'/'mcp' + draft_id (AUTHORING.md §10)
   // SLACK.md §7.1: 'slack_reply'/'slack' are stored as 'question'/'mcp' + slack_draft_id
-  kind: r.draft_id ? 'approval' : r.slack_draft_id ? 'slack_reply' : (r.kind as Ask['kind']),
-  channel: r.draft_id ? 'author' : r.slack_draft_id ? 'slack' : (r.channel as Ask['channel']),
+  // CLI-FIRST.md §5: 'command'/'cli' are stored as 'question'/'mcp' + cmd_approval_id
+  kind: r.draft_id ? 'approval' : r.slack_draft_id ? 'slack_reply' : r.cmd_approval_id ? 'command' : (r.kind as Ask['kind']),
+  channel: r.draft_id ? 'author' : r.slack_draft_id ? 'slack' : r.cmd_approval_id ? 'cli' : (r.channel as Ask['channel']),
   title: r.title,
   detail: r.detail,
   toolName: r.tool_name,
@@ -213,6 +215,7 @@ export const askFromRow = (r: AskRow): Ask & CompanyStamped => ({
   expiresAt: r.expires_at,
   ...(r.draft_id ? { draftId: r.draft_id } : {}),
   ...(r.slack_draft_id ? { slackDraftId: r.slack_draft_id } : {}),
+  ...(r.cmd_approval_id ? { cmdApprovalId: r.cmd_approval_id } : {}),
   companyId: stamp(r.company_id),
   // DEPARTMENTS.md §5: a live ask raised during a task run or task session shows on the task's card
   ...(r.task_id ? { taskId: r.task_id } : {})
@@ -275,6 +278,9 @@ export interface OpenAskQuery {
   sessionId?: Id
   rootId?: Id
 }
+
+/** The whole body of a command card (approvals' FULL_ARGS_MAX of args, plus its labels and the command line). */
+export const ASK_CARD_DETAIL_MAX = 80 * 1024
 
 export class LiveStore {
   constructor(
@@ -566,11 +572,13 @@ export class LiveStore {
         a.runId,
         a.stepId,
         a.provider,
-        a.kind === 'approval' || a.kind === 'slack_reply' ? 'question' : a.kind,
-        a.channel === 'author' || a.channel === 'slack' ? 'mcp' : a.channel,
+        a.kind === 'approval' || a.kind === 'slack_reply' || a.kind === 'command' ? 'question' : a.kind,
+        a.channel === 'author' || a.channel === 'slack' || a.channel === 'cli' ? 'mcp' : a.channel,
         a.gateId ?? null,
         this.red(a.title, 300) ?? '',
-        this.red(a.detail, 300),
+        // §5: a command card's detail is the whole request the founder approves (money, a post, an email, a terminal
+        // write): cut it and they tap Approve on a part. Other asks keep the short preview
+        this.red(a.detail, a.cmdApprovalId ? ASK_CARD_DETAIL_MAX : 300),
         a.toolName,
         a.toolInput == null ? null : cap(this.redact(JSON.stringify(a.toolInput)), 4096),
         this.red(a.question, 2000),
@@ -592,6 +600,7 @@ export class LiveStore {
       this.db
         .prepare('UPDATE asks SET task_id = COALESCE(?, (SELECT task_id FROM runs WHERE id = ?), (SELECT task_id FROM sessions WHERE id = ?)) WHERE id = ?')
         .run(a.taskId ?? null, a.runId, a.sessionId, a.id)
+    if (a.cmdApprovalId) this.db.prepare('UPDATE asks SET cmd_approval_id = ? WHERE id = ?').run(a.cmdApprovalId, a.id)
     return this.getAsk(a.id)!
   }
 
@@ -693,7 +702,7 @@ export class LiveStore {
   /** A4(a): close every open ask of a root's tree. Returns the updated asks. */
   cancelOpenAsksForRoot(rootId: Id, via: Ask['answeredVia'] = null): Ask[] {
     // approval and Slack draft asks outlive their owner (AUTHORING.md §2.1, SLACK.md §8.3)
-    const open = this.listOpenAsks({ rootId }).filter((a) => a.kind !== 'approval' && a.kind !== 'slack_reply')
+    const open = this.listOpenAsks({ rootId }).filter((a) => a.kind !== 'approval' && a.kind !== 'slack_reply' && a.kind !== 'command')
     const at = this.ts()
     return open.map((a) => this.updateAsk(a.id, { status: 'canceled', answeredVia: via, answeredAt: at }))
   }
@@ -705,7 +714,8 @@ export class LiveStore {
     return this.db.transaction(() => {
       const asks = this.db
         // approval asks stay open: their draft survives restarts (AUTHORING.md §2.1, §10)
-        .prepare("UPDATE asks SET status = 'canceled', answered_at = ? WHERE status = 'open' AND draft_id IS NULL AND slack_draft_id IS NULL")
+        // CLI-FIRST.md §5: command approvals stay open too (their own timeout closes them)
+        .prepare("UPDATE asks SET status = 'canceled', answered_at = ? WHERE status = 'open' AND draft_id IS NULL AND slack_draft_id IS NULL AND cmd_approval_id IS NULL")
         .run(at).changes
       const agents = this.db
         .prepare(

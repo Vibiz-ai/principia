@@ -480,7 +480,7 @@ export function createEngineWith(ctx: EngineContext, overrides: EngineOverrides 
         let browserTools: string[] = []
         if (opts.companyId && ctx.browser && (profile.adapter === 'claude' || profile.adapter === 'codex')) {
           try {
-            const spec = ctx.browser.attachment({ companyId: opts.companyId, agent: profile.adapter === 'codex' ? 'Codex' : 'Claude', sessionKey: paneScope(opts.spawnTag?.HIVE_SPAWN_ID ?? opts.freshAgentSessionId ?? opts.resumeAgentSessionId ?? Date.now().toString(36)) })
+            const spec = ctx.browser.attachment({ companyId: opts.companyId, agent: profile.adapter === 'codex' ? 'Codex' : 'Claude', sessionKey: paneScope(opts.spawnTag?.HIVE_SPAWN_ID ?? opts.freshAgentSessionId ?? opts.resumeAgentSessionId ?? Date.now().toString(36)), ownerId: opts.spawnTag?.HIVE_SPAWN_ID ?? null })
             const dir = opts.live?.dir ?? authorDir ?? (grant ? grant.spawnDir : null) ?? join(ctx.paths.scratchDir, 'mcp-browser')
             if (spec) {
               const att = attachForum(profile.adapter, spec, ctx.browser.toolNames(), mcp, join(dir, 'browser.mcp.json'))
@@ -492,6 +492,22 @@ export function createEngineWith(ctx: EngineContext, overrides: EngineOverrides 
             }
           } catch (e) {
             ctx.log.warn('engine: session browser MCP attach failed; no browser for this pane', { error: String(e) })
+          }
+        }
+        // CLI-FIRST.md §10: `principia mcp` next to the hive server, as this session (its token is in the spawn tag)
+        if (ctx.principia && (profile.adapter === 'claude' || profile.adapter === 'codex')) {
+          try {
+            const spec = ctx.principia.attachment(opts.spawnTag)
+            const dir = opts.live?.dir ?? authorDir ?? (grant ? grant.spawnDir : null) ?? join(ctx.paths.scratchDir, 'mcp-principia')
+            if (spec) {
+              const att = attachForum(profile.adapter, spec, ctx.principia.toolNames(profile.adapter === 'codex' ? 'all' : 'read'), mcp, join(dir, 'principia.mcp.json'))
+              if (att) {
+                writeMcpFiles(att.files)
+                mcp = att
+              }
+            }
+          } catch (e) {
+            ctx.log.warn('engine: session principia MCP attach failed; the CLI is still on PATH', { error: String(e) })
           }
         }
         // PROACTIVE.md §1: the "Use Principia" section, from the tools this pane really has (company panes only)

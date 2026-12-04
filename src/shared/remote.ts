@@ -215,6 +215,10 @@ export const REMOTE_ROUTES = {
   resume: 'POST /api/resume',
   me: 'GET /api/me',
   signOut: 'POST /api/sign-out',
+  /** CLI-FIRST.md §13.4: this phone's APNs token ({ token: null } turns push off); approval cards then arrive by push */
+  pushRegister: 'POST /api/push',
+  /** an approval push's Approve / Deny: the ask by its id alone (the push carries no business); answers like answerAsk */
+  answerAskById: 'POST /api/asks/:askId/answer',
   now: 'GET /api/c/:companyId/now',
   pause: 'POST /api/c/:companyId/pause',
   needs: 'GET /api/c/:companyId/needs',
@@ -359,6 +363,11 @@ export interface PhoneAsk {
   text: boolean
   at: string
   open: PhoneChatRef | null
+  /**
+   * CLI-FIRST.md §5: an agent's irreversible command waiting for the founder (an approval card): the command, and when
+   * it expires (nobody answering by then: nothing is done). Absent: not an approval card, or an older Mac.
+   */
+  approval?: { command: string; expiresAt: string | null } | null
 }
 export interface PhoneTaskNeed {
   taskId: Id

@@ -34,6 +34,7 @@ import { registerChatHandlers } from '../chat/wire'
 import { registerRemoteHandlers } from '../remote/wire'
 import { registerBrowserHandlers } from '../browser/wire'
 import { registerUpdateHandlers } from './updates'
+import { registerCmdHandlers } from './cmd'
 
 export function registerAllHandlers(h: Hive): void {
   registerCompanyHandlers(h)
@@ -69,6 +70,7 @@ export function registerAllHandlers(h: Hive): void {
   registerRemoteHandlers(h)
   registerBrowserHandlers(h)
   registerUpdateHandlers(h)
+  registerCmdHandlers()
   const missing = registerMissingAsNotImplemented()
   if (missing.length) log.warn('IPC channels without a handler', { missing })
 }

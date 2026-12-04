@@ -26,6 +26,8 @@ import { HiveError } from '../../shared/errors'
 import { newId } from '../../shared/ids'
 import { PERSONAL_COMPANY_ID } from '../../shared/company'
 import type { DB } from './index'
+import { spawnStamp } from '../commands/context'
+import { markInterruptedByCrash } from '../runtime/wake'
 import {
   RUN_SELECT,
   SCHEDULE_SELECT,
@@ -85,6 +87,9 @@ export const DEFAULT_SETTINGS: Settings = {
   soundVolume: 0.5,
   // RELEASING.md §4.1: stable releases only unless the founder opts in
   betaUpdates: false,
+  // CLI-FIRST.md §13.3: interrupted sessions come back at the next start; the VM never runs the brain unless asked
+  resumeSessions: true,
+  serveOnVm: false,
   slackBackfillDays: 7,
   slackTriggerCatchupMin: 10,
   slackAutoPaused: false,
@@ -172,6 +177,17 @@ const placed = (ids: string[], id: string, targetId: string, placement: 'before'
 
 export interface SessionInsert extends Session {
   logPath: string
+}
+
+/** CLI-FIRST.md §8.2: a session or run created inside an agent's call carries who started it and its depth. */
+export function stampSpawn(db: DB, table: 'sessions' | 'runs', id: string): void {
+  const st = spawnStamp()
+  if (!st?.startedBy) return
+  try {
+    db.prepare(`UPDATE ${table} SET cmd_started_by = ?, cmd_depth = ? WHERE id = ?`).run(st.startedBy, st.depth, id)
+  } catch {
+    /* an older schema without the columns: nothing to stamp */
+  }
 }
 
 export class Store {
@@ -439,6 +455,7 @@ export class Store {
           @endedAt, @artifactsDir, @logPath, @fromRunId, @agentSessionId, COALESCE(@companyId, ${REPO_COMPANY('@repoId')})${used.map(([, k]) => `, @${k}`).join('')})`
       )
       .run((({ departmentId, companyAgentId, location, ...rest }) => ({ ...rest, companyId: s.companyId ?? null, ...(departmentId ? { departmentId } : {}), ...(companyAgentId ? { companyAgentId } : {}), ...(location ? { location } : {}) }))(s))
+    stampSpawn(this.db, 'sessions', s.id)
   }
   updateSession(id: Id, patch: Partial<Omit<Session, 'id'>>): Session {
     const { set, params } = buildPatch(patch as Record<string, unknown>, {
@@ -490,6 +507,12 @@ export class Store {
     const ids = (this.db.prepare("SELECT id FROM sessions WHERE status = 'running'").all() as { id: string }[]).map(
       (r) => r.id
     )
+    // CLI-FIRST.md §13.3: still 'running' = cut off by a crash; the wake queue brings them back
+    try {
+      markInterruptedByCrash(this.db)
+    } catch {
+      /* an old db without the columns: they are only not brought back */
+    }
     this.db
       .prepare("UPDATE sessions SET status = 'exited', pid = NULL, exit_code = NULL, ended_at = ? WHERE status = 'running'")
       .run(this.ts())

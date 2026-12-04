@@ -9,7 +9,8 @@ import { CHAT_CHANNELS, CHAT_EVENTS, type ChatEventMap, type ChatInvokeMap } fro
 import { REMOTE_CHANNELS, REMOTE_EVENTS, type RemoteEventMap, type RemoteInvokeMap } from './remote'
 import { BROWSER_CHANNELS, BROWSER_EVENTS, type BrowserEventMap, type BrowserInvokeMap } from './browser'
 import { UPDATES_CHANNELS, UPDATES_EVENTS, type UpdatesEventMap, type UpdatesInvokeMap } from './updates'
-import type { GithubTaskPreview, BoardSettings, CompanyAgent, CompanyAgentSaveInput, CompanyCreateInput, CompanyLogo, CompanyOverview, CompanyPauseResult, LogoCandidate, LogoPick, CompanyPassport, CompanyPassportInput, CompanyTask, CompanyTaskInput, CompanyUpdateInput, Department, DepartmentPresetKey, DepartmentSaveInput, PassportExport, TaskActivity, TaskDetail } from './company'
+import { CMD_CHANNELS, type CmdInvokeMap } from './cmdIpc'
+import type { GithubTaskPreview, BoardSettings, CompanyAgent, CompanyAgentSaveInput, CompanyCreateInput, CompanyLogo, CompanyOverview, CompanyPauseResult, LogoCandidate, LogoPick, CompanyPassport, CompanyPassportInput, CompanyTask, CompanyTaskInput, CompanyUpdateInput, Department, DepartmentPresetKey, DepartmentSaveInput, PassportExport, TaskActivity, TaskDetail, TaskStatus } from './company'
 /**
  * Typed IPC contract between main and renderer. The ONLY bridge is `window.hive` (src/preload).
  * Channel naming: invoke `<domain>:<verb>`, fire-and-forget send `<domain>:<verb>`, events `evt:<name>`.
@@ -152,7 +153,7 @@ type KeySpace = { companyId?: Id | null }
 
 /** invoke channels: [request, response]. `void` request = call with no argument. */
 /** PLANS.md: tasks:brief, tasks:proofPreview and the plans:* channels live in shared/plans.ts. */
-export interface InvokeMap extends PlansInvokeMap, ChatInvokeMap, RemoteInvokeMap, BrowserInvokeMap, UpdatesInvokeMap {
+export interface InvokeMap extends PlansInvokeMap, ChatInvokeMap, RemoteInvokeMap, BrowserInvokeMap, UpdatesInvokeMap, CmdInvokeMap {
   /** Rail order, Personal last; archived companies only with includeArchived (Settings → Companies). */
   'company:list': [{ includeArchived?: boolean } | V, CompanyPassport[]]
   'company:save': [{id?: string; passport: CompanyPassportInput}, CompanyPassport]
@@ -189,7 +190,7 @@ export interface InvokeMap extends PlansInvokeMap, ChatInvokeMap, RemoteInvokeMa
   /** "Import into Passport": a ChatGPT / Claude export, a folder, a website or text → Inbox proposals; null when the picker is cancelled */
   'company:passportImport': [PassportImportRequest, PassportImportResult | null]
   'tasks:previewGithub': [{url: string}, GithubTaskPreview]
-  'tasks:list': [{companyId?: string} | V, CompanyTask[]]
+  'tasks:list': [{companyId?: string; status?: TaskStatus | TaskStatus[]; agent?: string} | V, CompanyTask[]]
   'tasks:create': [{task: CompanyTaskInput}, CompanyTask]
   'tasks:update': [{id: string; patch: Partial<CompanyTaskInput>}, CompanyTask]
   'tasks:get': [{id: string}, TaskDetail]
@@ -710,7 +711,8 @@ export interface EventMap extends ChatEventMap, RemoteEventMap, BrowserEventMap,
   /** Window focus / fullscreen, drives .is-inactive / .is-fullscreen on <html>. */
   'window:state': { focused: boolean; fullscreen: boolean }
   /** Coarse invalidation for lists without dedicated events. */
-  'data:changed': { domain: 'company' | 'tasks' | 'departments' | 'repos' | 'profiles' | 'workflows' | 'secrets' | 'schedules' | 'dashboards' }
+  // companyId when the change is one business's (CLI-FIRST.md §9: watch hands it to that business's agents)
+  'data:changed': { domain: 'company' | 'tasks' | 'departments' | 'repos' | 'profiles' | 'workflows' | 'secrets' | 'schedules' | 'dashboards'; companyId?: Id }
   /** CONNECTIONS.md §3.7: a key, connection, account or choice changed (null = recompute every company / service). Coalesced 150 ms. */
   'connections:changed': { companyId: Id | null; serviceId: string | null }
   /** Navigation/commands from app menu, tray, notifications, dock. */
@@ -763,7 +765,7 @@ export type UiCommand =
   | { kind: 'openSlackDraft'; draftId: Id } // Slack draft notification click (SLACK.md §8.3)
   | { kind: 'openLink'; url: string } // a principia:// link from the OS (shared/deepLink.ts; checked by main, navigates only)
 /** The app menu's View items. team, board, chats and knowledge are the five doors (⌘2-⌘5); the rest stay as aliases. */
-export type View = 'home' | 'team' | 'board' | 'chats' | 'knowledge' | 'chat' | 'canvas' | 'workflows' | 'schedules' | 'artifacts' | 'keys' | 'cloud' | 'settings' | 'memory' | 'agents'
+export type View = 'home' | 'team' | 'board' | 'chats' | 'tasks' | 'projects' | 'activity' | 'knowledge' | 'chat' | 'canvas' | 'workflows' | 'schedules' | 'artifacts' | 'keys' | 'cloud' | 'settings' | 'memory' | 'agents'
 
 export interface SessionCreateRequest {
   /**
@@ -932,7 +934,9 @@ export const INVOKE_CHANNELS = [
   // BROWSER.md
   ...BROWSER_CHANNELS,
   // RELEASING.md §4
-  ...UPDATES_CHANNELS
+  ...UPDATES_CHANNELS,
+  // CLI-FIRST.md §13.6: the window's command door
+  ...CMD_CHANNELS
 ] as const satisfies readonly InvokeChannel[]
 
 // compile-time check: INVOKE_CHANNELS covers InvokeMap exactly

@@ -28,8 +28,10 @@ import { Hive } from './hive'
 import { createGuardedExit } from './exitGuard'
 import { emit, setEventTargets, setTrustedSender } from './ipc'
 import { registerAllHandlers } from './handlers'
+import { registerCommandLayer } from './commands/wire'
+import { principiaMcpServer, principiaToolNames } from './commands/mcpAttach'
 import { importWorkflowFromDialog } from './handlers/workflows'
-import { closeLog, initLog, log, setLogRedactor } from './log'
+import { closeLog, initLog, log, setLogConsole, setLogRedactor } from './log'
 import { offerMoveToApplicationsNow } from './appLocation'
 import { claudeConversationExists, claudeDataDir, trustFolderForClaude } from './claudeTrust'
 import { historyRoots } from './history'
@@ -57,11 +59,18 @@ import { SlackService } from './connectors/slack/service'
 import { DeepLinkInbox, PROTOCOL, deepLinkFromArgv, shouldRegisterProtocol } from './deepLinks'
 import { UpdateService, appCannotSelfUpdate, type Updater } from './updates'
 import { updatesOffReason } from '../shared/updates'
+import { applyPendingRestore } from './db/backup'
+import { wireRuntime } from './runtime/wire'
+import { BusinessLogins, defaultSystemDir } from './business/logins'
+import { capServeLog, isHeadless, serveLogPath } from './runtime/serve'
 
 /** a quit during startup waits this long for it to finish, then exits */
 const BOOT_QUIT_CAP_MS = 20_000
 
 applyUserDataOverride()
+// CLI-FIRST.md §13.3: `principia serve` / the LaunchAgent: no window, no Dock icon, no menu bar icon until asked
+const HEADLESS = isHeadless(process.argv, process.env)
+const STARTED_AT = Date.now()
 // BROWSER.md §2: agents drive the company browser while Principia sits behind other windows. An occluded window must
 // keep rendering: clicks are hit-tested against rendered frames and screenshots need one.
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
@@ -80,6 +89,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', (_e, argv) => {
     const url = deepLinkFromArgv(argv)
     if (url) links.receive(url)
+    // opening Principia while `principia serve` runs shows this process's window
+    if (HEADLESS) app.dock?.show().catch(() => undefined)
     if (hive?.windows) hive.windows.show()
     else pendingShow = true
   })
@@ -180,10 +191,20 @@ if (!app.requestSingleInstanceLock()) {
     nativeTheme.themeSource = 'dark'
     const paths = resolvePaths()
     initLog(paths.mainLog)
+    if (HEADLESS) {
+      // CLI-FIRST.md §13.3: stdout/stderr are logs/serve.log here; main.log has every line, serve.log stays bounded
+      setLogConsole(false)
+      const serveLog = serveLogPath(paths.userData)
+      capServeLog(serveLog)
+      setInterval(() => capServeLog(serveLog), 3600_000).unref()
+    }
     installVisualizeSkill(paths.userData) // DIAGRAMS.md §6: /visualize in the Claude chats Principia starts
-    log.info('Hive starting', { version: app.getVersion(), userData: paths.userData, packaged: app.isPackaged })
+    log.info('Hive starting', { version: app.getVersion(), userData: paths.userData, packaged: app.isPackaged, headless: HEADLESS })
+    if (HEADLESS) app.dock?.hide()
     // Connect configs hold this app's path: outside /Applications ask to move it (it relaunches from there)
-    if (await offerMoveToApplicationsNow(paths.userData)) return
+    if (!HEADLESS && (await offerMoveToApplicationsNow(paths.userData))) return
+    // CLI-FIRST.md §13.3: a restore asked for before the restart swaps the files now, before anything opens them
+    const restored = await applyPendingRestore(paths.userData, { appVersion: app.getVersion(), log })
     const envState = await resolveLoginEnv()
     if (!envState.ok) log.warn('login shell env resolution failed; using fallback PATH', { shell: envState.shell })
 
@@ -207,6 +228,8 @@ if (!app.requestSingleInstanceLock()) {
 
     const h = new Hive(db, store, vault, paths)
     hive = h
+    // headless: nobody to ask "Quit?" (launchctl stops it with SIGTERM)
+    if (HEADLESS) h.forceQuit = true
     // COMPANY.md §6: a connection limited to some companies reaches only their spawns
     h.gateway = new GatewayService({ userData: paths.userData, mainDir: __dirname, cipher, vault, baseEnv: () => baseChildEnv(), seedDefaults: true,
       companies: { forCwd: (cwd) => h.company.companyForCwd(cwd).id, enforced: () => store.companyGuardsEnforced(), warn: (m, meta) => log.warn(m, meta) },
@@ -328,8 +351,13 @@ if (!app.requestSingleInstanceLock()) {
       // a terminal session reads on the phone as a chat: its CLI's transcript (or screen), and messages typed into it
       const terminal = terminalHost({
         live: (sid) => h.sessionLive?.get(sid) ?? null,
-        claudeFile: (conv) => h.chats?.transcriptFile(conv) ?? null,
-        claudeRoots: () => [...historyRoots(baseChildEnv()), path.join(claudeDataDir(baseChildEnv()), 'projects')],
+        claudeFile: (conv, companyId) => h.chats?.transcriptFile(conv, companyId) ?? null,
+        // §12.2: a business with its own Claude login keeps its transcripts in that folder
+        claudeRoots: (companyId) => [
+          ...historyRoots(baseChildEnv()),
+          path.join(claudeDataDir(baseChildEnv()), 'projects'),
+          ...(h.chats && companyId ? h.chats.claudeDirs(companyId).map((d) => path.join(d, 'projects')) : [])
+        ],
         codexHome: () => baseChildEnv().CODEX_HOME?.trim() || path.join(os.homedir(), '.codex'),
         // every recent Codex session, so a rollout goes to its own session whichever one a phone opens first
         codexSessions: () => h.store.listSessions('all', new Date(Date.now() - 2 * 86_400_000).toISOString()).filter((s) => s.adapter === 'codex'),
@@ -392,6 +420,10 @@ if (!app.requestSingleInstanceLock()) {
       log
     })
 
+    // CLI-FIRST.md §12.2: a business's own Claude / Codex login (its folder), else the system one
+    const businessLogins = new BusinessLogins({ companyDir: (id) => h.company.scope.companyDir(id), systemDir: (p) => defaultSystemDir(p, baseChildEnv()) })
+    h.businessLogins = businessLogins
+    const loginEnv = (companyId: string | null, adapter: string): Record<string, string> => businessLogins.envFor(companyId, adapter)
     const engineStore = createEngineStore(db, { describe: () => (w) => h.engine.scheduler.describe(w), live, slackTriggers: h.slack?.triggers })
     // CLOUD.md §8: schedules placed in the cloud fire there only, never from this Mac's scheduler
     h.safe(() => h.cloud.link.guardSchedules(engineStore), engineStore)
@@ -411,6 +443,7 @@ if (!app.requestSingleInstanceLock()) {
       getRepo: (id) => store.getRepo(id, (rid) => h.sessions?.liveCountForRepo(rid) ?? 0),
       listRepos: () => store.listRepos(),
       passportContext: (cwd, companyId, departmentId) => h.passportContext(cwd, companyId, departmentId),
+      businessLoginEnv: loginEnv,
       company: h.companyBridge(),
       onStepOutput: (e) => h.onStepOutput(e),
       // ORCHESTRATOR.md §1.1: Principia's context and report contract for every company step (wired after the dispatcher)
@@ -420,6 +453,8 @@ if (!app.requestSingleInstanceLock()) {
       log,
       gateway: h.gateway ?? undefined,
       browser: h.browser?.service ?? undefined,
+      // CLI-FIRST.md §10: `principia mcp` in every session and step (set once the command layer is up)
+      principia: { attachment: (tag) => principiaMcpServer(tag), toolNames: (which) => principiaToolNames(which) },
       autopilot: { strictMcp: (runId) => h.playbooks?.strictMcpFor(runId) ?? false },
       memory: h.memory ?? undefined,
       live: liveBridge,
@@ -487,7 +522,8 @@ if (!app.requestSingleInstanceLock()) {
       trustFolder: (cwd, env) => {
         if (!trustFolderForClaude(cwd, env)) log.warn('could not pre-accept Claude folder trust', { cwd })
       },
-      conversationExists: (adapter, id) => (adapter === 'claude' ? claudeConversationExists(id, baseChildEnv()) : true),
+      conversationExists: (adapter, id, companyId) => (adapter === 'claude' ? claudeConversationExists(id, { ...baseChildEnv(), ...loginEnv(companyId ?? null, adapter) }) : true),
+      businessLoginEnv: loginEnv,
       memory: h.memory
         ? {
             grant: (req) => h.memory?.grant(req) ?? null,
@@ -629,6 +665,13 @@ if (!app.requestSingleInstanceLock()) {
     })
     app.on('will-quit', () => h.updates?.stop())
     registerAllHandlers(h)
+    // CLI-FIRST.md: the command layer over every handler (window, phone, local socket); failure = Principia as before
+    registerCommandLayer(h)
+      .then((w) => {
+        h.commands = w
+        app.on('will-quit', () => void w.close())
+      })
+      .catch((e) => log.error('command layer unavailable', { e: String(e) }))
     // DEPARTMENTS.md §3: the board dispatcher starts after registerCompanyHandlers ran CompanyStore.reconcile()
     try {
       h.startDispatcher()
@@ -668,7 +711,7 @@ if (!app.requestSingleInstanceLock()) {
       () => h.trayInput(),
       (a) => h.onTrayAction(a)
     )
-    h.tray.create()
+    if (!HEADLESS) h.tray.create()
     h.rebuildMenu = () =>
       buildAppMenu({
         ui: (cmd) => h.ui(cmd),
@@ -702,8 +745,9 @@ if (!app.requestSingleInstanceLock()) {
     // a cold launch from a link (Windows / Linux argv, or HIVE_DEEP_LINK in dev) shows the window like a click would
     const launchLink = deepLinkFromArgv(process.argv) ?? process.env.HIVE_DEEP_LINK ?? null
     if (launchLink && links.receive(launchLink)) pendingShow = true
-    h.windows.create(!hidden || pendingShow)
-    if (hidden) log.info('launched at login: starting hidden in the menu bar')
+    if (!HEADLESS || pendingShow) h.windows.create(!hidden || pendingShow)
+    if (HEADLESS) log.info('headless: no window until Principia is opened')
+    else if (hidden) log.info('launched at login: starting hidden in the menu bar')
     links.attach({ deliver: (url) => h.windows.command({ kind: 'openLink', url }), log })
     if (shouldRegisterProtocol({ packaged: app.isPackaged, env: process.env })) {
       try {
@@ -724,6 +768,12 @@ if (!app.requestSingleInstanceLock()) {
     // CONTRACT §13: list (never kill) processes an earlier Hive run left behind
     setTimeout(() => void h.scanLeftovers(), 1500)
     h.updates.start()
+    // CLI-FIRST.md §13.3: hourly backups, and the sessions a quit or crash interrupted come back (2 at a time)
+    try {
+      h.runtime = wireRuntime(h, { headless: HEADLESS, restored, startedAt: STARTED_AT })
+    } catch (e) {
+      log.error('runtime unavailable (no backups, sessions not brought back)', { e: String(e) })
+    }
   }).finally(() => {
     booted = true
     // startup settled: the deferred quit now takes the normal path, whose confirm Cancel must stand

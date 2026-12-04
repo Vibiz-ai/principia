@@ -202,15 +202,16 @@ export class CloudLink {
   }
 
   /** A client with the device token. Throws when this Mac is not linked (or the token cannot be read). */
-  client(): CloudClient {
+  client(o: { wake?: boolean } = {}): CloudClient {
     const t = this.token()
     if (!this.file || !t) throw new HiveError('conflict', 'Connect this Mac to a cloud first.')
-    return new CloudClient({ url: this.file.url, token: t, fetch: this.d.fetch, wake: this.d.wake, asleep: this.d.asleep })
+    // `wake: false`: a best-effort call (a push) never wakes a sleeping managed cloud
+    return new CloudClient({ url: this.file.url, token: t, fetch: this.d.fetch, ...(o.wake === false ? {} : { wake: this.d.wake }), asleep: this.d.asleep })
   }
 
   /** Runs a cloud call and keeps the Online / Offline state honest. */
-  async call<T>(fn: (c: CloudClient) => Promise<T>): Promise<T> {
-    const c = this.client()
+  async call<T>(fn: (c: CloudClient) => Promise<T>, o: { wake?: boolean } = {}): Promise<T> {
+    const c = this.client(o)
     try {
       const out = await fn(c)
       this.markOnline()

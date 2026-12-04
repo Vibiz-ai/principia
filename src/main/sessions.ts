@@ -1,4 +1,5 @@
 /** Interactive PTY sessions (CONTRACT §6). PTYs live in main; window close/reopen never touches them. */
+import { withCliOnPath } from './commands/cliBin'
 import { PERSONAL_COMPANY_ID } from '../shared/company'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -76,7 +77,12 @@ export interface SessionDeps {
   /** Pre-accepts Claude Code's folder-trust prompt for Hive-owned / user-added folders (see claudeTrust.ts). */
   trustFolder?(cwd: string, env: Record<string, string>): void
   /** Whether the agent CLI has a stored conversation for this id. Unknown/absent = assume it exists. */
-  conversationExists?(adapter: AgentProfile['adapter'], agentSessionId: string): boolean
+  conversationExists?(adapter: AgentProfile['adapter'], agentSessionId: string, companyId?: Id | null): boolean
+  /**
+   * CLI-FIRST.md §12.2: the business's own Claude / Codex login (`{ CLAUDE_CONFIG_DIR }` / `{ CODEX_HOME }`) when it has
+   * one, else {} (the system login). Local spawns only: a cloud chat signs in on the cloud.
+   */
+  businessLoginEnv?(companyId: Id | null, adapter: AgentProfile['adapter']): Record<string, string>
   /** Shared memory (CONTRACT §11): grants for sessions whose mode is not 'off'. Absent = memory off. */
   memory?: {
     grant(req: MemoryGrantRequest): MemoryGrant | null
@@ -343,6 +349,10 @@ export class SessionManager {
   }
 
   create(req: CreateOptions): Session {
+    // two processes never resume the same agent conversation (a woken session and a retried task, CLI-FIRST.md §13.3)
+    const conv = req.resumeAgentSessionId ?? req.freshAgentSessionId ?? null
+    const holder = conv ? this.liveHolderOf(conv) : null
+    if (holder) throw new HiveError('conflict', `That conversation is already open in session ${holder}; stop it first.`)
     const profile = this.resolveProfile(req)
     const { cwd, repoId, repoName, companyId, workspace, chat } = this.resolveCompany(req, profile.adapter)
     const department = chat?.department ?? null
@@ -404,6 +414,17 @@ export class SessionManager {
       profile,
       hive: { ARTIFACTS_DIR: artifactsDir, HIVE_SESSION_ID: id, HIVE_USER_DATA: this.d.paths.userData, ...(this.d.reaper?.tag(id) ?? {}) }
     })
+    // CLI-FIRST.md §12.2: the business's own Claude / Codex login, when it has one (a cloud chat signs in there)
+    const cloudSpawn = req.location === 'cloud' || (!!req.resumeAgentSessionId && !!this.d.cloudConversation?.(req.resumeAgentSessionId))
+    if (!cloudSpawn) {
+      try {
+        Object.assign(env, this.d.businessLoginEnv?.(companyId, profile.adapter) ?? {})
+      } catch {
+        /* the system login */
+      }
+    }
+    // CLI-FIRST.md §3.2: the `principia` command first on PATH (its token is already in the env, never in argv)
+    withCliOnPath(env)
     // WORKTREE.md §3: a session in a task worktree gets the same shims and hooksPath as the task's headless turns
     let guarded = false
     try {
@@ -808,6 +829,18 @@ export class SessionManager {
     return inWorkspace || this.d.store.getRepoByPath(s.cwd) ? { chat: true } : {}
   }
 
+  /** The live session that holds agent conversation `conv`, if any. */
+  liveHolderOf(conv: string): Id | null {
+    for (const id of this.live.keys()) {
+      try {
+        if (this.d.store.getSession(id)?.agentSessionId === conv) return id
+      } catch {
+        /* a row that cannot be read holds nothing */
+      }
+    }
+    return null
+  }
+
   /** Exited -> new running session, same profile + cwd, resuming the agent conversation (SPEC A3). */
   restart(id: Id): Session {
     const s = this.d.store.getSession(id)
@@ -819,7 +852,7 @@ export class SessionManager {
     const conv = s.agentSessionId
     // docs/CLOUD-CHATS.md: a cloud chat's history is on its machine, not here; the cloud resumes it when it has it
     const cloud = s.location === 'cloud'
-    const resumable = !!conv && (cloud || (this.d.conversationExists?.(s.adapter, conv) ?? true))
+    const resumable = !!conv && (cloud || (this.d.conversationExists?.(s.adapter, conv, s.companyId || null) ?? true))
     // AGENT CHAT: the agent's chat comes back as itself (its brief rebuilt from the seat, same conversation)
     if (s.companyAgentId) {
       const a = this.d.agentChat?.(s.companyAgentId)

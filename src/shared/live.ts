@@ -7,8 +7,8 @@ import type { MemoryFact } from './memory'
 
 export const AGENT_KINDS = ['session', 'step', 'subagent'] as const
 export const AGENT_STATUSES = ['starting', 'working', 'needs_you', 'idle', 'done', 'failed', 'canceled'] as const
-export const ASK_KINDS = ['permission', 'question', 'trust', 'approval', 'slack_reply'] as const
-export const ASK_CHANNELS = ['stdio', 'hook_gate', 'mcp', 'pty', 'acp', 'author', 'slack'] as const
+export const ASK_KINDS = ['permission', 'question', 'trust', 'approval', 'slack_reply', 'command'] as const
+export const ASK_CHANNELS = ['stdio', 'hook_gate', 'mcp', 'pty', 'acp', 'author', 'slack', 'cli'] as const
 export type AgentKind = (typeof AGENT_KINDS)[number]
 export type AgentStatus = (typeof AGENT_STATUSES)[number]
 export type AskKind = (typeof ASK_KINDS)[number]
@@ -117,6 +117,11 @@ export interface Ask {
    * [{id:'send', kind:'allow'}, {id:'discard', kind:'deny'}]; answer.message = the edited text.
    */
   slackDraftId?: Id | null
+  /**
+   * kind 'command' (channel 'cli', CLI-FIRST.md §5): the command approval this card decides. Options
+   * [{id:'approve', kind:'allow'}, {id:'deny', kind:'deny'}]; approving runs the waiting command once.
+   */
+  cmdApprovalId?: Id | null
 }
 export interface AskAnswer {
   askId: Id

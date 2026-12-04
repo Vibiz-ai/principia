@@ -225,6 +225,49 @@ export const BROWSER_TOOL_DEFS = {
     name: 'browser_wait',
     description: 'Wait for the page to load, for a CSS selector or some text to appear (or disappear with gone: true), or for a number of seconds.',
     inputSchema: obj({ for: { type: 'string', enum: ['load', 'selector', 'text', 'time'] }, selector: { type: 'string' }, text: { type: 'string' }, gone: { type: 'boolean' }, seconds: { type: 'number' } })
+  },
+  // CLI-FIRST.md §12.5: the extras (also `principia browser eval|upload|download|cookies|pdf|device`)
+  browser_eval: {
+    name: 'browser_eval',
+    description: 'Run a JavaScript expression in the current page and get its value back as JSON (awaits a promise). For reading what the outline does not show; prefer browser_snapshot to find things.',
+    inputSchema: obj({ expression: { type: 'string', description: 'e.g. document.title, or [...document.querySelectorAll("h2")].map(e => e.textContent)' } }, ['expression'])
+  },
+  browser_upload: {
+    name: 'browser_upload',
+    description: "Put files into a file input by ref (an <input type=file>). Files come from this business's artifacts, its folder or its projects; never keys or dotfiles.",
+    inputSchema: obj({ ref, files: { type: 'array', items: { type: 'string' }, description: 'absolute paths' }, element: { type: 'string' } }, ['ref', 'files'])
+  },
+  browser_download: {
+    name: 'browser_download',
+    description: "Download a file (a url, or the link / image at a ref) with this business's browser cookies, into the business's artifacts. Returns where it went.",
+    inputSchema: obj({ url: { type: 'string' }, ref: { type: 'string', description: 'a link or image ref from the snapshot' }, name: { type: 'string', description: 'file name to save as' } })
+  },
+  browser_cookies: {
+    name: 'browser_cookies',
+    description: "This business's browser cookies: list them (names, domains and sizes: a cookie's value is a sign-in and only the founder sees values), or set one. Clearing is the founder's (principia browser cookies clear).",
+    inputSchema: obj({
+      action: { type: 'string', enum: ['list', 'set'] },
+      url: { type: 'string', description: 'list: cookies sent to this url; set: the url the cookie belongs to' },
+      domain: { type: 'string' },
+      name: { type: 'string' },
+      value: { type: 'string' },
+      path: { type: 'string' },
+      secure: { type: 'boolean' },
+      httpOnly: { type: 'boolean' },
+      expiresInS: { type: 'number', description: 'set: seconds until it expires (default: a session cookie)' },
+      values: { type: 'boolean', description: 'list: the founder only (an agent never gets values)' }
+    })
+  },
+  browser_pdf: {
+    name: 'browser_pdf',
+    description: "Print the current page to a PDF in the business's artifacts.",
+    inputSchema: obj({ landscape: { type: 'boolean' }, background: { type: 'boolean', description: 'print backgrounds (default true)' }, name: { type: 'string' } }),
+    annotations: { readOnlyHint: true }
+  },
+  browser_device: {
+    name: 'browser_device',
+    description: 'Make the current tab look like a device: a preset (iphone-15, iphone-se, pixel-8, ipad, ipad-landscape, desktop) or width/height/scale/mobile. reset: back to normal.',
+    inputSchema: obj({ name: { type: 'string' }, width: { type: 'number' }, height: { type: 'number' }, scale: { type: 'number' }, mobile: { type: 'boolean' }, reset: { type: 'boolean' } })
   }
 } as const satisfies Record<string, BrowserToolDef>
 
@@ -232,7 +275,7 @@ export type BrowserTool = keyof typeof BROWSER_TOOL_DEFS
 export const BROWSER_TOOLS = Object.keys(BROWSER_TOOL_DEFS) as BrowserTool[]
 export const isBrowserTool = (s: unknown): s is BrowserTool => typeof s === 'string' && Object.prototype.hasOwnProperty.call(BROWSER_TOOL_DEFS, s)
 /** Tools that only look; they keep working while the founder has taken over. */
-export const BROWSER_READ_TOOLS: ReadonlySet<BrowserTool> = new Set<BrowserTool>(['browser_snapshot', 'browser_screenshot', 'browser_console', 'browser_network'])
+export const BROWSER_READ_TOOLS: ReadonlySet<BrowserTool> = new Set<BrowserTool>(['browser_snapshot', 'browser_screenshot', 'browser_console', 'browser_network', 'browser_pdf'])
 
 export const BROWSER_INSTRUCTIONS =
   "Principia's company browser: a real browser the founder watches in Principia (on the right of this chat). Its tabs are this chat's own: other chats and tasks never see them. Start with browser_navigate, read the page with browser_snapshot (refs like e12), act with browser_click / browser_type / browser_press / browser_select, and take browser_screenshot only when seeing the page matters. If the founder has taken over, wait or ask them. Never type passwords, card numbers or one-time codes yourself and never pay or send anything without the founder's yes."
@@ -242,4 +285,6 @@ export type BrowserContent = { type: 'text'; text: string } | { type: 'image'; d
 export interface BrowserToolResult {
   content: BrowserContent[]
   isError?: boolean
+  /** the same answer as data, for `principia browser …` (never sent to the MCP bridge) */
+  data?: Record<string, unknown>
 }

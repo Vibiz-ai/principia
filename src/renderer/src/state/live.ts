@@ -10,7 +10,7 @@ import type { AgentEvent, AgentNode, Ask, AskAnswer } from '@shared/live'
 import type { Id } from '@shared/types'
 import { errorCode, errorMessage, hive } from '../lib/hive'
 import { indexAgents, isIdleWaiting, isLive, mergeAgent, mergeAsk, mergeEvents, needsOwners, needsYouCount, nextNeedsYou, slotWaitsWith, type AgentIndex } from '../lib/live'
-import { departmentsOn, focusSession, followCompany, getState, loadJson, navigate, openBoard, scopeCompanyId, setState, toast, toastError, useStore, type State } from './store'
+import { departmentsOn, focusSession, followCompany, getState, loadJson, navigate, needsScopeId, openBoard, scopeCompanyId, setState, toast, toastError, useStore, type State } from './store'
 import { lastChatKey } from '../lib/agentChatView'
 import { needsYouTasks } from '../lib/board'
 import { liveTruth, needsIn, workingIn, type LiveScope, type LiveTruth, type NeedsSlice, type WorkingSlice } from '../lib/liveTruth'
@@ -430,7 +430,8 @@ export async function focusAgent(agentId: Id, askId: Id | null = null): Promise<
  */
 export function goNextNeedsYou(): void {
   const s = getState()
-  const scope = scopeCompanyId(s)
+  // §13.6: in General, the next thing waiting in any business
+  const scope = needsScopeId(s)
   const live = needsIn(truthOf(s), scope ?? 'all').items[0]
   if (live) return void focusAgent(live.agentId, live.askId)
   if (departmentsOn(s)) {

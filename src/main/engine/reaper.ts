@@ -206,7 +206,24 @@ export interface ProcessTable {
   signal(pid: number, sig: NodeJS.Signals): boolean
   /** Working directories by pid (lsof); missing entries = unknown. */
   cwds(pids: number[]): Promise<Map<number, string>>
+  /** §3.3: controlling terminal by pid (`ttys001`; `??` = none); missing entries = gone. Optional (tests). */
+  ttys?(pids: number[]): Promise<Map<number, string>>
+  /** §3.3: the executable a process really runs (lsof txt, not its argv, which it can set); null = unknown. */
+  exePath?(pid: number): Promise<string | null>
 }
+
+/** A real controlling terminal (ps prints `??` or `-` for none). */
+export const hasTty = (t: string | undefined | null): t is string => !!t && t !== '??' && t !== '-'
+/** The executables launchd starts itself: apps (Terminal, iTerm, Claude, Raycast…) and the system's own daemons. */
+export const LAUNCHD_STARTED_RE = /\.app\/Contents\/MacOS\/[^/]+$|^\/(System|usr\/sbin|usr\/libexec|sbin)\//
+/**
+ * Script interpreters that ship as app bundles (Xcode's and python.org's Python.app inside Python3.framework, a
+ * Homebrew framework build): `/usr/bin/python3` really runs one of them. Their executable path matches
+ * LAUNCHD_STARTED_RE, but they run whatever argv an agent gives them: never "an app launchd started".
+ */
+export const BUNDLED_INTERPRETER_RE = /\.framework\/|\/Contents\/MacOS\/(python[\d.]*|perl[\d.]*|ruby[\d.]*|node|osascript|tclsh[\d.]*|wish[\d.]*|php[\d.]*|lua[\d.]*|java|deno|bun|swift[\w.-]*|(ba|z|da|k|tc|c|fi)?sh)$/i
+/** An app's executable run as a plain script interpreter (Electron's node mode): a script, not an app launchd started. */
+const RUNS_AS_NODE_RE = /(^|\s)ELECTRON_RUN_AS_NODE=(?!0|\s|$)/
 
 const PS = '/bin/ps'
 const LSOF = '/usr/sbin/lsof'
@@ -255,6 +272,20 @@ export const systemProcessTable: ProcessTable = {
       else if (line.startsWith('n') && cur !== null) out.set(cur, line.slice(1))
     }
     return out
+  },
+  async ttys(pids) {
+    const out = new Map<number, string>()
+    if (!pids.length) return out
+    for (const line of (await run(PS, ['-o', 'pid=,tty=', '-p', pids.join(',')], 5000)).split('\n')) {
+      const m = line.match(/^\s*(\d+)\s+(\S+)/)
+      if (m) out.set(Number(m[1]), m[2]!)
+    }
+    return out
+  },
+  async exePath(pid) {
+    const text = await run(LSOF, ['-a', '-d', 'txt', '-Fn', '-p', String(pid)], 5000)
+    const first = text.split('\n').find((l) => l.startsWith('n'))
+    return first ? first.slice(1) : null
   }
 }
 
@@ -291,7 +322,7 @@ export class Reaper implements ProcessReaper {
   private selfSpawnId: string | null
   private graceMs: number
   /** Running owners: leader pid + descendants seen by the sampler. */
-  private owners = new Map<string, { rootPid: number; known: Map<number, string> }>()
+  private owners = new Map<string, { rootPid: number; known: Map<number, string>; extra?: Set<number> }>()
   private sampler: NodeJS.Timeout | null = null
   private sampling = false
 
@@ -305,7 +336,109 @@ export class Reaper implements ProcessReaper {
 
   /** Env every spawn of `spawnId` carries (merged last into the child env). */
   tag(spawnId: string): Record<string, string> {
-    return { [SPAWN_ENV]: spawnId, [USER_DATA_ENV]: this.userData }
+    const extra: Record<string, string> = {}
+    for (const t of this.taggers) {
+      try {
+        Object.assign(extra, t(spawnId))
+      } catch (e) {
+        this.o.log?.warn('reaper: tagger failed', { spawnId, e: String(e) })
+      }
+    }
+    return { ...extra, [SPAWN_ENV]: spawnId, [USER_DATA_ENV]: this.userData }
+  }
+
+  /** CLI-FIRST.md §3.2: more env for every spawn (the owner's Principia token), and a hook when an owner ends. */
+  private taggers: ((spawnId: string) => Record<string, string>)[] = []
+  private endHooks: ((spawnId: string) => void)[] = []
+  addTagger(fn: (spawnId: string) => Record<string, string>): void {
+    this.taggers.push(fn)
+  }
+  onOwnerEnd(fn: (spawnId: string) => void): void {
+    this.endHooks.push(fn)
+  }
+  private ended(spawnId: string): void {
+    for (const f of this.endHooks) {
+      try {
+        f(spawnId)
+      } catch {
+        /* never block a reap */
+      }
+    }
+  }
+
+  /** §3.3: a process snapshot shared by peer checks for 2 s. */
+  private snap: { at: number; rows: Promise<ProcRow[]> } | null = null
+  private rows(): Promise<ProcRow[]> {
+    const now = Date.now()
+    if (!this.snap || now - this.snap.at > 2000) this.snap = { at: now, rows: this.table.snapshot(true) }
+    return this.snap.rows
+  }
+  /**
+   * §3.3 peer check: is `pid` in the tree of this owner: its leader's process group and the leader's descendants by
+   * parent pid (and descendants the sampler saw there before they re-parented). Never env tags: HIVE_SPAWN_ID and
+   * HIVE_USER_DATA are chosen by whoever starts a process, so a stray process that sets them is still outside.
+   */
+  async belongsTo(spawnId: string, pid: number): Promise<boolean> {
+    const o = this.owners.get(spawnId)
+    if (!o) return false
+    const q = (): TreeQuery => ({ spawnIds: [], userData: this.userData, rootPids: [o.rootPid, ...(o.extra ?? [])], known: this.knownOf(spawnId), selfPid: this.selfPid })
+    const rows = await this.rows()
+    if (collectTree(rows, q()).some((r) => r.pid === pid)) return true
+    // a process started after the snapshot: walk its parents in a fresh one
+    this.snap = null
+    const fresh = await this.rows()
+    return collectTree(fresh, q()).some((r) => r.pid === pid)
+  }
+  /** Is `pid` inside any live owner's tree (or tagged with this userData)? */
+  async underAnyOwner(pid: number): Promise<boolean> {
+    let rows = await this.rows()
+    // a process started after the snapshot is in no tree of it: never read that as "under no owner", take a fresh one
+    if (!rows.some((r) => r.pid === pid)) {
+      this.snap = null
+      rows = await this.rows()
+    }
+    const rootPids = [...this.owners.values()].flatMap((o) => [o.rootPid, ...(o.extra ?? [])])
+    const known = [...this.owners.keys()].flatMap((id) => this.knownOf(id))
+    return collectTree(rows, { spawnIds: 'any', userData: this.userData, rootPids, known, selfPid: this.selfPid }).some((r) => r.pid === pid)
+  }
+
+  /**
+   * §3.3 for the founder's token, beyond the tree: why `pid` is still taken as coming from a Principia session, or
+   * null. A session's process can leave the tree (fork, exit the parent: launchd adopts it) and drop HIVE_SPAWN_ID, so
+   * two more things are checked:
+   *   - its controlling terminal is a live owner's (a `( nohup … & )` keeps the session's tty), and
+   *   - it has no terminal anywhere in its ancestry and its topmost ancestor was adopted by launchd while not being
+   *     something launchd starts itself (an app, a system daemon): a double fork + setsid out of a session. The
+   *     founder's own terminal, an app's agent (Claude, Raycast) and system daemons are not affected.
+   * Without ttys in the process table (tests) nothing is added.
+   */
+  async escapedOwner(pid: number): Promise<string | null> {
+    const ttyOf = this.table.ttys?.bind(this.table)
+    if (!ttyOf) return null
+    let rows = await this.rows()
+    if (!rows.some((r) => r.pid === pid)) {
+      this.snap = null
+      rows = await this.rows()
+    }
+    const byPid = new Map(rows.map((r) => [r.pid, r]))
+    const chain: number[] = []
+    for (let p: number | undefined = pid; p && p > 1 && chain.length < 64 && !chain.includes(p); p = byPid.get(p)?.ppid) chain.push(p)
+    const roots = [...this.owners.values()].flatMap((o) => [o.rootPid, ...(o.extra ?? [])])
+    const ttys = await ttyOf([...new Set([...chain, ...roots, this.selfPid])])
+    const own = ttys.get(pid)
+    // a spawn without a pty (a step) inherits Principia's own terminal (a dev build started from one): not a session's
+    if (hasTty(own) && own !== ttys.get(this.selfPid) && roots.some((r) => ttys.get(r) === own)) return `its terminal (${own}) is a Principia session's`
+    if (chain.some((p) => hasTty(ttys.get(p)))) return null
+    const top = byPid.get(chain[chain.length - 1] ?? -1)
+    if (!top || top.ppid !== 1 || top.pid === this.selfPid) return null
+    // the peer itself at the top: a CLI (principia runs as Principia.app's / Electron.app's own executable) that was
+    // double-forked out of a session and adopted by launchd. Apps launchd starts run the CLI as their child.
+    if (top.pid === pid) return 'it runs detached, with no terminal and no app above it (as a session that forked away would)'
+    const exe = (await this.table.exePath?.(top.pid)) ?? top.command
+    // an app's binary running a script (ELECTRON_RUN_AS_NODE) is an interpreter, not an app launchd started
+    const scripted = !!top.env && RUNS_AS_NODE_RE.test(top.env)
+    if (LAUNCHD_STARTED_RE.test(exe) && !scripted && !BUNDLED_INTERPRETER_RE.test(exe)) return null
+    return 'it runs detached, with no terminal, from a process launchd adopted (as a session that forked away would)'
   }
 
   /** An owner started: remember its leader and sample its descendants while it runs. */
@@ -317,6 +450,17 @@ export class Reaper implements ProcessReaper {
       this.sampler = setInterval(() => void this.sample(), every)
       this.sampler.unref?.()
     }
+  }
+
+  /**
+   * A process Principia starts for an owner outside its tree (a cloud chat's MCP servers, hosted on this Mac by the
+   * chat hub): part of that owner from now on, for the peer check (its session token works from it) and for reaping.
+   */
+  adopt(spawnId: string, pid: number | null | undefined): void {
+    if (!pid) return
+    const o = this.owners.get(spawnId)
+    if (!o) return this.register(spawnId, pid)
+    ;(o.extra ??= new Set()).add(pid)
   }
 
   liveOwners(): string[] {
@@ -360,10 +504,12 @@ export class Reaper implements ProcessReaper {
    */
   async reap(spawnId: string, opts: { rootPids?: number[]; pre?: ProcRow[] } = {}): Promise<number> {
     try {
-      const rootPids = [...new Set([...(opts.rootPids ?? []), ...(this.owners.get(spawnId)?.rootPid ? [this.owners.get(spawnId)!.rootPid] : [])])]
+      const own = this.owners.get(spawnId)
+      const rootPids = [...new Set([...(opts.rootPids ?? []), ...(own?.rootPid ? [own.rootPid] : []), ...(own?.extra ?? [])])]
       const known = [...this.knownOf(spawnId), ...(opts.pre ?? []).map((r) => ({ pid: r.pid, command: r.command }))]
       this.owners.delete(spawnId)
       this.stopSamplerIfIdle()
+      this.ended(spawnId)
       const q: TreeQuery = { spawnIds: [spawnId], userData: this.userData, rootPids, known, selfPid: this.selfPid }
       const first = collectTree(await this.table.snapshot(true), q)
       if (!first.length) return 0

@@ -10,7 +10,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CompanyPassport, CompanyPassportInput, PassportExport } from '@shared/company'
 import { PERSONAL_COMPANY_ID, PROFILE_FIELDS } from '@shared/company'
 import type { OpenPassportPreview, OpenPassportSyncView, VaultApplyResult, VaultNoteText, VaultStatus, VaultTreeEntry } from '@shared/passport'
-import type { Repo } from '@shared/types'
 import { Button, Loading, Sheet, Toolbar } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { CompanyChooser, useScope } from '../components/CompanyChip'
@@ -23,11 +22,8 @@ import { findHubNote, HUB_CATEGORY, hubFieldOps, hubFieldText, opFailures, type 
 import { relative } from '../lib/time'
 import { CompanyAvatar, RailMark } from '../shell/CompanyRail'
 import {
-  addRepos,
   archiveCompany,
-  assignRepoToCompany,
   attempt,
-  companyName,
   navigate,
   openCompanyPassport,
   openLogoPicker,
@@ -75,9 +71,9 @@ export function PassportView(): React.JSX.Element {
   const { loading, error, reload } = useCompanyData()
   const [importing, setImporting] = useState(false)
   // Settings → Company carries what the old `company` route did (lib/nav resolveView)
-  const own = view.name === 'company' || (view.name === 'settings' && (view.section === 'company' || view.section === 'repos' || view.section === 'danger')) ? view : null
-  // five doors step 4: Settings › This company splits the old page into General, Repositories and Danger zone
-  const part: CompanyPart = view.name === 'settings' && (view.section === 'repos' || view.section === 'danger') ? view.section : 'general'
+  const own = view.name === 'company' || (view.name === 'settings' && (view.section === 'company' || view.section === 'danger')) ? view : null
+  // Settings › This company is General and Danger zone; Repositories is the Projects door (CLI-FIRST.md §13.6)
+  const part: CompanyPart = view.name === 'settings' && view.section === 'danger' ? 'danger' : 'general'
   const target = own?.companyId
   const create = !!own?.create
   const nonce = own?.nonce
@@ -185,13 +181,10 @@ function useHubNote(company: CompanyPassport): { status: VaultStatus | null; not
   return { status, note, reload: load }
 }
 
-export type CompanyPart = 'general' | 'repos' | 'danger'
-const PART_TITLE: Record<CompanyPart, string> = { general: 'General', repos: 'Repositories', danger: 'Danger zone' }
+export type CompanyPart = 'general' | 'danger'
+const PART_TITLE: Record<CompanyPart, string> = { general: 'General', danger: 'Danger zone' }
 
 function CompanySettings({ company: c, importButton, part }: { company: CompanyPassport; importButton: React.ReactNode; part: CompanyPart }): React.JSX.Element {
-  const allRepos = useStore((s) => s.repos)
-  const companies = useStore((s) => s.companies)
-  const repos = useMemo(() => reposOf(allRepos, c.id), [allRepos, c.id])
   const personal = isPersonal(c)
   const hub = useHubNote(c)
   const facts = hub.note?.detail.facts ?? null
@@ -276,30 +269,6 @@ function CompanySettings({ company: c, importButton, part }: { company: CompanyP
       setBusy(false)
     }
   }
-  const addRepo = async (): Promise<void> => {
-    const others = allRepos.filter((r) => !repos.some((x) => x.id === r.id))
-    const id = await nativeMenu([
-      { id: 'pick', label: 'Add Folder…' },
-      ...(others.length
-        ? [
-            { type: 'separator' as const },
-            { id: '__from', label: 'Move here from another company', enabled: false },
-            ...others.map((r) => ({ id: `repo:${r.id}`, label: `${r.name} — ${companyName(r.companyId)}` }))
-          ]
-        : [])
-    ])
-    if (id === 'pick') return addRepos(c.id)
-    const repo = id?.startsWith('repo:') ? others.find((r) => r.id === id.slice(5)) : undefined
-    if (repo) await assignRepoToCompany(repo, c.id)
-  }
-  const repoMenu = async (r: Repo): Promise<void> => {
-    const id = await nativeMenu([
-      { label: 'Move to Company', submenu: companies.map((x) => ({ id: `to:${x.id}`, label: companyLabel(x, true), enabled: x.id !== c.id })) },
-      ...(personal ? [] : [{ id: 'unassign', label: 'Unassign (move to Personal)' }])
-    ])
-    if (id === 'unassign') await assignRepoToCompany(r, PERSONAL_COMPANY_ID)
-    else if (id?.startsWith('to:')) await assignRepoToCompany(r, id.slice(3))
-  }
   const vault = async (op: 'reveal' | 'openInObsidian' | 'pick' | 'default'): Promise<void> => {
     if (op === 'reveal') return void attempt(() => hive.memory.vault({ op: 'reveal', companyId: c.id }), 'Open vault')
     if (op === 'openInObsidian') {
@@ -327,7 +296,7 @@ function CompanySettings({ company: c, importButton, part }: { company: CompanyP
         </Button>}
         {part === 'general' && (
           <Button icon="knowledge" onClick={() => openCompanyPassport(c.id)} title="What this company's agents know: brand voice, audience, notes (⌘5)">
-            Open Knowledge
+            Open Memory
           </Button>
         )}
       </Toolbar>
@@ -422,38 +391,6 @@ function CompanySettings({ company: c, importButton, part }: { company: CompanyP
               )}
               <Button variant="primary" disabled={busy || !dirty || readOnly} onClick={() => void saveProfile()}>
                 {busy ? 'Saving…' : 'Save Profile'}
-              </Button>
-            </div>
-          </section>
-
-          </>}
-          {part === 'repos' && <>
-          <section className="passport-section">
-            <div className="passport-section-title">
-              <span>01</span>
-              <h2>Repositories</h2>
-            </div>
-            <p className="passport-section-description">
-              {personal
-                ? 'Repositories no company owns. Sessions and runs in them use General’s keys and Knowledge.'
-                : 'Each repository belongs to one company, so agents never mix businesses. Moving one changes future runs and sessions only.'}
-            </p>
-            <div className="company-checklist cs-repos">
-              {repos.map((r) => (
-                <div key={r.id} className={`cs-repo ${r.exists ? '' : 'is-unavailable'}`}>
-                  <Icon name={r.exists ? 'folder' : 'folderMissing'} size={15} />
-                  <span className="cs-repo__name">
-                    {r.name}
-                    <small>{r.path}</small>
-                  </span>
-                  <Button size="sm" variant="ghost" icon="more" onClick={() => void repoMenu(r)} aria-label={`Move ${r.name}`} />
-                </div>
-              ))}
-              {!repos.length && <p className="company-help">{personal ? 'Every repository belongs to a company.' : 'No repositories yet.'}</p>}
-            </div>
-            <div className="cs-actions cs-actions--start">
-              <Button icon="plus" onClick={() => void addRepo()}>
-                Add Repository…
               </Button>
             </div>
           </section>

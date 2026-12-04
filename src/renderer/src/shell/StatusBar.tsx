@@ -1,7 +1,7 @@
-import { companyName, navigate, openChatsIn, openTaskLive, resumeCompanyAsked, scopeCompanyId, useStore } from '../state/store'
+import { companyName, navigate, needsScopeId, openChatsIn, openTaskLive, resumeCompanyAsked, scopeCompanyId, useStore } from '../state/store'
 import { useTaskChannels } from '../state/conversations'
 import { workingTarget } from '../lib/convWork'
-import { useNeeds, useWorking } from '../state/live'
+import { goNextNeedsYou, useNeeds, useWorking } from '../state/live'
 import { RelativeTime } from '../components/ui'
 import { statusNext } from '../lib/statusNext'
 import { remoteStatusLine } from '@shared/remote'
@@ -31,7 +31,9 @@ export function StatusBar(): React.JSX.Element {
     else if (target.kind === 'task') openTaskLive(target.taskId, targetCompany)
     else void navigate({ name: 'chats', filter: 'live' })
   }
-  const needs = useNeeds(companyId ?? 'all').count
+  // §13.6: in General, Needs you is every business's
+  const needsScope = useStore((s) => needsScopeId(s))
+  const needs = useNeeds(needsScope ?? 'all').count
   const own = companyId && status?.activeByCompany ? (status.activeByCompany[companyId] ?? { running: 0, queued: 0 }) : null
   const queued = own ? own.queued : (status?.queuedRuns ?? 0)
   const day = status ? (companyId ? (status.last24hByCompany?.[companyId] ?? (status.last24hByCompany ? { passed: 0, failed: 0 } : status.last24h)) : status.last24h) : null
@@ -48,7 +50,7 @@ export function StatusBar(): React.JSX.Element {
           <span className="glyph" aria-hidden>‖</span> {name ?? 'Paused'}{name ? ' is paused' : ''} · <span className="statusbar__action">Resume</span>
         </button>
       )}
-      <button type="button" className="statusbar__item" onClick={openWorking} title={target.kind === 'conv' ? 'Open the conversation it is for' : target.kind === 'task' ? 'Watch it work' : 'Open Chats › Live (⇧⌘A)'}>
+      <button type="button" className="statusbar__item" onClick={openWorking} title={target.kind === 'conv' ? 'Open the conversation it is for' : target.kind === 'task' ? 'Watch it work' : 'Open Chats › Live'}>
         {working > 0 ? (
           <>
             <span className="glyph glyph--running status-dot--running">●</span> {working} working
@@ -59,7 +61,7 @@ export function StatusBar(): React.JSX.Element {
         {queued > 0 && <span className="text-tertiary"> · {queued} queued</span>}
       </button>
       {needs > 0 && (
-        <button type="button" className="statusbar__item statusbar__needs" onClick={() => void navigate({ name: 'home' })} title="Open Home › Needs you (⌘J jumps to the oldest)">
+        <button type="button" className="statusbar__item statusbar__needs" onClick={goNextNeedsYou} title="Open the oldest thing that needs you (⌘J)">
           <span className="glyph" aria-hidden>◆</span> {needs} need{needs === 1 ? 's' : ''} you
         </button>
       )}

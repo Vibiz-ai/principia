@@ -34,8 +34,12 @@ export class ArtifactIndexer {
     private onRemovedFile: (a: Artifact) => void = () => {}
   ) {}
 
-  /** Index (or refresh) one file. Returns the artifact, or null if ignored / not a file. */
-  indexFile(abs: string): Artifact | null {
+  /**
+   * Index (or refresh) one file. Returns the artifact, or null if ignored / not a file. A file in a business's own
+   * folder (`<root>/co_…/`, where commands put what they make for a caller with no chat or run: CLI-FIRST.md §12.5)
+   * belongs to that business; `companyId` says it outright.
+   */
+  indexFile(abs: string, companyId?: string): Artifact | null {
     const rel = path.relative(this.root, abs)
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || isIgnoredRel(rel)) return null
     const segs = rel.split(path.sep)
@@ -48,8 +52,10 @@ export class ArtifactIndexer {
     }
     if (!st.isFile()) return null
     const owner = ownerOfArtifactDir(segs[0])
+    const company = companyId ?? (/^co_[A-Za-z0-9_-]+$/.test(segs[0]!) ? segs[0] : undefined)
     const { kind, mime } = classify(abs)
     const res = this.store.upsertArtifact({
+      ...(company ? { companyId: company } : {}),
       runId: owner.runId,
       sessionId: owner.sessionId,
       path: abs,

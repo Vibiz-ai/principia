@@ -2,6 +2,8 @@
  * App state: one small external store (useSyncExternalStore). In-memory view state, no URLs/routes.
  * Snapshot via invoke, then live via events (CONTRACT §4.5). Never polls.
  */
+import { copyCommand } from '../lib/cmd'
+import { projectCommands } from '../lib/projects'
 import { useSyncExternalStore } from 'react'
 import type { NativeMenuItem, UiCommand, View } from '@shared/ipc'
 import type {
@@ -78,8 +80,12 @@ export type ViewState =
   | { name: 'portfolio' }
   /** COMPANY.md C6: company settings (the old Passport form: name, colour, vault location, repos, export/import). */
   | { name: 'company'; companyId?: Id; create?: boolean; nonce?: number }
-  /** Old Agents hub: an alias of Chats on Live (lib/nav resolveView). */
+  /** CLI-FIRST.md §13.6 the Agents door (`principia agent`): the team and what each agent is doing now. */
   | { name: 'agents' }
+  /** the Projects door (`principia project`): repositories, their worktrees and terminals */
+  | { name: 'projects'; repoId?: Id }
+  /** the Activity page (`principia activity`): every command run with its caller and undo; `runs` is the runs map */
+  | { name: 'activity'; tab?: 'commands' | 'runs' }
   | { name: 'home' }
   /** Five doors: departments and the agents in them. */
   | { name: 'team' }
@@ -426,28 +432,33 @@ export function goBack(fallback: ViewState = { name: 'chats' }): void {
 export function goView(v: View): void {
   switch (v) {
     case 'chats':
+    case 'tasks':
+    case 'projects':
+    case 'agents':
     case 'knowledge':
     case 'keys':
     case 'cloud':
+    case 'workflows':
       void navigate(viewFor(v))
       return
     case 'home':
-    case 'team':
-    case 'board':
-      // the old Home, Team and Board doors land on Chats
+      // the old Home lands on Chats
       void navigate(viewFor('chats'))
+      return
+    case 'team':
+      void navigate(viewFor('agents'))
+      return
+    case 'board':
+      void navigate(viewFor('tasks'))
       return
     case 'chat':
       void openChat(false)
-      return
-    case 'workflows':
-      void navigate({ name: 'workflows' })
       return
     case 'settings':
       void navigate({ name: 'settings' })
       return
     case 'memory':
-      // PASSPORT.md §10: the Passport replaces Memory in the NAV and on ⌘7
+      // PASSPORT.md §10: the Passport replaces Memory in the NAV
       void navigate({ name: 'passport', nonce: Date.now() })
       return
     default:
@@ -472,10 +483,14 @@ export async function refreshProviders(refresh = false): Promise<void> {
 }
 
 export function upsertSession(sess: Session): void {
+  const from = sess.resumedFrom ?? null
   setState((s) => {
-    const i = s.sessions.findIndex((x) => x.id === sess.id)
-    const sessions = i < 0 ? [sess, ...s.sessions] : s.sessions.map((x) => (x.id === sess.id ? sess : x))
-    return { sessions }
+    const rest = from ? s.sessions.filter((x) => x.id !== from) : s.sessions
+    const i = rest.findIndex((x) => x.id === sess.id)
+    const sessions = i < 0 ? [sess, ...rest] : rest.map((x) => (x.id === sess.id ? sess : x))
+    if (!from) return { sessions }
+    // CLI-FIRST.md §13.3: a session brought back after a restart takes the interrupted one's place on screen
+    return { sessions, grid: s.grid.map((g) => (g === from ? sess.id : g)), focusedSession: s.focusedSession === from ? sess.id : s.focusedSession }
   })
 }
 
@@ -835,10 +850,18 @@ export async function repoContextMenu(repo: Repo): Promise<void> {
       ? [{ label: 'Move to Company', submenu: state.companies.map((c) => ({ id: `company:${c.id}`, label: companyLabel(c, true), enabled: c.id !== here })) } as NativeMenuItem]
       : []),
     { type: 'separator' },
-    { id: 'remove', label: 'Remove from Principia' }
+    { id: 'remove', label: 'Remove from Principia' },
+    { type: 'separator' },
+    // CLI-FIRST.md §13.6: what these rows do, from a paired terminal
+    { label: 'Copy as Command', submenu: projectCommands({ repo, companyId: here }).map((c) => ({ id: `cmd:${c.id}`, label: c.label })) }
   ]
   const id = await nativeMenu(items)
   if (!id) return
+  if (id.startsWith('cmd:')) {
+    const c = projectCommands({ repo, companyId: here }).find((x) => `cmd:${x.id}` === id)
+    if (c) void copyCommand(c.path, c.args)
+    return
+  }
   if (id.startsWith('new:')) return void startSession({ repoId: repo.id, adapter: id.slice(4) as AdapterId, forceNew: true })
   if (id.startsWith('company:')) return void assignRepoToCompany(repo, id.slice(8))
   if (id === 'move-top') return moveRepo(repo.id, siblings[0]!.id, 'before')
@@ -1116,6 +1139,7 @@ export async function deleteSession(id: Id): Promise<void> {
 
 export async function sessionContextMenu(s: Session): Promise<void> {
   const running = s.status === 'running'
+  const shell = s.adapter === 'shell'
   const id = await nativeMenu([
     { id: 'open', label: 'Open' },
     { id: 'grid', label: 'Add to Grid', enabled: !state.grid.includes(s.id) },
@@ -1125,8 +1149,22 @@ export async function sessionContextMenu(s: Session): Promise<void> {
     { id: 'dir', label: 'Open ARTIFACTS_DIR' },
     { type: 'separator' },
     running ? { id: 'kill', label: 'Stop Chat' } : { id: 'restart', label: 'Restart (resume conversation)' },
-    ...(running ? [] : [{ id: 'delete', label: 'Delete' } as NativeMenuItem])
+    ...(running ? [] : [{ id: 'delete', label: 'Delete' } as NativeMenuItem]),
+    { type: 'separator' },
+    // CLI-FIRST.md §13.6: the same chat from a paired terminal
+    {
+      label: 'Copy as Command',
+      submenu: [
+        { id: 'cmd:result', label: 'How it is doing (chat result)' },
+        // a shell terminal takes typed text (terminal send), not a chat message: chat send answers "not running" there
+        shell ? { id: 'cmd:send', label: 'Type into it (terminal send)', enabled: running } : { id: 'cmd:send', label: 'Send it a message (chat send)', enabled: running },
+        { id: 'cmd:stop', label: 'Stop it (chat stop)', enabled: running }
+      ]
+    }
   ])
+  if (id === 'cmd:result') void copyCommand('chat result', { id: s.id })
+  if (id === 'cmd:send') void (shell ? copyCommand('terminal send', { id: s.id, text: 'Your command', enter: true }) : copyCommand('chat send', { id: s.id, text: 'Your message' }))
+  if (id === 'cmd:stop') void copyCommand('chat stop', { id: s.id })
   if (id === 'open') focusSession(s.id)
   if (id === 'grid') focusSession(s.id, { add: true })
   if (id === 'rename') window.dispatchEvent(new CustomEvent('hive:renameSession', { detail: s.id }))
@@ -1230,6 +1268,14 @@ export function activeCompany(s: State = state): ActiveCompany {
 export function scopeCompanyId(s: State = state): Id | undefined {
   const a = activeCompany(s)
   return a === 'all' ? undefined : a
+}
+/**
+ * CLI-FIRST.md §13.6: the scope of Needs you. General (co_personal) holds the main chat and Needs you for every
+ * business, so in General what waits anywhere counts (undefined = all); any other business: its own.
+ */
+export function needsScopeId(s: State = state): Id | undefined {
+  const id = scopeCompanyId(s)
+  return id === PERSONAL_COMPANY_ID ? undefined : id
 }
 export function companyById(id: Id | null | undefined, s: State = state): CompanyPassport | undefined {
   return id ? s.companies.find((c) => c.id === id) : undefined
@@ -1501,7 +1547,7 @@ export async function departmentContextMenu(d: Department): Promise<void> {
     { type: 'separator' },
     allPaused ? { id: 'resume', label: 'Resume agents' } : { id: 'pause', label: 'Pause', enabled: seats.length > 0 },
     { id: 'charter', label: 'Edit Charter…' },
-    { id: 'passport', label: 'Open Knowledge Section' },
+    { id: 'passport', label: 'Open Memory Section' },
     { type: 'separator' },
     { id: 'pin', label: isPinned(prefsFor(state.settings?.sidebarNav, activeCompany() === 'all' ? 'all' : d.companyId, multiCompany()), `dept:${d.id}`) ? 'Unpin from Sidebar' : 'Pin to Sidebar' },
     { type: 'separator' },
@@ -1767,7 +1813,7 @@ export async function companyContextMenu(c: CompanyPassport): Promise<void> {
   const personal = isPersonal(c)
   const id = await nativeMenu([
     { id: 'enter', label: `Enter ${c.name}` },
-    { id: 'new', label: 'New Session…' },
+    { id: 'new', label: 'New Chat in Project…' },
     { type: 'separator' },
     { id: 'rename', label: 'Rename…' },
     ...(personal ? [] : ([{ id: 'logo', label: 'Change Logo…' }] as NativeMenuItem[])),
@@ -1776,7 +1822,7 @@ export async function companyContextMenu(c: CompanyPassport): Promise<void> {
     ...(personal ? [] : ([{ id: 'railLabel', label: 'Rail Label…' }, { id: 'client', label: 'Client', type: 'checkbox', checked: !!c.client }] as NativeMenuItem[])),
     { id: 'settings', label: 'Company Settings…' },
     { type: 'separator' },
-    { id: 'passport', label: 'Open Knowledge' },
+    { id: 'passport', label: 'Open Memory' },
     { id: 'reveal', label: 'Open Vault in Finder' },
     { id: 'obsidian', label: 'Open Vault in Obsidian' },
     // A4: this company only (agents, schedules, autopilot); the all-companies version lives on the All tile and asks first
@@ -2035,13 +2081,13 @@ export function closeOnboarding(): boolean {
   return true
 }
 
-/** The Board of the company a finished launch made (nothing turned on), when main confirms it. */
+/** The Chats of the company a finished launch made (nothing turned on), when main confirms it (as since five doors). */
 async function landOnFinishedLaunch(journalId: string): Promise<void> {
   try {
     const j = (await refreshOnboardingStatus())?.journal
     if (!j || j.id !== journalId || j.status !== 'done' || !j.companyId) return
     await refreshCompanies().catch(() => undefined)
-    await enterCompany(j.companyId, { view: { name: 'tasks' } })
+    await enterCompany(j.companyId, { view: { name: 'chats' } })
   } catch {
     /* stays where it is; the company is in the rail */
   }

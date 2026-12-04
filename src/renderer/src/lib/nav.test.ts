@@ -31,11 +31,11 @@ const all = (): boolean => true
 const ctx = (active: string[] = [], available: (k: MoreKey) => boolean = all, department?: (id: string) => boolean): PinnedContext => ({ active: new Set(active), available, department })
 
 describe('registry', () => {
-  it('has exactly five doors, in the fixed order, on ⌘1-⌘5', () => {
-    expect(PRIMARY.map((d) => d.label)).toEqual(['Chats', 'Workflows', 'Memory', 'Keys', 'Cloud'])
-    expect(PRIMARY.map((d) => d.kbd)).toEqual(['⌘1', '⌘2', '⌘3', '⌘4', '⌘5'])
-    expect([1, 2, 3, 4, 5].map(doorForDigit)).toEqual(['chats', 'workflows', 'knowledge', 'keys', 'cloud'])
-    expect(doorForDigit(6)).toBeNull()
+  it('has the noun doors (CLI-FIRST.md §13.6), in the fixed order, on ⌘1-⌘8', () => {
+    expect(PRIMARY.map((d) => d.label)).toEqual(['Chats', 'Tasks', 'Projects', 'Agents', 'Workflows', 'Memory', 'Keys', 'Cloud'])
+    expect(PRIMARY.map((d) => d.kbd)).toEqual(['⌘1', '⌘2', '⌘3', '⌘4', '⌘5', '⌘6', '⌘7', '⌘8'])
+    expect([1, 2, 3, 4, 5, 6, 7, 8].map(doorForDigit)).toEqual(['chats', 'tasks', 'projects', 'agents', 'workflows', 'knowledge', 'keys', 'cloud'])
+    expect(doorForDigit(9)).toBeNull()
     expect(doorForDigit(0)).toBeNull()
   })
 
@@ -46,11 +46,11 @@ describe('registry', () => {
     expect(new Set(labels).size).toBe(labels.length)
   })
 
-  it('More holds the secondary pages in three groups, nothing that was moved to Settings', () => {
-    expect(moreGroups(all).map((g) => g.group)).toEqual(['Automate', 'Work', 'Insight'])
-    expect(MORE.map((m) => m.label)).toEqual(['Add-ons', 'Files', 'Slack', 'Activity', 'Spend'])
-    // the retired pages are not nav items any more
-    for (const gone of ['Home', 'Team', 'Board', 'Forum', 'Plans', 'Automations', 'Agents', 'Canvas', 'Passport', 'Usage', 'Artifacts', 'Marketplace']) {
+  it('More holds the secondary pages in two groups, nothing that was moved to Settings or merged into a door', () => {
+    expect(moreGroups(all).map((g) => g.group)).toEqual(['Work', 'Insight'])
+    expect(MORE.map((m) => m.label)).toEqual(['Files', 'Slack', 'Activity', 'Spend'])
+    // the retired pages are not nav items any more (Team is Agents, the Board is Tasks, Add-ons is in Workflows)
+    for (const gone of ['Home', 'Team', 'Board', 'Forum', 'Plans', 'Automations', 'Canvas', 'Passport', 'Usage', 'Artifacts', 'Marketplace', 'Add-ons', 'Repositories']) {
       expect(MORE.some((m) => m.label === gone) || PRIMARY.some((d) => d.label === gone)).toBe(false)
     }
   })
@@ -61,32 +61,34 @@ describe('registry', () => {
     expect(goToEntries((k) => k !== 'slack').some((e) => e.label === 'Slack')).toBe(false)
   })
 
-  it('a new user sees 7 rows: nothing pinned, everything in More hidden', () => {
+  it('a new user sees 10 rows: nothing pinned, everything in More hidden', () => {
     expect(MORE.filter((m) => m.defaultVisibility !== 'hidden')).toEqual([])
     expect(pinnedRefs({}, ctx())).toEqual([])
-    // PRIMARY (5) + More + Settings
-    expect(PRIMARY.length + 2).toBe(7)
+    // PRIMARY (8: six in the list, Memory and Keys in the footer) + More + Settings
+    expect(PRIMARY.length + 2).toBe(10)
   })
 })
 
 describe('aliases (old routes keep working)', () => {
   const cases: [ViewState | { name: string }, ViewState | Partial<ViewState>][] = [
-    [{ name: 'agents' }, { name: 'chats', filter: 'live' }],
+    [{ name: 'agents' }, { name: 'agents' }],
+    [{ name: 'tasks' }, { name: 'tasks' }],
+    [{ name: 'projects' }, { name: 'projects' }],
+    [{ name: 'activity' }, { name: 'activity' }],
+    [{ name: 'settings', section: 'repos' }, { name: 'projects' }],
     [{ name: 'keys' }, { name: 'keys' }],
     [{ name: 'cloud' }, { name: 'cloud' }],
     [{ name: 'settings', section: 'keys' }, { name: 'keys' }],
     [{ name: 'settings', section: 'cloud' }, { name: 'cloud' }],
-    [{ name: 'settings', section: 'team' }, { name: 'settings' }],
-    [{ name: 'board' }, { name: 'chats' }],
+    [{ name: 'settings', section: 'team' }, { name: 'agents' }],
+    [{ name: 'board' }, { name: 'tasks' }],
     [{ name: 'home' }, { name: 'chats' }],
     [{ name: 'portfolio' }, { name: 'chats' }],
-    [{ name: 'team' }, { name: 'chats' }],
-    [{ name: 'tasks' }, { name: 'chats' }],
+    [{ name: 'team' }, { name: 'agents' }],
     [{ name: 'forum' }, { name: 'chats' }],
     [{ name: 'plans' }, { name: 'chats' }],
     [{ name: 'schedules', tab: 'routines' }, { name: 'schedules', tab: 'schedules' }],
     [{ name: 'schedules', tab: 'autopilots' }, { name: 'schedules', tab: 'schedules' }],
-    [{ name: 'activity' }, { name: 'canvas' }],
     [{ name: 'files' }, { name: 'artifacts' }],
     [{ name: 'spend' }, { name: 'usage' }],
     [{ name: 'addons' }, { name: 'marketplace' }],
@@ -119,14 +121,22 @@ describe('aliases (old routes keep working)', () => {
 
   it('every view highlights its door (or More item) and has a nav-word title', () => {
     expect(navKeyOf({ name: 'session' })).toBe('chats')
-    expect(navKeyOf({ name: 'agents' })).toBe('chats')
+    expect(navKeyOf({ name: 'agents' })).toBe('agents')
+    expect(navKeyOf({ name: 'agentSeat' })).toBe('agents')
+    expect(navKeyOf({ name: 'tasks' })).toBe('tasks')
+    expect(navKeyOf({ name: 'marketplace' })).toBe('workflows')
+    expect(navKeyOf({ name: 'canvas' })).toBe('activity')
     expect(navKeyOf({ name: 'memory' })).toBe('knowledge')
     expect(navKeyOf({ name: 'editor' })).toBe('workflows')
     expect(navKeyOf({ name: 'schedules' })).toBe('workflows')
     expect(navKeyOf({ name: 'run' })).toBe('activity')
     expect(navKeyOf({ name: 'company' })).toBe('settings')
     for (const k of [...PRIMARY.map((d) => d.key), ...MORE.map((m) => m.key)]) expect(navKeyOf(viewFor(k))).toBe(k)
-    expect(VIEW_TITLES.canvas).toBe('Activity')
+    expect(VIEW_TITLES.activity).toBe('Activity')
+    expect(VIEW_TITLES.canvas).toBe('Runs')
+    expect(VIEW_TITLES.tasks).toBe('Tasks')
+    expect(VIEW_TITLES.agents).toBe('Agents')
+    expect(VIEW_TITLES.projects).toBe('Projects')
     expect(VIEW_TITLES.passport).toBe('Memory')
     expect(VIEW_TITLES.usage).toBe('Spend')
     expect(VIEW_TITLES.artifacts).toBe('Files')
@@ -140,12 +150,16 @@ describe('palette labels match the nav', () => {
     const entries = goToEntries(all)
     expect(entries.filter((e) => 'door' in e.target).map((e) => [e.label, e.kbd])).toEqual(PRIMARY.map((d) => [d.label, d.kbd]))
     expect(entries.filter((e) => 'more' in e.target).map((e) => e.label)).toEqual(MORE.map((m) => m.label))
-    expect(entries.filter((e) => 'settings' in e.target).map((e) => e.label)).toEqual(['Company settings', 'Connections', 'Repositories', 'AI providers', 'Storage', 'Danger zone', 'Notifications'])
+    expect(entries.filter((e) => 'settings' in e.target).map((e) => e.label)).toEqual(['Company settings', 'Connections', 'AI providers', 'Storage', 'Danger zone', 'Notifications'])
   })
 
   it('old names are search keywords, never labels', () => {
     const byLabel = Object.fromEntries(goToEntries(all).map((e) => [e.label, e.keywords]))
-    expect(byLabel.Activity).toContain('canvas')
+    expect(byLabel.Agents).toContain('team')
+    expect(byLabel.Activity).toContain('audit')
+    expect(byLabel.Tasks).toContain('board')
+    expect(byLabel.Projects).toContain('repositories')
+    expect(byLabel.Workflows).toContain('marketplace')
     expect(byLabel.Memory).toContain('passport')
     expect(byLabel.Spend).toContain('usage')
     expect(byLabel.Files).toContain('artifacts')

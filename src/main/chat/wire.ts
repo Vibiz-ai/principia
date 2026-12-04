@@ -43,6 +43,8 @@ export function createChatHub(h: Hive, o: Pick<ChatHubDeps, 'userData' | 'emit' 
       }
     },
     registerPid: (sid, pid) => h.reaper?.register(sid, pid),
+    // CLI-FIRST.md §3.3: a cloud chat's hosted `principia mcp` (and the rest) is that chat's, for its token's peer check
+    adoptPid: (sid, pid) => h.reaper?.adopt?.(sid, pid),
     // an agent's chat is titled "Julia · Code Reviewer" (agentChat.ts): its asks and notices speak as Julia
     speakerOf: (sid) => {
       const s = h.store.getSession(sid)
@@ -80,7 +82,9 @@ export function createChatHub(h: Hive, o: Pick<ChatHubDeps, 'userData' | 'emit' 
       return cur?.status === 'working'
     },
     onTitle: (sid, text) => titleChat(h, sid, text),
-    claudeDir: () => claudeDataDir(o.baseEnv())
+    // §12.2: a business with its own Claude login writes its transcripts in that folder
+    claudeDir: (companyId) => claudeDataDir({ ...o.baseEnv(), ...(companyId ? (h.businessLogins?.envFor(companyId, 'claude') ?? {}) : {}) }),
+    companyOf: (sid) => h.store.getSession(sid)?.companyId ?? null
   })
   // CHAT-UI.md §8: a task this chat filed reports back here when it comes back
   const notes = new ChatTaskNotes({ isSession: (id) => !!h.store.getSession(id), note: (sid, text) => hub.note(sid, text) })

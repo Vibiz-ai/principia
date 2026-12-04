@@ -165,14 +165,14 @@ describe('Pause all agents', () => {
 })
 
 describe('department views', () => {
-  it('enter their company, and land on Chats now that department and agent pages are retired', async () => {
+  it('enter their company, and open the department and agent pages under the Agents door (CLI-FIRST.md §13.6)', async () => {
     m.setState({ settings: flags(true, true) })
     m.openDepartment({ id: 'dep_dev', companyId: 'co_a' })
     await tick()
     expect(m.getState().activeCompanyId).toBe('co_a')
-    expect(m.getState().view).toMatchObject({ name: 'chats' })
+    expect(m.getState().view).toMatchObject({ name: 'department', id: 'dep_dev' })
     m.openAgentSeat({ id: 'agt_1', companyId: 'co_a' })
     await tick()
-    expect(m.getState().view).toMatchObject({ name: 'chats' })
+    expect(m.getState().view).toMatchObject({ name: 'agentSeat', id: 'agt_1' })
   })
 })

@@ -270,7 +270,7 @@ const fs = require('fs')
 const a = spawn('/bin/sleep', ['${LIFE_S}'], { stdio: 'ignore' })                   // same group
 const b = spawn(process.execPath, ['-e', "require('child_process').spawn('/bin/sleep',['${LIFE_S + 1}'],{stdio:'ignore'}); setTimeout(()=>{},${LIFE_S * 1000})"], { stdio: 'ignore', detached: true }) // escapes the group
 b.unref()
-setTimeout(() => fs.writeFileSync(process.argv[1], JSON.stringify({ a: a.pid, b: b.pid })), 300)
+setTimeout(() => { fs.writeFileSync(process.argv[1] + '.tmp', JSON.stringify({ a: a.pid, b: b.pid })); fs.renameSync(process.argv[1] + '.tmp', process.argv[1]) }, 300) // atomic: the test never reads half a file
 setTimeout(() => {}, ${LIFE_S * 1000})
 `
 

@@ -31,6 +31,7 @@
     "playwright.config.ts",
     "e2e/**/*",
     "src/main/**/*",
+    "src/cli/**/*",
     "src/preload/**/*",
     "src/shared/**/*",
     "src/cloud/**/*",
@@ -51,6 +52,7 @@
     "src/renderer/src/lib/slack.ts",
     "src/renderer/src/lib/workflow.ts",
     "src/renderer/src/lib/time.ts",
-    "src/renderer/src/lib/memory.ts"
+    "src/renderer/src/lib/memory.ts",
+    "src/renderer/src/lib/copyLines.ts"
   ]
 }

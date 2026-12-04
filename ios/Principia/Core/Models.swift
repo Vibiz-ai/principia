@@ -80,6 +80,13 @@ struct PhoneAsk: Codable, Hashable, Identifiable, Sendable {
     var text: Bool
     var at: String
     var open: PhoneChatRef?
+    /// an agent's irreversible command waiting for you (CLI-FIRST.md §5): the command and when the card expires
+    var approval: Approval?
+
+    struct Approval: Codable, Hashable, Sendable {
+        var command: String
+        var expiresAt: String?
+    }
 }
 
 struct PhoneTaskNeed: Codable, Hashable, Identifiable, Sendable {

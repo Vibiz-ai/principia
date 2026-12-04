@@ -5,6 +5,7 @@
  */
 import type { AdapterId } from '../../shared/types'
 import type { McpServerSpec } from '../../shared/engine'
+import { codexServerEnv } from '../engine/codexEnv'
 
 export interface McpFile { path: string; content: string }
 export interface McpAttachment { args: string[]; env: Record<string, string>; files: McpFile[] }
@@ -15,9 +16,10 @@ export function attachForum(adapter: AdapterId, server: McpServerSpec, toolNames
   if (adapter === 'codex') {
     const k = `mcp_servers.${server.name}`
     const args = ['-c', `${k}.command=${toml(server.command)}`, '-c', `${k}.args=${JSON.stringify(server.args)}`]
-    for (const [name, value] of Object.entries(server.env)) args.push('-c', `${k}.env.${name}=${toml(value)}`)
+    const e = codexServerEnv(k, server.name, server.env, previous?.env ?? {})
+    args.push(...e.args)
     args.push('-c', `${k}.enabled_tools=${JSON.stringify([...toolNames])}`, '-c', `${k}.default_tools_approval_mode="approve"`)
-    return { args: [...(previous?.args ?? []), ...args], env: previous?.env ?? {}, files: previous?.files ?? [] }
+    return { args: [...(previous?.args ?? []), ...args], env: e.env, files: previous?.files ?? [] }
   }
   if (adapter !== 'claude') return previous
   const spec = { type: 'stdio', command: server.command, args: server.args, env: server.env }

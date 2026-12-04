@@ -12,6 +12,8 @@ enum Route: Sendable, Equatable {
     case sessionContinue(String, sessionId: String)
     case agent(String, agentId: String), agentSend(String, agentId: String)
     case room(String, channelId: String?), roomPost(String)
+    /// approval pushes (CLI-FIRST.md §13.4): this phone's APNs token, and an approval answered from the notification
+    case pushRegister, answerAskById(askId: String)
 
     var method: String {
         switch self {
@@ -51,6 +53,8 @@ enum Route: Sendable, Equatable {
         case .room(let co, let ch):
             return "\(c(co))/room" + (ch.map { "?channelId=\(e($0))" } ?? "")
         case .roomPost(let co): return "\(c(co))/room/post"
+        case .pushRegister: return "/api/push"
+        case .answerAskById(let id): return "/api/asks/\(e(id))/answer"
         }
     }
 }
@@ -251,4 +255,12 @@ final class APIClient: @unchecked Sendable {
     }
     func room(_ co: String, channelId: String?) async throws -> PhoneRoom { try await call(.room(co, channelId: channelId)) }
     func roomPost(_ co: String, channelId: String, text: String) async throws -> PhoneRoomMessage { try await call(.roomPost(co), body: ["channelId": channelId, "text": text]) }
+    /// this phone's APNs token for approval pushes (nil turns them off); the Mac keeps it with this device only
+    func pushRegister(token: String?, environment: String) async throws {
+        try await send(.pushRegister, body: ["token": token ?? NSNull(), "environment": environment])
+    }
+    /// Approve / Deny from an approval push: the push carries the ask id only, the Mac finds its business
+    func answerAskById(_ askId: String, optionId: String) async throws {
+        try await send(.answerAskById(askId: askId), body: ["optionId": optionId])
+    }
 }

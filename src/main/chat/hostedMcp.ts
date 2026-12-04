@@ -155,6 +155,8 @@ export interface HostedMcpDeps {
   /** the session's own environment (a local chat's servers inherit it) */
   env: Record<string, string>
   spawn?: McpSpawn
+  /** a server process started for this chat (the reaper adopts it: its session token works from it, it dies with it) */
+  onSpawn?(pid: number): void
   log?: { warn(m: string, d?: Record<string, unknown>): void }
   timeoutMs?: number
   setTimer?: (fn: () => void, ms: number) => unknown
@@ -186,6 +188,8 @@ export class HostedMcp {
     let r = this.running.get(server)
     if (!r || r.dead) {
       const child = (this.d.spawn ?? defaultSpawn)(spec.command, spec.args, { env: { ...this.d.env, ...(spec.env ?? {}) } })
+      const pid = (child as { pid?: number }).pid
+      if (typeof pid === 'number' && pid > 0) this.d.onSpawn?.(pid)
       r = new Running(child, server, this.d.log)
       this.running.set(server, r)
     }
