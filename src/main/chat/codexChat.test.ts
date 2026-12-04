@@ -420,3 +420,17 @@ describe('codex slash commands', () => {
     expect([isCodexUsage('/usage'), isCodexUsage(' /status '), isCodexUsage('/usage now'), isCodexUsage('usage')]).toEqual([true, true, false, false])
   })
 })
+
+describe('a Codex session reopened from Search', () => {
+  it('the terminal pane runs `codex resume <id>`; the chat spec skips those words', () => {
+    const profile = { id: 'p', name: 'Codex', adapter: 'codex', model: null, extraArgs: [], secretNames: [], useApiKeyAuth: false } as never
+    const inv = codexAdapter.interactive({ profile, artifactsDir: '/a/', resumeId: '01a169ab-7ae7-7503-9c0e-132fe07c722f', memoryBrief: 'Brief.', initialPrompt: 'hi', bypass: false } as never)
+    expect(inv.args.slice(0, 3)).toEqual(['resume', '01a169ab-7ae7-7503-9c0e-132fe07c722f', '--no-alt-screen'])
+    expect(inv.args).not.toContain('hi')
+    expect(inv.agentSessionId).toBe('01a169ab-7ae7-7503-9c0e-132fe07c722f')
+    expect(codexServerSpec(inv.args)).toMatchObject({ prompt: null, developerInstructions: 'Brief.' })
+    const fresh = codexAdapter.interactive({ profile, artifactsDir: '/a/', resumeId: null, bypass: false } as never)
+    expect(fresh.args[0]).toBe('--no-alt-screen')
+    expect(fresh.agentSessionId).toBeNull()
+  })
+})

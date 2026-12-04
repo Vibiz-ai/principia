@@ -52,11 +52,11 @@ export function useClaudeHistory(query: HistoryListQuery, enabled = true): Histo
 }
 
 /** "Resume in Principia": a normal Principia pane running `claude --resume <id>` in the transcript's folder. */
-export async function resumeHistory(id: string): Promise<Session | undefined> {
+export async function resumeHistory(id: string, engine?: 'claude' | 'codex'): Promise<Session | undefined> {
   const { cols, rows } = getState().lastTermSize
   try {
     const companyId = scopeCompanyId()
-    const sess = await hive.history.resume({ id, cols, rows, ...(companyId ? { companyId } : {}) })
+    const sess = await hive.history.resume({ id, cols, rows, ...(engine === 'codex' ? { engine } : {}), ...(companyId ? { companyId } : {}) })
     await refreshSessions().catch(() => undefined)
     focusSession(sess.id)
     toast('Resumed in Principia')

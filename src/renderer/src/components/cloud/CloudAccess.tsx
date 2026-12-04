@@ -12,7 +12,7 @@ import { ensureCloud, useCloud } from '../../state/cloud'
 import { AccountsCard } from './Accounts'
 import { Tess } from './bits'
 
-const NOT_LINKED: CloudAccountsView = { linked: false, github: null, inCloud: [], cloudKeys: [] }
+const NOT_LINKED: CloudAccountsView = { linked: false, github: null, inCloud: [], cloudKeys: [], vibiz: null }
 
 /** The cloud's GitHub account and shared keys, refreshed when keys, settings or the cloud link change. */
 export function useCloudAccounts(): { view: CloudAccountsView; refresh: () => void; set: (v: CloudAccountsView) => void } {
@@ -31,21 +31,92 @@ export function KeysAccounts({ view, set }: { view: CloudAccountsView; set: (v: 
   const [paste, setPaste] = useState<{ adapter: CloudAdapter; kind: ProviderCredentialKind } | null>(null)
   if (!view.linked)
     return (
-      <div className="keys-note keys-note--where">
-        Agents on this Mac use your own Claude, Codex and GitHub sign-ins. To give agents in the cloud the same accounts, sign in once from{' '}
-        <button type="button" className="link-btn" onClick={() => void navigate({ name: 'cloud' })}>
-          Cloud
-        </button>
-        .
-      </div>
+      <>
+        <div className="keys-note keys-note--where">
+          Agents on this Mac use your own Claude, Codex and GitHub sign-ins. To give agents in the cloud the same accounts, sign in once from{' '}
+          <button type="button" className="link-btn" onClick={() => void navigate({ name: 'cloud' })}>
+            Cloud
+          </button>
+          .
+        </div>
+        <div className="keys-accounts cl-view">
+          <section className="cl-card">
+            <div className="cl-ctitle">Tools</div>
+            <VibizRow view={view} set={set} />
+          </section>
+        </div>
+      </>
     )
   return (
     <div className="keys-accounts cl-view">
       <AccountsCard paste={paste} setPaste={setPaste} />
       <section className="cl-card">
         <div className="cl-ctitle">Tools</div>
+        <VibizRow view={view} set={set} />
         <GithubRow view={view} set={set} />
       </section>
+    </div>
+  )
+}
+
+/** thelastapi: one browser sign-in; the key becomes the Shared key VIBIZ_API_KEY for every company, here and in the cloud. */
+function VibizRow({ view, set }: { view: CloudAccountsView; set: (v: CloudAccountsView) => void }): ReactElement {
+  const [busy, setBusy] = useState(false)
+  const v = view.vibiz
+  const connect = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      toast('Opening thelastapi in your browser: click Authorize.')
+      set(await hive.cloud.vibizConnect())
+      toast(view.linked ? 'thelastapi is connected for every company, on this Mac and in your cloud.' : 'thelastapi is connected for every company. It goes to your cloud when you connect one.')
+    } catch (e) {
+      toast(errorMessage(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const more = async (): Promise<void> => {
+    const id = await nativeMenu([{ id: 'remove', label: 'Disconnect', enabled: !!v }])
+    if (id !== 'remove') return
+    const ok = await confirmNative({
+      message: 'Disconnect thelastapi?',
+      detail: 'VIBIZ_API_KEY is deleted from this Mac and your cloud. Agents can no longer use thelastapi until you connect again. To revoke the key itself, delete it on thelastapi.',
+      confirmLabel: 'Disconnect',
+      destructive: true
+    }).catch(() => false)
+    if (!ok) return
+    setBusy(true)
+    try {
+      set(await hive.cloud.vibizRemove())
+      toast('thelastapi disconnected.')
+    } catch (e) {
+      toast(errorMessage(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const where = v ? (v.inCloud && view.linked ? 'every company, on this Mac and in the cloud' : 'every company on this Mac') : null
+  return (
+    <div className="cl-acct-wrap">
+      <div className="cl-acct">
+        <span className="cl-ghmark" aria-hidden>
+          TA
+        </span>
+        <div className="cl-ai">
+          <b>thelastapi</b>
+          <span>{v ? `${v.account ?? 'Connected'} · ${where}` : 'Hosting, databases, email, payments and AI for your agents (the vibiz CLI)'}</span>
+        </div>
+        <span className={`cl-st ${v ? '' : 'cl-st--dim'}`}>
+          <Tess kind={v ? 'ok' : 'q'} />
+          {busy && !v ? 'Waiting for the browser…' : v ? 'Connected' : 'Not connected'}
+        </span>
+        <Button size="sm" variant={v ? 'secondary' : 'primary'} disabled={busy} onClick={() => void connect()}>
+          {v ? 'Reconnect' : 'Connect'}
+        </Button>
+        <button type="button" className="cl-more" aria-label="More for thelastapi" onClick={() => void more()}>
+          ⋯
+        </button>
+      </div>
     </div>
   )
 }

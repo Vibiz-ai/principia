@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { SessionHit, SessionSearchResult } from '../../shared/authoring'
 import { typedPromptText } from './index'
+import { codexCwd, codexFiles, codexLineText } from './codex'
 
 export type { SessionHit, SessionSearchResult }
 
@@ -24,11 +25,20 @@ interface Found {
   id: string
   mtimeMs: number
   size: number
+  /** absent = claude */
+  engine?: 'claude' | 'codex'
 }
 
-/** Transcript files under the roots, newest first (projects/<folder>/<id>.jsonl; lstat, no symlinks). */
-export function transcriptFiles(roots: string[]): Found[] {
+/** Claude's name for a project folder under projects/: every character that is not a letter or digit becomes '-'. */
+export const claudeDirName = (folder: string): string => folder.replace(/\/+$/, '').replace(/[^a-zA-Z0-9]/g, '-')
+
+/**
+ * Transcript files under the roots, newest first (projects/<folder>/<id>.jsonl; lstat, no symlinks). `folders`: only
+ * the project dirs Claude named after one of them or a folder inside one (a loose match; searchFile checks the cwd).
+ */
+export function transcriptFiles(roots: string[], folders?: readonly string[]): Found[] {
   const out: Found[] = []
+  const names = folders?.map(claudeDirName).filter(Boolean)
   for (const root of roots) {
     let dirs: fs.Dirent[] = []
     try {
@@ -38,6 +48,7 @@ export function transcriptFiles(roots: string[]): Found[] {
     }
     for (const d of dirs) {
       if (!d.isDirectory()) continue
+      if (names && !names.some((n) => d.name === n || d.name.startsWith(n + '-'))) continue
       const dir = path.join(root, d.name)
       let files: fs.Dirent[] = []
       try {
@@ -91,8 +102,20 @@ const matches = (text: string, words: string[]): boolean => {
   return words.every((w) => low.includes(w))
 }
 
-/** One file: its first prompt (title), cwd, and the newest matching message. */
-export function searchFile(f: Found, words: string[]): SessionHit | null {
+/** True when `cwd` is one of `folders` or inside one (path-prefix on a separator). */
+export function underAny(cwd: string | null, folders: readonly string[]): boolean {
+  if (!cwd) return false
+  const c = cwd.replace(/\/+$/, '')
+  return folders.some((f) => {
+    const d = f.replace(/\/+$/, '')
+    return !!d && (c === d || c.startsWith(d + '/'))
+  })
+}
+
+/** One file: its first prompt (title), cwd, and the newest matching message. `folders`: only sessions run there. */
+export function searchFile(f: Found, words: string[], folders?: readonly string[]): SessionHit | null {
+  const codex = f.engine === 'codex'
+  const textOf = codex ? codexLineText : lineText
   if (f.size > MAX_FILE) return null
   let raw: string
   try {
@@ -116,8 +139,9 @@ export function searchFile(f: Found, words: string[]): SessionHit | null {
     } catch {
       continue
     }
-    if (!cwd && typeof rec.cwd === 'string') cwd = rec.cwd
-    const t = lineText(rec)
+    if (!cwd) cwd = codex ? codexCwd(rec) : typeof rec.cwd === 'string' ? rec.cwd : null
+    if (cwd && folders && !underAny(cwd, folders)) return null
+    const t = textOf(rec)
     if (!t) continue
     if (!title && t.role === 'you') title = t.text.slice(0, 120)
     if (hasWord && matches(t.text, words)) {
@@ -125,8 +149,8 @@ export function searchFile(f: Found, words: string[]): SessionHit | null {
       best = t
     }
   }
-  if (!best) return null
-  return { id: f.id, title: title ?? 'Claude session', cwd, at: new Date(f.mtimeMs).toISOString(), role: best.role, snippet: snippetAround(best.text, words), matches: count }
+  if (!best || (folders && !underAny(cwd, folders))) return null
+  return { id: f.id, engine: codex ? 'codex' : 'claude', title: title ?? (codex ? 'Codex session' : 'Claude session'), cwd, at: new Date(f.mtimeMs).toISOString(), role: best.role, snippet: snippetAround(best.text, words), matches: count }
 }
 
 /** Files that contain the first word, by ripgrep (null when there is no rg or it failed). */
@@ -140,13 +164,27 @@ function rgFiles(roots: string[], word: string, rg: string): Promise<Set<string>
   })
 }
 
-export async function searchSessions(o: { roots: string[]; query: string; limit?: number; rg?: string | null; budgetMs?: number }): Promise<SessionSearchResult> {
+export async function searchSessions(o: {
+  roots: string[]
+  /** Codex session roots (codex.ts); searched together with Claude's */
+  codexRoots?: string[]
+  query: string
+  limit?: number
+  rg?: string | null
+  budgetMs?: number
+  /** only sessions whose folder is one of these or inside one (a business's projects) */
+  folders?: string[]
+}): Promise<SessionSearchResult> {
   const words = o.query.toLowerCase().split(/\s+/).map((w) => w.trim()).filter((w) => w.length >= 2).slice(0, 6)
   if (!words.length) return { hits: [], scanned: 0, truncated: false }
   const limit = Math.min(o.limit ?? 30, 100)
-  let files = transcriptFiles(o.roots)
+  const cx = o.codexRoots ?? []
+  let files: Found[] = [...transcriptFiles(o.roots, o.folders), ...codexFiles(cx).map((f) => ({ ...f, engine: 'codex' as const }))].sort((a, b) => b.mtimeMs - a.mtimeMs)
+  if (o.folders && !o.folders.length) return { hits: [], scanned: 0, truncated: false }
   let truncated = false
-  const pre = o.rg ? await rgFiles(o.roots, words.sort((a, b) => b.length - a.length)[0]!, o.rg) : null
+  // scoped: ripgrep reads only this business's project dirs (Claude history can be many GB)
+  const all = o.folders ? [...new Set(files.filter((f) => f.engine !== 'codex').map((f) => path.dirname(f.file))), ...cx] : [...o.roots, ...cx]
+  const pre = o.rg && all.length ? await rgFiles(all, [...words].sort((a, b) => b.length - a.length)[0]!, o.rg) : null
   if (pre) files = files.filter((f) => pre.has(f.file))
   const started = Date.now()
   const hits: SessionHit[] = []
@@ -157,7 +195,7 @@ export async function searchSessions(o: { roots: string[]; query: string; limit?
       break
     }
     scanned++
-    const h = searchFile(f, words)
+    const h = searchFile(f, words, o.folders)
     if (h) hits.push(h)
     if (hits.length >= limit) {
       truncated = truncated || scanned < files.length

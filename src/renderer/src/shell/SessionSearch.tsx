@@ -18,7 +18,7 @@ export const SESSION_SEARCH_EVENT = 'principia:sessionSearch'
 export const openSessionSearch = (): void => void window.dispatchEvent(new Event(SESSION_SEARCH_EVENT))
 
 /** Bold every word of the query in the snippet. */
-function Marked({ text, words }: { text: string; words: string[] }): ReactElement {
+export function Marked({ text, words }: { text: string; words: string[] }): ReactElement {
   if (!words.length) return <>{text}</>
   const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi')
   return (
@@ -31,7 +31,7 @@ function Marked({ text, words }: { text: string; words: string[] }): ReactElemen
 export function openHit(h: SessionHit): void {
   const live = getState().sessions.find((s) => s.agentSessionId === h.id && s.status === 'running')
   if (live) focusSession(live.id)
-  else void resumeHistory(h.id)
+  else void resumeHistory(h.id, h.engine)
 }
 
 export function SessionSearch(): ReactElement | null {
@@ -118,7 +118,7 @@ export function SessionSearch(): ReactElement | null {
       <div className="palette sess-search" role="dialog" aria-label="Search your sessions">
         <div className="palette__input">
           <Icon name="search" size={16} />
-          <input ref={input} value={q} placeholder="Search everything you and Claude said…" spellCheck={false} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} aria-label="Search your sessions" />
+          <input ref={input} value={q} placeholder="Search everything you, Claude and Codex said…" spellCheck={false} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} aria-label="Search your sessions" />
           {state.busy && <span className="sess-search__busy">Searching…</span>}
         </div>
         <div className="palette__list sess-search__list">
@@ -139,7 +139,7 @@ export function SessionSearch(): ReactElement | null {
                   </span>
                 </span>
                 <span className="sess-hit__snip">
-                  <span className="sess-hit__who">{h.role === 'you' ? 'You' : 'Claude'}</span>
+                  <span className="sess-hit__who">{h.role === 'you' ? 'You' : h.engine === 'codex' ? 'Codex' : 'Claude'}</span>
                   <Marked text={h.snippet} words={words} />
                   {h.matches > 1 && <span className="sess-hit__more"> +{h.matches - 1}</span>}
                 </span>

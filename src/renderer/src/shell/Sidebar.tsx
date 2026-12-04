@@ -1,7 +1,7 @@
 /**
  * Five doors (design.md §2-3, pm-review step 1). One fixed order, the same in every mode:
  * CompanyHeader → New conversation (⌥⌘N, CHAT-UI.md §7) → Search or ask (⌘K) → Home · Team · Board · Chats ·
- * Chats, Workflows, Memory, Keys, Cloud (⌘1-⌘5) → More (popover with pins) → RECENT (your last five conversations, who is in each) → LIVE
+ * Chats, Workflows, Memory, Keys, Cloud (⌘1-⌘5) → More (popover with pins) → CHATS (your open chats, newest first, the same rows as Chats) → LIVE
  * (working agents, two lines, up to 4, each opens that exact chat; an agent answering in a conversation opens the
  * conversation) → REPOSITORIES + (only where there is no team: Personal, a code workspace; with a team a repository is
  * "Claude in <repository>" in New conversation's To:) → PINNED (the user's own, per company in settings.sidebarNav)
@@ -72,8 +72,8 @@ import { CompanyHeader } from './CompanyHeader'
 import { CUSTOMIZE_EVENT, CustomizeSidebarSheet, openCustomizeSidebar } from './CustomizeSidebar'
 import { useCloudBadge } from '../state/cloud'
 import { nativeMenu } from '../lib/hive'
-import { ChatsSidebar } from '../components/chats/ChatsSidebar'
-import { openConversation, RecentConversations } from '../components/conversations/ConversationKit'
+import { ChatsSidebar, MenuChats } from '../components/chats/ChatsSidebar'
+import { openConversation } from '../components/conversations/ConversationKit'
 import { useConversations, useTaskChannels } from '../state/conversations'
 import { groupLive, workersLine, type LiveEntry } from '../lib/convWork'
 import { conversationOfRunTitle } from '../lib/conversations'
@@ -179,7 +179,11 @@ export function Sidebar(): React.JSX.Element {
   // the next navigation (pressing Chats again shows the list again)
   const [chatsBack, setChatsBack] = useState(false)
   const [backed, setBacked] = useState(false)
-  useEffect(() => setChatsBack(false), [view])
+  const stayMenu = useRef(false)
+  useEffect(() => {
+    setChatsBack(stayMenu.current)
+    stayMenu.current = false
+  }, [view])
   const chatsList = view.name === 'chats' && !chatsBack
   const navEl = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -235,7 +239,9 @@ export function Sidebar(): React.JSX.Element {
   const company = active !== 'all' ? active : null
   const convs = useConversations(company && departments ? company : null)
   // PROJECTS: the folders your agents work in, each with its sessions; the one you are in is a card
-  const showRepos = mode !== 'all' && repos.length > 0
+  // a business is one project almost always: its folder is a setting then, not a list to pick from again. The section
+  // shows only with two or more (or, in the flat one-company sidebar, any) projects; ⌘O still adds one.
+  const showRepos = mode === 'flat' ? repos.length > 0 : mode !== 'all' && repos.length > 1
 
   // ---------- pins and More (settings.sidebarNav, per company) ----------
   const prefs = prefsFor(navPrefs, active, multi)
@@ -661,17 +667,13 @@ export function Sidebar(): React.JSX.Element {
           void nativeMenu([{ id: 'customize', label: 'Customize Sidebar…' }]).then((id) => id === 'customize' && openCustomizeSidebar())
         }}
       >
-        {company && convs.length > 0 && (
-          <section className="side-sec" aria-label="Recent">
-            <div className="sidebar__section">
-              <span>Recent</span>
-            </div>
-            <RecentConversations companyId={company} compact limit={5} selected={view.name === 'chats' && view.chat?.startsWith('conv:') ? view.chat.slice(5) : null} onOpen={openConversation} />
-            <button type="button" className="cx-side-all" onClick={() => void navigate({ name: 'chats', filter: 'all' })}>
-              All chats →
-            </button>
-          </section>
-        )}
+        <MenuChats
+          onOpen={(key) => {
+            // opened from the menu: the menu stays (the Chats door still switches to the full list)
+            stayMenu.current = true
+            void navigate({ name: 'chats', filter: 'all', chat: key })
+          }}
+        />
         {working.length > 0 && (
           <section className="side-sec" aria-label="Live">
             <div className="sidebar__section">

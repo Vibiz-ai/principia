@@ -169,6 +169,8 @@ export function registerCloudHandlers(h: Hive, cloud: CloudWiring = h.cloud): vo
   handle('cloud:githubRemove', () => accounts.removeGithub())
   handle('cloud:keyCloud', ({ name, on }) => accounts.setKey(name, on))
   handle('cloud:keysSync', () => accounts.sync())
+  handle('cloud:vibizConnect', () => accounts.connectVibiz())
+  handle('cloud:vibizRemove', () => accounts.removeVibiz())
 
   // docs/MACHINES.md: make the cloud from here
   const machines = () => {

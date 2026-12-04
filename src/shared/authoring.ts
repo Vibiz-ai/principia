@@ -974,8 +974,10 @@ export const AUTHOR_SESSION_HINT =
 
 /** The sidebar's Search: a word or phrase inside your Claude sessions (main/history/search.ts). */
 export interface SessionHit {
-  /** the Claude session id (resume with history:resume) */
+  /** the Claude or Codex session id (resume with history:resume) */
   id: string
+  /** which CLI wrote it; absent = claude */
+  engine?: 'claude' | 'codex'
   title: string
   cwd: string | null
   at: string

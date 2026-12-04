@@ -49,7 +49,9 @@ export function codexServerSpec(interactive: readonly string[]): CodexServerSpec
   const addDirs: string[] = []
   let developerInstructions: string | null = null
   let prompt: string | null = null
-  for (let i = 0; i < interactive.length; i++) {
+  // a terminal resume (`codex resume <id> …`): the chat resumes its thread by id instead (CodexChatDeps.resumeId)
+  const start = interactive[0] === 'resume' && interactive[1] && !interactive[1].startsWith('-') ? 2 : 0
+  for (let i = start; i < interactive.length; i++) {
     const a = interactive[i]!
     const next = interactive[i + 1]
     if (a === '-c' || a === '--config') {

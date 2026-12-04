@@ -47,3 +47,61 @@ describe('search inside Claude sessions', () => {
     expect(s.length).toBeLessThan(170)
   })
 })
+
+describe('search inside Codex sessions, and only in a business folder', () => {
+  const ID = '01a169ab-7ae7-7503-9c0e-132fe07c722f'
+  function codexRoot(cwd: string): string {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pcodex-'))
+    const dir = path.join(root, '2026', '10', '23')
+    fs.mkdirSync(dir, { recursive: true })
+    const msg = (role: string, type: string, text: string) => line({ type: 'response_item', payload: { type: 'message', role, content: [{ type, text }] } })
+    fs.writeFileSync(
+      path.join(dir, `rollout-2026-10-23T18-50-09-${ID}.jsonl`),
+      [
+        line({ type: 'session_meta', payload: { id: ID, cwd, base_instructions: { text: 'invoice webhook rules' } } }),
+        msg('user', 'input_text', `<environment_context>\n<cwd>${cwd}</cwd> invoice webhook</environment_context>`),
+        msg('user', 'input_text', 'Make the invoice page'),
+        msg('assistant', 'output_text', 'The invoice webhook now retries three times.')
+      ].join('\n') + '\n'
+    )
+    return root
+  }
+
+  it('finds Codex answers, skips its own wrappers, and filters by folder', async () => {
+    const { underAny } = await import('./search')
+    const cx = codexRoot('/Users/me/Projects/billing/api')
+    const claudeRoot = roots()
+    const r = await searchSessions({ roots: [claudeRoot], codexRoots: [cx], query: 'invoice webhook', rg: null })
+    expect(r.hits).toHaveLength(1)
+    expect(r.hits[0]).toMatchObject({ id: ID, engine: 'codex', title: 'Make the invoice page', role: 'claude', cwd: '/Users/me/Projects/billing/api', matches: 1 })
+    // scoped to a business: only sessions run in its folders
+    expect((await searchSessions({ roots: [claudeRoot], codexRoots: [cx], query: 'invoice', rg: null, folders: ['/Users/me/Projects/billing'] })).hits.map((h) => h.id)).toEqual([ID])
+    expect((await searchSessions({ roots: [claudeRoot], codexRoots: [cx], query: 'invoice', rg: null, folders: ['/Users/me/Projects/bill'] })).hits).toEqual([])
+    expect((await searchSessions({ roots: [claudeRoot], codexRoots: [cx], query: 'stripe webhook', rg: null, folders: ['/Users/me/Projects/shop'] })).hits.map((h) => h.engine)).toEqual(['claude', 'claude'])
+    expect((await searchSessions({ roots: [claudeRoot], codexRoots: [cx], query: 'stripe', rg: null, folders: [] })).hits).toEqual([])
+    expect(underAny('/a/b', ['/a/'])).toBe(true)
+    expect(underAny('/ab', ['/a'])).toBe(false)
+  })
+
+  it('finds one Codex session by id with its folder (Resume)', async () => {
+    const { findCodexSession } = await import('./codex')
+    const cx = codexRoot('/Users/me/Projects/billing')
+    expect(findCodexSession([cx], ID.toUpperCase())).toMatchObject({ cwd: '/Users/me/Projects/billing' })
+    expect(findCodexSession([cx], '01a169ab-0000-0000-0000-000000000000')).toBeNull()
+  })
+})
+
+describe('scoped search reads only that business', () => {
+  it('maps a folder to Claude project dir names and skips Principia preambles in Codex', async () => {
+    const { claudeDirName, transcriptFiles } = await import('./search')
+    const { codexLineText } = await import('./codex')
+    expect(claudeDirName('/Users/me/Projects/shop.io/')).toBe('-Users-me-Projects-shop-io')
+    const root = roots()
+    expect(transcriptFiles([root], ['/Users/me/Projects/shop'])).toHaveLength(3)
+    expect(transcriptFiles([root], ['/Users/me/Projects/sho'])).toHaveLength(0)
+    expect(transcriptFiles([root], ['/Users/me'])).toHaveLength(3)
+    const msg = (text: string) => ({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } })
+    expect(codexLineText(msg('Save files you create for the user (images) in $ARTIFACTS_DIR (/a).\nKeys…\n\nFind the PR links'))).toEqual({ role: 'you', text: 'Find the PR links' })
+    expect(codexLineText(msg('Save files you create for the user (images) in $ARTIFACTS_DIR (/a).'))).toBeNull()
+  })
+})

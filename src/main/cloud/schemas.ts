@@ -58,6 +58,8 @@ export const CLOUD_REQUEST_SCHEMAS = {
   'cloud:githubRemove': none,
   'cloud:keyCloud': z.object({ name: z.string().regex(/^[A-Z_][A-Z0-9_]*$/, 'Key names look like ENV_NAMES').max(128), on: z.boolean() }).strict(),
   'cloud:keysSync': none,
+  'cloud:vibizConnect': none,
+  'cloud:vibizRemove': none,
   // docs/MACHINES.md
   'cloud:machine': none,
   'cloud:machineOptions': z.object({ provider: z.enum(['hetzner', 'digitalocean']), token: z.string().trim().min(1, 'Paste an API token').max(400) }).strict(),

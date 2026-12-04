@@ -3,6 +3,7 @@
  * history:* (read-only Claude history + Resume in Hive). Every channel answers even when its service is missing.
  */
 import fs from 'node:fs'
+import path from 'node:path'
 import type { AuthorDraft } from '../../shared/authoring'
 import { PERSONAL_COMPANY_ID } from '../../shared/company'
 import { HiveError } from '../../shared/errors'
@@ -12,10 +13,21 @@ import { emit, handle } from '../ipc'
 import { readTranscript } from '../history/transcript'
 import { historyRoots } from '../history'
 import { searchSessions } from '../history/search'
+import { codexRoots, findCodexSession } from '../history/codex'
 import { which } from '../engine/util'
 import { baseChildEnv } from '../loginEnv'
 
 export function registerAuthorHandlers(h: Hive): void {
+  /** A business's folders: its projects and its own folder (workspace, Passport); sessions there belong to it. */
+  const companyFolders = (companyId: string): string[] => {
+    const own = h.store.listRepos().filter((r) => (r.companyId ?? PERSONAL_COMPANY_ID) === companyId).map((r) => r.path)
+    try {
+      own.push(path.dirname(h.company.workspaceDir(companyId)))
+    } catch {
+      /* unknown company: its projects only */
+    }
+    return own
+  }
   const broker = () => {
     if (!h.author) throw new HiveError('internal', 'Authoring is not available')
     return h.author
@@ -77,12 +89,39 @@ export function registerAuthorHandlers(h: Hive): void {
     if (!s || !h.history.isInsideRoot(s.path) || !fs.existsSync(s.path)) throw new HiveError('not_found', 'Conversation not found')
     return readTranscript(s, (t) => h.vault.redact(t))
   })
-  handle('history:search', ({ query, limit }) => {
+  handle('history:search', ({ query, limit, companyId }) => {
     if (h.settings().claudeHistory === false) return { hits: [], scanned: 0, truncated: false }
     const env = baseChildEnv()
-    return searchSessions({ roots: historyRoots({ ...env, HIVE_CLAUDE_DIRS: process.env.HIVE_CLAUDE_DIRS }), query, limit, rg: which('rg', env.PATH) })
+    return searchSessions({
+      roots: historyRoots({ ...env, HIVE_CLAUDE_DIRS: process.env.HIVE_CLAUDE_DIRS }),
+      codexRoots: codexRoots({ ...env, HIVE_CODEX_DIRS: process.env.HIVE_CODEX_DIRS }),
+      query,
+      limit,
+      rg: which('rg', env.PATH),
+      ...(companyId ? { folders: companyFolders(companyId) } : {})
+    })
   })
-  handle('history:resume', ({ id, profileId, cols, rows, companyId }) => {
+  handle('history:resume', ({ id, engine, profileId, cols, rows, companyId }) => {
+    if (engine === 'codex') {
+      // a Codex session (codex.ts): `codex resume <id>` in its own folder
+      if (h.settings().claudeHistory === false) throw new HiveError('not_found', 'Session history is off')
+      const env = baseChildEnv()
+      const found = findCodexSession(codexRoots({ ...env, HIVE_CODEX_DIRS: process.env.HIVE_CODEX_DIRS }), id)
+      if (!found) throw new HiveError('not_found', 'Conversation not found')
+      if (!found.cwd || !fs.existsSync(found.cwd) || !fs.statSync(found.cwd).isDirectory()) throw new HiveError('not_found', 'Folder no longer exists')
+      const repo = h.store.getRepoByPath(found.cwd)
+      const session = h.sessions.create({
+        adapter: 'codex',
+        repoId: repo?.id,
+        cwd: repo ? undefined : found.cwd,
+        ...(!repo && companyId ? { companyId } : {}),
+        cols,
+        rows,
+        resumeAgentSessionId: id
+      })
+      h.statusChanged()
+      return session
+    }
     if (!h.history || h.settings().claudeHistory === false) throw new HiveError('not_found', 'Claude history is off')
     const s = h.history.byId(id)
     if (!s) throw new HiveError('not_found', 'Conversation not found')

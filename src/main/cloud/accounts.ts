@@ -13,6 +13,7 @@ import { isGithubToken, type CloudAccounts, type CloudAccountsView } from '../..
 export type { CloudAccountsView }
 import { HiveError } from '../../shared/errors'
 import type { CloudClient } from './client'
+import { VIBIZ_KEY_NAME, type VibizLoginResult } from './vibizLogin'
 
 export interface CloudAccountsDeps {
   /** CloudLink.call: runs `f` with the paired client (throws when this Mac is not connected) */
@@ -23,13 +24,19 @@ export interface CloudAccountsDeps {
   /** Shared keys only (the vault's `secrets` table): names, and one value on demand */
   sharedKeyNames(): string[]
   revealShared(name: string): string
+  /** the vault: save / delete a Shared key (label shows on the Keys page) */
+  setShared?(name: string, value: string, label: string): void
+  removeShared?(name: string): void
+  sharedLabel?(name: string): string | null
+  /** thelastapi's browser login (vibizLogin.ts) */
+  vibizLogin?(): Promise<VibizLoginResult>
   /** settings.cloudKeys */
   cloudKeys(): string[]
   setCloudKeys(names: string[]): void
   log?: { warn(m: string, meta?: Record<string, unknown>): void }
 }
 
-const EMPTY: Omit<CloudAccountsView, 'cloudKeys'> = { linked: false, github: null, inCloud: [] }
+const EMPTY: Omit<CloudAccountsView, 'cloudKeys' | 'vibiz'> = { linked: false, github: null, inCloud: [] }
 
 export class CloudAccountsSync {
   private running: Promise<CloudAccountsView> | null = null
@@ -38,9 +45,41 @@ export class CloudAccountsSync {
   constructor(private d: CloudAccountsDeps) {}
 
   async view(): Promise<CloudAccountsView> {
-    if (!this.d.linked()) return { ...EMPTY, cloudKeys: this.d.cloudKeys() }
+    if (!this.d.linked()) return this.local()
     const a = await this.d.call((c) => c.call<CloudAccounts>('accounts'))
-    return { linked: true, github: a.github, inCloud: a.secrets.map((s) => s.name), cloudKeys: this.d.cloudKeys() }
+    return { linked: true, github: a.github, inCloud: a.secrets.map((s) => s.name), cloudKeys: this.d.cloudKeys(), vibiz: this.vibiz() }
+  }
+
+  /** What this Mac knows without the cloud. */
+  private local(): CloudAccountsView {
+    return { ...EMPTY, cloudKeys: this.d.cloudKeys(), vibiz: this.vibiz() }
+  }
+
+  /** thelastapi: connected when the Shared key VIBIZ_API_KEY exists; its label carries the account name. */
+  private vibiz(): CloudAccountsView['vibiz'] {
+    if (!this.d.sharedKeyNames().includes(VIBIZ_KEY_NAME)) return null
+    const label = this.d.sharedLabel?.(VIBIZ_KEY_NAME) ?? null
+    const account = label?.startsWith('thelastapi · ') ? label.slice('thelastapi · '.length) : null
+    return { account, inCloud: this.d.cloudKeys().includes(VIBIZ_KEY_NAME) }
+  }
+
+  /**
+   * Connect thelastapi: the browser login, then the key becomes the Shared key VIBIZ_API_KEY (every company's agents on
+   * this Mac get it) and is marked for the cloud (every cloud run gets it). Works before a cloud exists: the key is
+   * marked now and goes up when this Mac connects one.
+   */
+  async connectVibiz(): Promise<CloudAccountsView> {
+    if (!this.d.vibizLogin || !this.d.setShared) throw new HiveError('not_implemented', 'Connecting thelastapi is not available here.')
+    const r = await this.d.vibizLogin()
+    this.d.setShared(VIBIZ_KEY_NAME, r.apiKey, `thelastapi · ${r.account ?? 'your account'}${r.limited ? ' (limited)' : ''}`)
+    return this.setKey(VIBIZ_KEY_NAME, true)
+  }
+
+  /** Disconnect thelastapi: off the cloud, then out of the vault. The key itself is revoked on thelastapi's site. */
+  async removeVibiz(): Promise<CloudAccountsView> {
+    if (this.d.cloudKeys().includes(VIBIZ_KEY_NAME)) await this.setKey(VIBIZ_KEY_NAME, false)
+    if (this.d.sharedKeyNames().includes(VIBIZ_KEY_NAME)) this.d.removeShared?.(VIBIZ_KEY_NAME)
+    return this.view()
   }
 
   /** GitHub from this Mac's gh sign-in, or a pasted token. */
@@ -71,7 +110,7 @@ export class CloudAccountsSync {
     const cur = this.d.cloudKeys()
     const next = on ? [...new Set([...cur, name])].sort() : cur.filter((n) => n !== name)
     this.d.setCloudKeys(next)
-    if (!this.d.linked()) return { ...EMPTY, cloudKeys: next }
+    if (!this.d.linked()) return this.local()
     if (!on) await this.deleteRemote([name])
     return this.sync()
   }
@@ -107,7 +146,7 @@ export class CloudAccountsSync {
   }
 
   private async syncOnce(): Promise<CloudAccountsView> {
-    if (!this.d.linked()) return { ...EMPTY, cloudKeys: this.d.cloudKeys() }
+    if (!this.d.linked()) return this.local()
     const have = new Set(this.d.sharedKeyNames())
     const marked = this.d.cloudKeys()
     const gone = marked.filter((n) => !have.has(n))
