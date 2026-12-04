@@ -16,14 +16,14 @@ export interface SectionDef<T extends string> {
 }
 
 /**
- * This company's sections. Keys and Cloud are doors of their own now and Team & autonomy is gone (agents are picked
- * automatically); Personal has no Danger zone; Repositories only where there is code.
+ * This company's sections. Keys, Cloud and Projects (repositories) are doors of their own now (CLI-FIRST.md §13.6: one
+ * place per noun) and Team & autonomy is gone (agents are picked automatically); Personal has no Danger zone.
+ * `code` is kept for callers; Repositories no longer depends on it.
  */
 export function companySections(o: { personal: boolean; code: boolean }): SectionDef<CompanySection>[] {
   return [
     { id: 'company', label: 'General' },
     { id: 'connections', label: 'Connections' },
-    ...(o.code || o.personal ? [{ id: 'repos' as const, label: 'Repositories' }] : []),
     ...(o.personal ? [] : [{ id: 'danger' as const, label: 'Danger zone' }])
   ]
 }

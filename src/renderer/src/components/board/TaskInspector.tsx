@@ -25,6 +25,7 @@ import { WorkFlow, WorkSection, companyRepoIds } from './TaskWork'
 import { canStartWork, workQueued, workStarted } from '@shared/taskWork'
 import { COLUMN_LABEL, columnOfLane, followsPr } from '../../lib/boardFlow'
 import { nativeMenu } from '../../lib/hive'
+import { commandLine, copyCommand } from '../../lib/cmd'
 import { TextWithDiagrams } from '../diagrams/TextWithDiagrams'
 import { LinearChip } from './LinearSheet'
 import { linearWorkLabel, startedInLinear } from '../../lib/linear'
@@ -166,7 +167,7 @@ export function TaskInspector({ id, tasks, companies, linear = null, onClose, on
       </section>
   )
   return <aside className="task-inspector board-inspector" aria-label="Task details">
-    <header className="task-inspector-top"><span className="board-inspector__id">{code ? task.identifier : 'Task'}{elsewhere ? <Pill tone="idle">{linearWorkLabel(linear).replace(/^i/, 'I')}</Pill> : slotWait ? <Pill tone="idle" title={SLOT_WAIT_WHY}>{SLOT_WAIT_LABEL}</Pill> : <Pill tone={lane === 'needs_you' ? 'warning' : lane === 'working' ? 'running' : lane === 'done' ? 'passed' : 'idle'}>{COLUMN_LABEL[columnOfLane(lane)]}</Pill>}</span><div><IconButton icon="edit" label="Edit task" disabled={busy || inFlight} title={inFlight ? 'Stop the agent before editing' : 'Edit task'} onClick={() => setEditing(true)} /><IconButton icon="close" label="Close task details" onClick={onClose} /></div></header>
+    <header className="task-inspector-top"><span className="board-inspector__id">{code ? task.identifier : 'Task'}{elsewhere ? <Pill tone="idle">{linearWorkLabel(linear).replace(/^i/, 'I')}</Pill> : slotWait ? <Pill tone="idle" title={SLOT_WAIT_WHY}>{SLOT_WAIT_LABEL}</Pill> : <Pill tone={lane === 'needs_you' ? 'warning' : lane === 'working' ? 'running' : lane === 'done' ? 'passed' : 'idle'}>{COLUMN_LABEL[columnOfLane(lane)]}</Pill>}</span><div><IconButton icon="copy" label={`Copy as command: ${commandLine('task show', { id: task.id })}`} onClick={() => void copyCommand('task show', { id: task.id })} /><IconButton icon="edit" label="Edit task" disabled={busy || inFlight} title={inFlight ? 'Stop the agent before editing' : 'Edit task'} onClick={() => setEditing(true)} /><IconButton icon="close" label="Close task details" onClick={onClose} /></div></header>
     {error && <div className="company-error" role="alert">{error}</div>}
     <div className="task-inspector-scroll">
       <div className="task-detail-company"><Icon name="passport" size={12} />{companies.find((c) => c.id === task.companyId)?.name}{department && <> · <span className="board-dot" style={{ background: department.color ?? 'var(--series-other)' }} />{department.name}</>}</div>

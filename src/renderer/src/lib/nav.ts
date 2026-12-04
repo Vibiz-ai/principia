@@ -1,26 +1,30 @@
 /**
- * Five doors: the one navigation model (simplified: Chats, Workflows, Memory, Keys, Cloud). The sidebar, ⌘1-⌘5, the app menu, the
- * palette and the window title all read their labels from here, so they can never disagree. Pure: no store, no IPC.
+ * The one navigation model, organised by the CLI's nouns (CLI-FIRST.md §13.6): every door is a `principia <noun>`, so
+ * the sidebar, ⌘1-⌘8, the app menu, the palette and the window title read the same words as the CLI. Pure: no store,
+ * no IPC.
  *
- * - PRIMARY: the five doors, fixed order, ⌘1-⌘5 in every mode.
- * - MORE: everything else, one click away in the More popover, pinnable into PINNED.
- * - SETTINGS_PAGES: once-ever setup (Keys, Cloud, Company) lives in Settings sections, not the nav.
- * - resolveView: old route names (Agents, Canvas, Passport, Keys…) and the new door names both land on a real view.
+ * - The business is the header (the company switcher, `principia business`); Settings is `principia app`.
+ * - PRIMARY: the doors, fixed order, ⌘1-⌘8 in every mode. Memory and Keys sit in the sidebar's footer.
+ * - MORE: the rest, one click away in the More popover, pinnable into PINNED.
+ * - SETTINGS_PAGES: once-ever setup lives in Settings sections, not the nav.
+ * - resolveView: old route names (Home, Team, Board, Canvas, Passport…) and the door names all land on a real view.
  */
 import type { Id, NavVisibility, SidebarPrefs } from '@shared/types'
 import { PERSONAL_COMPANY_ID } from '@shared/company'
 import type { ActiveCompany } from './companyModel'
 import type { SettingsSection, ViewState } from '../state/store'
 
-export type DoorKey = 'chats' | 'workflows' | 'knowledge' | 'keys' | 'cloud'
-export type MoreKey = 'addons' | 'files' | 'slack' | 'activity' | 'spend'
-export type MoreGroup = 'Automate' | 'Work' | 'Insight'
+export type DoorKey = 'chats' | 'tasks' | 'projects' | 'agents' | 'workflows' | 'knowledge' | 'keys' | 'cloud'
+export type MoreKey = 'files' | 'slack' | 'activity' | 'spend'
+export type MoreGroup = 'Work' | 'Insight'
 
 export interface Door {
   key: DoorKey
   label: string
   icon: string
   kbd: string
+  /** the CLI noun this door is (`principia <noun> …`) */
+  noun: string
   /** the palette's one-line hint */
   desc: string
   /** old names and words people search with (palette synonyms) */
@@ -31,6 +35,8 @@ export interface MoreItem {
   key: MoreKey
   label: string
   icon: string
+  /** the CLI noun this page is */
+  noun: string
   group: MoreGroup
   desc: string
   defaultVisibility: NavVisibility
@@ -40,22 +46,43 @@ export interface MoreItem {
 }
 
 export const PRIMARY: readonly Door[] = [
-  { key: 'chats', label: 'Chats', icon: 'chat', kbd: '⌘1', desc: 'Talk to your agents; Principia picks Claude or Codex for you', aliases: ['agents', 'sessions', 'session', 'terminal', 'running', 'live', 'chat', 'home', 'tasks', 'board'] },
-  { key: 'workflows', label: 'Workflows', icon: 'workflows', kbd: '⌘2', desc: 'Workflows, schedules and Slack triggers', aliases: ['automations', 'schedules', 'schedule', 'cron', 'triggers', 'workflow', 'editor'] },
-  { key: 'knowledge', label: 'Memory', icon: 'knowledge', kbd: '⌘3', desc: 'What your agents know about the business', aliases: ['knowledge', 'passport', 'memory', 'notes', 'vault', 'brand voice'] },
-  { key: 'keys', label: 'Keys', icon: 'keys', kbd: '⌘4', desc: 'Accounts and secrets, added once for every agent, here and in the cloud', aliases: ['keys', 'secrets', 'api key', 'api keys', 'env', 'accounts', 'sign in', 'github', 'token'] },
-  { key: 'cloud', label: 'Cloud', icon: 'globe', kbd: '⌘5', desc: 'Agents that keep working while your Mac sleeps', aliases: ['cloud', 'vm', 'server', 'remote', 'pairing'] }
+  { key: 'chats', label: 'Chats', icon: 'chat', kbd: '⌘1', noun: 'chat', desc: 'Talk to your agents; Principia picks Claude or Codex for you', aliases: ['sessions', 'session', 'terminal', 'running', 'live', 'chat', 'home', 'forum', 'conversations'] },
+  { key: 'tasks', label: 'Tasks', icon: 'board', kbd: '⌘2', noun: 'task', desc: 'The board: what your agents are working on, and what waits for you', aliases: ['board', 'task', 'todo', 'kanban', 'issues', 'backlog'] },
+  { key: 'projects', label: 'Projects', icon: 'folder', kbd: '⌘3', noun: 'project', desc: 'The code your agents work on: repositories, worktrees, terminals', aliases: ['repositories', 'repository', 'repos', 'repo', 'code', 'worktree', 'worktrees', 'folders'] },
+  { key: 'agents', label: 'Agents', icon: 'agents', kbd: '⌘4', noun: 'agent', desc: 'Who works for you and what each one is doing now', aliases: ['team', 'agent', 'seats', 'departments', 'working'] },
+  { key: 'workflows', label: 'Workflows', icon: 'workflows', kbd: '⌘5', noun: 'workflow', desc: 'Workflows, schedules, Slack triggers and add-ons', aliases: ['automations', 'schedules', 'schedule', 'cron', 'triggers', 'workflow', 'editor', 'add-ons', 'addons', 'marketplace', 'skills'] },
+  { key: 'knowledge', label: 'Memory', icon: 'knowledge', kbd: '⌘6', noun: 'memory', desc: 'What your agents know about the business', aliases: ['knowledge', 'passport', 'memory', 'notes', 'vault', 'brand voice'] },
+  { key: 'keys', label: 'Keys', icon: 'keys', kbd: '⌘7', noun: 'keys', desc: 'Accounts and secrets, added once for every agent, here and in the cloud', aliases: ['keys', 'secrets', 'api key', 'api keys', 'env', 'accounts', 'sign in', 'github', 'token'] },
+  { key: 'cloud', label: 'Cloud', icon: 'globe', kbd: '⌘8', noun: 'cloud', desc: 'Agents that keep working while your Mac sleeps', aliases: ['cloud', 'vm', 'server', 'remote', 'pairing'] }
 ]
 
-export const MORE_GROUPS: readonly MoreGroup[] = ['Automate', 'Work', 'Insight']
+export const MORE_GROUPS: readonly MoreGroup[] = ['Work', 'Insight']
 
 export const MORE: readonly MoreItem[] = [
-  { key: 'addons', label: 'Add-ons', icon: 'addons', group: 'Automate', desc: 'Workflows and skills to install', defaultVisibility: 'hidden', aliases: ['marketplace', 'skills', 'catalog'] },
-  { key: 'files', label: 'Files', icon: 'file', group: 'Work', desc: 'Everything your agents saved', defaultVisibility: 'hidden', aliases: ['artifacts', 'outputs', 'documents'] },
-  { key: 'slack', label: 'Slack', icon: 'slack', group: 'Work', desc: 'Your Slack, mirrored for agents', defaultVisibility: 'hidden', aliases: [] },
-  { key: 'activity', label: 'Activity', icon: 'activity', group: 'Insight', desc: 'Live map and history of runs', defaultVisibility: 'hidden', aliases: ['canvas', 'runs', 'history', 'graph'] },
-  { key: 'spend', label: 'Spend', icon: 'coins', group: 'Insight', desc: 'Plan use and cost', defaultVisibility: 'hidden', aliases: ['usage', 'cost', 'tokens', 'money', 'billing', 'disk'] }
+  { key: 'files', label: 'Files', icon: 'file', noun: 'artifact', group: 'Work', desc: 'Everything your agents saved', defaultVisibility: 'hidden', aliases: ['artifacts', 'outputs', 'documents'] },
+  { key: 'slack', label: 'Slack', icon: 'slack', noun: 'slack', group: 'Work', desc: 'Your Slack, mirrored for agents', defaultVisibility: 'hidden', aliases: [] },
+  { key: 'activity', label: 'Activity', icon: 'activity', noun: 'activity', group: 'Insight', desc: 'Every command run, by whom, with undo; and the runs map', defaultVisibility: 'hidden', aliases: ['audit', 'runs', 'history', 'graph', 'log'] },
+  { key: 'spend', label: 'Spend', icon: 'coins', noun: 'spend', group: 'Insight', desc: 'Plan use and cost', defaultVisibility: 'hidden', aliases: ['usage', 'cost', 'tokens', 'money', 'billing', 'disk'] }
 ]
+
+/** What the sidebar shows, in order, and the CLI noun of each: the header, the doors, More's pages, Settings. */
+export interface SidebarItem {
+  key: string
+  label: string
+  noun: string
+  place: 'header' | 'main' | 'footer' | 'more'
+}
+/** Memory and Keys sit in the sidebar's footer (still ⌘6 and ⌘7). */
+export const FOOTER_DOORS: ReadonlySet<DoorKey> = new Set<DoorKey>(['knowledge', 'keys'])
+export function sidebarItems(): SidebarItem[] {
+  return [
+    { key: 'business', label: 'Business', noun: 'business', place: 'header' },
+    ...PRIMARY.filter((d) => !FOOTER_DOORS.has(d.key)).map<SidebarItem>((d) => ({ key: d.key, label: d.label, noun: d.noun, place: 'main' })),
+    ...MORE.map<SidebarItem>((m) => ({ key: m.key, label: m.label, noun: m.noun, place: 'more' })),
+    ...PRIMARY.filter((d) => FOOTER_DOORS.has(d.key)).map<SidebarItem>((d) => ({ key: d.key, label: d.label, noun: d.noun, place: 'footer' })),
+    { key: 'settings', label: 'Settings', noun: 'app', place: 'footer' }
+  ]
+}
 
 /** Settings sections that used to be nav items or palette-only pages. */
 export interface SettingsPage {
@@ -67,7 +94,6 @@ export interface SettingsPage {
 export const SETTINGS_PAGES: readonly SettingsPage[] = [
   { section: 'company', label: 'Company settings', desc: 'Name, colour, logo, task prefix, profile', aliases: ['company', 'profile', 'rename company', 'task prefix', 'prefix', 'logo'] },
   { section: 'connections', label: 'Connections', desc: 'Tools this company’s agents can use: Instagram, Stripe, Slack, GitHub, Linear…', aliases: ['connections', 'connect', 'integrations', 'mcp', 'tools', 'slack', 'notion', 'github', 'stripe', 'instagram', 'linear'] },
-  { section: 'repos', label: 'Repositories', desc: 'The code this company’s agents work on', aliases: ['repositories', 'repos'] },
   { section: 'providers', label: 'AI providers', desc: 'Claude and Codex sign-ins, model API keys, profiles (every company)', aliases: ['ai providers', 'providers', 'api key', 'api keys', 'anthropic', 'openai', 'claude', 'codex', 'model', 'cli', 'sign in', 'plan'] },
   { section: 'storage', label: 'Storage', desc: 'Disk, agent folders, logs and Clean up (every company)', aliases: ['storage', 'disk', 'clean up', 'cleanup', 'worktrees', 'data folder', 'logs', 'archived companies', 'unarchive'] },
   { section: 'danger', label: 'Danger zone', desc: 'Export this company’s Knowledge, or archive the company', aliases: ['danger', 'danger zone', 'archive', 'archive company', 'export', 'delete company', 'remove company'] },
@@ -84,7 +110,7 @@ export function moreByKey(key: string): MoreItem | undefined {
 // ---------- routes ----------
 
 /** New door / More names that are aliases of an existing view. */
-export type AliasName = 'board' | 'knowledge' | 'activity' | 'files' | 'spend' | 'addons' | 'automations'
+export type AliasName = 'board' | 'knowledge' | 'files' | 'spend' | 'addons' | 'automations'
 export type NavTarget = ViewState | { name: AliasName }
 
 /** The view a door or More item opens. */
@@ -92,6 +118,12 @@ export function viewFor(key: DoorKey | MoreKey, nonce = Date.now()): ViewState {
   switch (key) {
     case 'chats':
       return { name: 'chats' }
+    case 'tasks':
+      return { name: 'tasks' }
+    case 'projects':
+      return { name: 'projects' }
+    case 'agents':
+      return { name: 'agents' }
     case 'workflows':
       return { name: 'workflows' }
     case 'knowledge':
@@ -100,14 +132,12 @@ export function viewFor(key: DoorKey | MoreKey, nonce = Date.now()): ViewState {
       return { name: 'keys' }
     case 'cloud':
       return { name: 'cloud' }
-    case 'addons':
-      return { name: 'marketplace' }
     case 'files':
       return { name: 'artifacts' }
     case 'slack':
       return { name: 'slack', nonce }
     case 'activity':
-      return { name: 'canvas' }
+      return { name: 'activity' }
     case 'spend':
       return { name: 'usage' }
   }
@@ -119,21 +149,19 @@ export function viewFor(key: DoorKey | MoreKey, nonce = Date.now()): ViewState {
  */
 export function resolveView(v: NavTarget): ViewState {
   switch (v.name) {
-    // the old Home, Team, Board, Forum and Plans pages are gone: their links land on Chats
+    // the old Home and Portfolio pages are gone: their links land on Chats; Forum and Plans live in Chats and Tasks
     case 'home':
     case 'portfolio':
-    case 'team':
-    case 'department':
-    case 'agentSeat':
-    case 'tasks':
-    case 'board':
     case 'forum':
     case 'plans':
       return { name: 'chats' }
+    // the nouns: Team is Agents, the Board is Tasks
+    case 'team':
+      return { name: 'agents' }
+    case 'board':
+      return { name: 'tasks' }
     case 'knowledge':
       return viewFor('knowledge')
-    case 'activity':
-      return { name: 'canvas' }
     case 'files':
       return { name: 'artifacts' }
     case 'spend':
@@ -145,13 +173,13 @@ export function resolveView(v: NavTarget): ViewState {
     case 'schedules':
       // Routines and Autopilot are gone; their tabs open Schedules
       return v.tab === 'routines' || v.tab === 'autopilots' ? { ...v, tab: 'schedules' } : v
-    case 'agents':
-      return { name: 'chats', filter: 'live' }
     case 'settings':
       // Keys and Cloud are doors now; Team & autonomy is gone
       if (v.section === 'keys') return { name: 'keys' }
       if (v.section === 'cloud') return { name: 'cloud' }
-      if (v.section === 'team') return { name: 'settings' }
+      if (v.section === 'team') return { name: 'agents' }
+      // Repositories is the Projects door
+      if (v.section === 'repos') return { name: 'projects' }
       return v
     case 'company':
       return { name: 'settings', section: 'company', companyId: v.companyId, create: v.create, nonce: v.nonce }
@@ -164,12 +192,23 @@ export function resolveView(v: NavTarget): ViewState {
 export function navKeyOf(view: Pick<ViewState, 'name'>): DoorKey | MoreKey | 'settings' | null {
   switch (view.name) {
     case 'chats':
-    case 'agents':
     case 'session':
+    case 'forum':
       return 'chats'
+    case 'tasks':
+    case 'plans':
+      return 'tasks'
+    case 'projects':
+      return 'projects'
+    case 'agents':
+    case 'agentSeat':
+    case 'department':
+    case 'team':
+      return 'agents'
     case 'schedules':
     case 'workflows':
     case 'editor':
+    case 'marketplace':
       return 'workflows'
     case 'passport':
     case 'memory':
@@ -178,12 +217,11 @@ export function navKeyOf(view: Pick<ViewState, 'name'>): DoorKey | MoreKey | 'se
       return 'keys'
     case 'cloud':
       return 'cloud'
-    case 'marketplace':
-      return 'addons'
     case 'artifacts':
       return 'files'
     case 'slack':
       return 'slack'
+    case 'activity':
     case 'canvas':
     case 'run':
       return 'activity'
@@ -201,13 +239,15 @@ export function navKeyOf(view: Pick<ViewState, 'name'>): DoorKey | MoreKey | 'se
 export const VIEW_TITLES: Record<ViewState['name'], string> = {
   home: 'Home',
   portfolio: 'All companies',
-  team: 'Team',
+  team: 'Agents',
   department: 'Department',
   agentSeat: 'Agent',
-  tasks: 'Board',
+  tasks: 'Tasks',
+  projects: 'Projects',
+  activity: 'Activity',
   plans: 'Plans',
   chats: 'Chats',
-  agents: 'Chats',
+  agents: 'Agents',
   session: 'Chat',
   passport: 'Memory',
   memory: 'Memory',
@@ -218,7 +258,7 @@ export const VIEW_TITLES: Record<ViewState['name'], string> = {
   artifacts: 'Files',
   forum: 'Forum',
   slack: 'Slack',
-  canvas: 'Activity',
+  canvas: 'Runs',
   run: 'Run',
   usage: 'Spend',
   settings: 'Settings',
@@ -227,7 +267,7 @@ export const VIEW_TITLES: Record<ViewState['name'], string> = {
   company: 'Company settings'
 }
 
-/** ⌘1-⌘5: the doors, the same in Personal, focused and All companies mode. */
+/** ⌘1-⌘8: the doors, the same in General, focused and All companies mode. */
 export function doorForDigit(digit: number): DoorKey | null {
   return PRIMARY[digit - 1]?.key ?? null
 }
@@ -351,7 +391,9 @@ export interface GoToEntry {
  */
 const AUTOMATION_TABS: readonly GoToEntry[] = [
   { id: 'v:schedules', label: 'Workflows › Schedules', hint: 'what runs on a timer', icon: 'clock', keywords: 'schedule schedules cron timer recurring', exact: ['schedule', 'schedules', 'cron'], target: { view: { name: 'schedules', tab: 'schedules' } } },
-  { id: 'v:slack-triggers', label: 'Workflows › Slack triggers', hint: 'workflows a Slack message starts', icon: 'slack', keywords: 'slack trigger triggers', exact: ['triggers'], target: { view: { name: 'schedules', tab: 'slack' } } }
+  { id: 'v:slack-triggers', label: 'Workflows › Slack triggers', hint: 'workflows a Slack message starts', icon: 'slack', keywords: 'slack trigger triggers', exact: ['triggers'], target: { view: { name: 'schedules', tab: 'slack' } } },
+  { id: 'v:addons', label: 'Workflows › Add-ons', hint: 'workflows and skills to install', icon: 'addons', keywords: 'add-ons addons marketplace skills catalog install', exact: ['add-ons', 'addons', 'marketplace'], target: { view: { name: 'marketplace' } } },
+  { id: 'v:runs', label: 'Activity › Runs', hint: 'the live map and history of runs', icon: 'activity', keywords: 'runs canvas graph map', exact: ['canvas', 'runs'], target: { view: { name: 'activity', tab: 'runs' } } }
 ]
 export function goToEntries(available: (key: MoreKey) => boolean): GoToEntry[] {
   return [

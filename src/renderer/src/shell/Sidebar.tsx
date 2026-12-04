@@ -24,6 +24,7 @@ import { age, startedHint } from '../lib/time'
 import { collapseExited, sessionEndLabel, tildify } from '../lib/format'
 import { agentCompanyResolver, companyOf, reposOf, useLiveItems, type LiveItem } from '../lib/company'
 import {
+  FOOTER_DOORS,
   MORE,
   moreByKey,
   moreGroups,
@@ -81,8 +82,8 @@ import { liveRowView } from '../lib/liveRow'
 import { disclosureKeys } from './TeamNav'
 import { SessionSearch, openSessionSearch } from './SessionSearch'
 
-/** Orca-simple: the main list shows the work; Memory and Keys sit in the footer (still ⌘3 and ⌘4). */
-const TUCKED = new Set<DoorKey>(['knowledge', 'keys'])
+/** Orca-simple: the main list shows the work; Memory and Keys sit in the footer (still ⌘6 and ⌘7). */
+const TUCKED = FOOTER_DOORS
 
 /** Drag payload for reordering repositories (Alt+arrows does the same from the keyboard). */
 export const REPO_DRAG_TYPE = 'application/x-principia-repository'
@@ -651,7 +652,7 @@ export function Sidebar(): React.JSX.Element {
           icon: <Icon name="more" />,
           selected: !!more || (!!current && current !== 'settings' && !!moreByKey(current) && !pins.includes(current)),
           onOpen: openMore,
-          title: 'Add-ons, Files, Slack, Activity, Spend',
+          title: MORE.map((m) => m.label).join(', '),
           badge: moreWants ? <span className="side-row__dot" aria-label="Something in More wants you" /> : null,
           className: 'side-row--more-anchor',
           refEl: moreRef,
@@ -693,7 +694,9 @@ export function Sidebar(): React.JSX.Element {
         {showRepos && (
           <section className="side-sec" aria-label="Projects">
             <div className="sidebar__section">
-              <span>Projects</span>
+              <button type="button" className="sidebar__section-link" title="Open Projects (⌘3)" onClick={() => void navigate(viewFor('projects'))}>
+                Projects
+              </button>
               <IconButton icon="plus" label={focusedCompany ? `Add Repository to ${focusedCompany.name}… (⌘O)` : 'Add Repository… (⌘O)'} onClick={() => void addRepos()} />
             </div>
             {repos.length > 10 && (

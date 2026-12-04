@@ -20,7 +20,7 @@ import { isOlder, lastActivity, OLDER_DAYS } from '../../lib/closedChats'
 import { rowKeyOfLive } from '../../lib/liveRow'
 import { useTaskChannels } from '../../state/conversations'
 import { pausedChatsLine } from '../../state/desk'
-import { PRIMARY, viewFor } from '../../lib/nav'
+import { FOOTER_DOORS, PRIMARY, viewFor } from '../../lib/nav'
 import { CHATS_FILTERS, ChatRow, filterRows, lastChat, rowRank, splitClosed, useChatRows, type ChatRowModel } from './ChatList'
 import { Marked, openHit, openSessionSearch } from '../../shell/SessionSearch'
 import type { SessionHit } from '@shared/authoring'
@@ -181,7 +181,7 @@ export function ChatsSidebar({ onBack }: { onBack: () => void }): React.JSX.Elem
         </button>
         <span className="flex1" />
         <nav className="side-chats__doors" aria-label="Go to">
-          {PRIMARY.filter((d) => d.key !== 'chats' && d.key !== 'knowledge').map((d) => (
+          {PRIMARY.filter((d) => d.key !== 'chats' && !FOOTER_DOORS.has(d.key)).map((d) => (
             <IconButton key={d.key} icon={d.icon} label={`${d.label} (${d.kbd})`} onClick={() => void navigate(viewFor(d.key))} />
           ))}
         </nav>

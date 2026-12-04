@@ -14,7 +14,12 @@ describe('palette ranking', () => {
     expect(rankPalette(items, 'Schedules')[0]!.id).toBe('v:schedules')
     expect(rankPalette(items, 'Workflows')[0]!.id).toBe('v:workflows')
     expect(rankPalette(items, 'automations')[0]!.id).toBe('v:workflows')
-    expect(rankPalette(items, 'canvas')[0]!.id).toBe('v:activity')
+    // the old Canvas is Activity › Runs; Team is Agents; the Board is Tasks; Repositories is Projects
+    expect(rankPalette(items, 'canvas')[0]!.id).toBe('v:runs')
+    expect(rankPalette(items, 'team')[0]!.id).toBe('v:agents')
+    expect(rankPalette(items, 'board')[0]!.id).toBe('v:tasks')
+    expect(rankPalette(items, 'repositories')[0]!.id).toBe('v:projects')
+    expect(rankPalette(items, 'marketplace')[0]!.id).toBe('v:addons')
     expect(rankPalette(items, 'passport')[0]!.id).toBe('v:knowledge')
     expect(rankPalette(items, 'usage')[0]!.id).toBe('v:spend')
   })

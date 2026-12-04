@@ -1,0 +1,22 @@
+/* CLI-FIRST.md §13.6: the noun pages (Projects, Activity, Agents without departments) share one plain list. */
+.noun-page { flex: 1; padding: 12px 20px 24px; }
+.noun-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-width: 1100px; }
+.noun-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; color: var(--text-primary); }
+.noun-row:hover { background: var(--hover, rgba(255, 255, 255, 0.04)); }
+.noun-row.is-selected { background: var(--selected, rgba(255, 255, 255, 0.07)); }
+.noun-row.is-missing { opacity: 0.6; }
+.noun-row > .icon, .noun-row > svg { flex: none; color: var(--text-secondary); }
+.noun-row__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.noun-row__title { display: flex; align-items: center; gap: 8px; font-weight: var(--weight-semibold, 600); }
+.noun-row__sub { color: var(--text-tertiary); font-size: var(--text-sm, 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.noun-row__sub .mono { font-family: var(--font-mono, ui-monospace, monospace); }
+.noun-row__chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.noun-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-secondary); font-size: var(--text-xs, 11px); }
+.noun-chip em { font-style: normal; color: var(--text-tertiary); }
+.noun-row__actions { flex: none; display: flex; align-items: center; gap: 6px; opacity: 0.85; }
+.noun-row:hover .noun-row__actions { opacity: 1; }
+.noun-filters { display: flex; align-items: center; gap: 10px; padding: 0 0 12px; max-width: 1100px; }
+.noun-filters .input { max-width: 280px; }
+.noun-when { flex: none; width: 74px; color: var(--text-tertiary); font-size: var(--text-xs, 11px); font-variant-numeric: tabular-nums; }
+.noun-cmd { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-sm, 12px); }
+.noun-more { padding: 12px; }

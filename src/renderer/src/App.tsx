@@ -36,6 +36,12 @@ import { WorkflowEditor } from './views/WorkflowEditor'
 import { MarketplaceView } from './views/MarketplaceView'
 import { WorkflowsView } from './views/WorkflowsView'
 import { UsageView } from './views/UsageView'
+import { TasksView } from './views/TasksView'
+import { TeamView } from './views/TeamView'
+import { AgentSeatView } from './views/AgentSeatView'
+import { DepartmentView } from './views/DepartmentView'
+import { ProjectsView } from './views/ProjectsView'
+import { ActivityView } from './views/ActivityView'
 import { BrowserDock } from './components/browser/BrowserDock'
 
 type PassportViewState = Extract<ViewState, { name: 'passport' }>
@@ -125,7 +131,7 @@ export function App(): React.JSX.Element {
 const SETTINGS_TITLES: Partial<Record<SettingsSection, string>> = { company: TITLES.company, keys: TITLES.keys, cloud: TITLES.cloud }
 
 function ViewSwitch({ view: raw }: { view: ViewState }): React.JSX.Element {
-  // old routes (Home, Team, Board, Forum, Plans, Agents, Company Settings) render as what they resolve to
+  // old routes (Home, Team, Board, Forum, Plans, Company Settings) render as what they resolve to
   const view = resolveView(raw)
   switch (view.name) {
     case 'passport':
@@ -138,6 +144,19 @@ function ViewSwitch({ view: raw }: { view: ViewState }): React.JSX.Element {
       return <ChatsView filter={view.filter} chat={view.chat} />
     case 'session':
       return <SessionView />
+    // the CLI nouns (CLI-FIRST.md §13.6): task, project, agent, activity
+    case 'tasks':
+      return <TasksView />
+    case 'projects':
+      return <ProjectsView repoId={view.repoId} />
+    case 'agents':
+      return <TeamView />
+    case 'agentSeat':
+      return <AgentSeatView id={view.id} focus={view.focus} nonce={view.nonce} />
+    case 'department':
+      return <DepartmentView id={view.id} focus={view.focus} dashboard={view.dashboard} nonce={view.nonce} />
+    case 'activity':
+      return view.tab === 'runs' ? <CanvasView /> : <ActivityView />
     case 'keys':
       return <KeysView />
     case 'cloud':

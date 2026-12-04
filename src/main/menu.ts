@@ -66,13 +66,16 @@ export function buildAppMenu(a: MenuActions): void {
     {
       label: 'View',
       submenu: [
-        // five doors: the same labels and ⌘1-⌘5 as the sidebar (renderer lib/nav PRIMARY)
+        // the doors, by CLI noun: the same labels and ⌘1-⌘8 as the sidebar (renderer lib/nav PRIMARY)
         nav('Chats', 'chats', '1'),
-        nav('Workflows', 'workflows', '2'),
-        nav('Memory', 'knowledge', '3'),
-        nav('Keys', 'keys', '4'),
-        nav('Cloud', 'cloud', '5'),
-        { label: 'Live Chats', accelerator: 'Shift+CmdOrCtrl+A', click: () => a.ui({ kind: 'navigate', view: 'agents' }) },
+        nav('Tasks', 'tasks', '2'),
+        nav('Projects', 'projects', '3'),
+        nav('Agents', 'agents', '4'),
+        nav('Workflows', 'workflows', '5'),
+        nav('Memory', 'knowledge', '6'),
+        nav('Keys', 'keys', '7'),
+        nav('Cloud', 'cloud', '8'),
+        { label: 'Activity', accelerator: 'Shift+CmdOrCtrl+A', click: () => a.ui({ kind: 'navigate', view: 'activity' }) },
         { type: 'separator' },
         { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+B', click: () => a.ui({ kind: 'toggleSidebar' }) },
         { label: 'Command Palette', accelerator: 'CmdOrCtrl+K', click: () => a.ui({ kind: 'commandPalette' }) },
