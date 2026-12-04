@@ -29,6 +29,7 @@ import { createGuardedExit } from './exitGuard'
 import { emit, setEventTargets, setTrustedSender } from './ipc'
 import { registerAllHandlers } from './handlers'
 import { registerCommandLayer } from './commands/wire'
+import { principiaMcpServer, principiaToolNames } from './commands/mcpAttach'
 import { importWorkflowFromDialog } from './handlers/workflows'
 import { closeLog, initLog, log, setLogRedactor } from './log'
 import { offerMoveToApplicationsNow } from './appLocation'
@@ -421,6 +422,8 @@ if (!app.requestSingleInstanceLock()) {
       log,
       gateway: h.gateway ?? undefined,
       browser: h.browser?.service ?? undefined,
+      // CLI-FIRST.md §10: `principia mcp` in every session and step (set once the command layer is up)
+      principia: { attachment: (tag) => principiaMcpServer(tag), toolNames: (which) => principiaToolNames(which) },
       autopilot: { strictMcp: (runId) => h.playbooks?.strictMcpFor(runId) ?? false },
       memory: h.memory ?? undefined,
       live: liveBridge,

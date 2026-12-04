@@ -7,6 +7,7 @@
 import type { McpHandlers } from '../main/memory/server/jsonrpc'
 import type { ToolDef, ToolResult } from '../main/memory/server/tools'
 import { aliasOutcome, MCP_ALIASES, mcpToolName } from '../shared/commands/mcp'
+import { HIVE_TOOL_COMMANDS } from '../shared/commands/hiveTools'
 import type { CallEnvelope, CallResult } from '../shared/commands/types'
 import { COMMAND_SCHEMA_STRING } from '../shared/commands/version'
 
@@ -36,7 +37,7 @@ export const MCP_INSTRUCTIONS =
   'Lists page with limit and cursor; writes take request_id (send the same one again to retry safely).'
 
 /** The tools for this caller: agent-context, then each noun's schemas (so no single answer grows too big). */
-export async function loadTools(call: Call, token: string | null): Promise<{ tools: ToolDef[]; byName: Map<string, { path: string[]; alias?: string }>; caller: string }> {
+export async function loadTools(call: Call, token: string | null, o: { aliases?: boolean } = {}): Promise<{ tools: ToolDef[]; byName: Map<string, { path: string[]; alias?: string }>; caller: string }> {
   const base = (args: Record<string, unknown>): CallEnvelope => ({ v: 1, schema: COMMAND_SCHEMA_STRING, command: ['agent-context'], args, ...(token ? { token } : {}) })
   const first = await call(base({}), 30_000)
   if (!first.ok || first.status) throw new Error(!first.ok ? first.error.message : 'agent-context did not answer')
@@ -63,11 +64,20 @@ export async function loadTools(call: Call, token: string | null): Promise<{ too
     // a request that is not one object (a union of ops): it goes whole as `args`, the envelope fields beside it
     byName.set(name, one ? { path: c.path } : { path: c.path, alias: '__args' })
   }
+  if (o.aliases === false) return { tools, byName, caller: ctx.caller.id }
   const have = new Set(ctx.commands.map((c) => c.command))
   for (const [name, a] of Object.entries(MCP_ALIASES)) {
     if (!have.has(a.command) || byName.has(name)) continue
     tools.push({ name, description: a.description, inputSchema: a.inputSchema, ...(a.readOnly ? { annotations: { readOnlyHint: true } } : {}) })
     byName.set(name, { path: a.command.split(' '), alias: name })
+  }
+  // the hive server's tool names (task_create, hive_workflow_get, slack_post, …): the same command, the same arguments
+  for (const [name, h] of Object.entries(HIVE_TOOL_COMMANDS)) {
+    if (!have.has(h.path) || byName.has(name)) continue
+    const gen = tools.find((t) => t.name === mcpToolName(h.path.split(' ')))
+    if (!gen) continue
+    tools.push({ ...gen, name })
+    byName.set(name, { path: h.path.split(' ') })
   }
   return { tools, byName, caller: ctx.caller.id }
 }

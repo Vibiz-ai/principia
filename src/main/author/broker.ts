@@ -140,6 +140,19 @@ export interface BrokerDeps {
   proposals?: { propose(sessionId: Id, args: Record<string, unknown>, signal: AbortSignal): Promise<object> }
   now?: () => number
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+  /**
+   * CLI-FIRST.md §1 rule 4, §10: the command layer. A tool that is a registry command (shared/commands/hiveTools.ts)
+   * goes through dispatch as its owner (audience, scope, idempotency, audit), and dispatch runs it with serve(). null
+   * (the layer is not up yet) or absent: the tool runs here directly, as before.
+   */
+  gate?(owner: LiveOwner, tool: string, args: Record<string, unknown>, hints: ToolHints, signal: AbortSignal): Promise<Record<string, unknown>> | null
+}
+
+/** The cross-checks a tool line carries (its server's env): never identity, only refusals when they differ. */
+export interface ToolHints {
+  company_id?: string | null
+  task_id?: string | null
+  agent_hint?: string | null
 }
 
 /** What the broker needs to know about a task tool caller (TaskTools.resolveCaller's TaskCaller). */
@@ -148,6 +161,11 @@ export interface TaskCallerRef { kind: 'run' | 'session'; companyId: Id; taskId:
 type Waiter = (r: Record<string, unknown>) => void
 
 const ownerId = (o: LiveOwner): string => ('sessionId' in o ? o.sessionId : o.stepId)
+const hintsOf = (line: Record<string, unknown>): ToolHints => ({
+  company_id: typeof line.company_id === 'string' ? line.company_id.slice(0, 64) : null,
+  task_id: typeof line.task_id === 'string' ? line.task_id.slice(0, 64) : null,
+  agent_hint: typeof line.agent_hint === 'string' ? line.agent_hint.slice(0, 120) : null
+})
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const clampWait = (v: unknown, def: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(Math.max(Math.floor(v), 0), MAX_WAIT_S) : def)
 const str = (v: unknown, max: number): string | null => (typeof v === 'string' ? v.slice(0, max) : null)
@@ -226,10 +244,16 @@ export class AuthorBroker {
       if (!this.d.tasks) return answer({ ok: false, error: `Unknown tool: ${tool}` })
       if (!this.allow(owner)) return answer({ ok: false, error: 'Too many Hive tool calls (limit 60 per minute). Wait a minute.' })
       const args = isObj(line.args) ? line.args : {}
+      const ac = new AbortController()
+      this.calls.set(key, ac)
       Promise.resolve()
-        .then(() => this.taskCall(owner, tool, args, line))
-        .then((result) => answer({ ok: true, result }))
-        .catch((e: unknown) => answer({ ok: false, error: e instanceof Error ? e.message : String(e) }))
+        .then(() => this.via(owner, tool, args, hintsOf(line), ac.signal))
+        .then((result) => {
+          if (!ac.signal.aborted) answer({ ok: true, result })
+        })
+        .catch((e: unknown) => {
+          if (!ac.signal.aborted) answer({ ok: false, error: e instanceof Error ? e.message : String(e) })
+        })
       return
     }
     // CHAT-UI.md §11: the main chat: only a chat of Personal, whatever the server listed
@@ -282,7 +306,8 @@ export class AuthorBroker {
     const ac = new AbortController()
     this.calls.set(key, ac)
     const args = isObj(line.args) ? line.args : {}
-    const run = isSlack ? this.d.slack!.call(owner, tool as SlackTool | SlackWorkTool, args) : this.dispatch(who as Id | DraftOwner, tool as AuthorTool, args, ac.signal)
+    // through the command layer when it is up (one path for every door); serve() is what it runs
+    const run = this.d.gate ? this.via(owner, tool, args, hintsOf(line), ac.signal) : isSlack ? this.d.slack!.call(owner, tool as SlackTool | SlackWorkTool, args) : this.dispatch(who as Id | DraftOwner, tool as AuthorTool, args, ac.signal)
     run
       .then((result) => {
         if (!ac.signal.aborted) answer({ ok: true, result })
@@ -292,6 +317,29 @@ export class AuthorBroker {
         const msg = e instanceof Error ? e.message : String(e)
         answer({ ok: false, error: msg })
       })
+  }
+
+  /** A tool call through the command layer (gate), else straight to serve(). */
+  private via(owner: LiveOwner, tool: string, args: Record<string, unknown>, hints: ToolHints, signal: AbortSignal): Promise<Record<string, unknown>> {
+    const gated = this.d.gate?.(owner, tool, args, hints, signal)
+    return gated ?? this.serve(owner, tool, args, hints, signal)
+  }
+
+  /**
+   * The tool itself, for an owner (identity from the owner, never the args): the task and company tools (taskCall),
+   * the Slack toolset, the routine tools. The command layer's `@hive.tool` composite calls this after dispatch's
+   * checks; handleCall calls it directly when the layer is not up. Throws the tool's refusal.
+   */
+  async serve(owner: LiveOwner, tool: string, args: Record<string, unknown>, hints: ToolHints, signal: AbortSignal): Promise<Record<string, unknown>> {
+    if (isBoardTool(tool)) return this.taskCall(owner, tool, args, hints as Record<string, unknown>)
+    if ((SLACK_TOOLS as readonly string[]).includes(tool) || (SLACK_WORK_TOOLS as readonly string[]).includes(tool)) {
+      if (!this.d.slack) throw new Error(`Unknown tool: ${tool}`)
+      return this.d.slack.call(owner, tool as SlackTool | SlackWorkTool, args)
+    }
+    if (!(AUTHOR_TOOLS as readonly string[]).includes(tool)) throw new Error(`Unknown tool: ${tool}`)
+    const who: Id | DraftOwner | null = 'sessionId' in owner ? owner.sessionId : isTaskAuthorTool(tool) ? this.taskRunOwner(owner, hints as Record<string, unknown>) : null
+    if (!who) throw new Error(`Unknown tool: ${tool}`)
+    return this.dispatch(who, tool as AuthorTool, args, signal)
   }
 
   /** RATE_PER_MIN calls per owner per rolling minute; counts this call when allowed. */

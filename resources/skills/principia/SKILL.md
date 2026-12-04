@@ -50,6 +50,9 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia business dashboard list`: Dashboards of a business
 - `principia business dashboard keys`: Which keys the dashboards use (names only)
 - `principia business dashboard refresh`: Refresh a dashboard
+- `principia business departments`: Your business's departments and agents (who does what)
+- `principia business file-task <title>`: File a task on your business's board for the right department
+- `principia business create-department`: Propose a new department (the founder confirms)
 
 ### agent
 
@@ -103,6 +106,18 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia task plan create`: Draft a plan
 - `principia task plan redraft`: Redraft a plan
 - `principia task plan save`: Save a plan draft
+- `principia task get <id>`: Your current task (or one by id) with its brief, criteria and comments
+- `principia task find`: Tasks of your business, filtered (the agent's view of the board)
+- `principia task note <text>`: Comment on your task (or one this chat tracks or filed)
+- `principia task report`: Report your task's outcome (done, blocked, …) with a summary
+- `principia task ask`: Ask the founder something about your task
+- `principia task file <title>`: File a task (a child of your task, or one this chat tracks)
+- `principia task handoff`: Hand your task to another agent or department
+- `principia task brief-edit`: Edit a section of your task's brief
+- `principia task criterion`: Set an acceptance criterion of your task (done, deferred, not_done, open)
+- `principia task decide`: Record a decision on your task and why
+- `principia task proof`: Attach proof (a link, a file, a PR) to your task
+- `principia task edit`: Change a task this chat tracks (status, title, brief)
 
 ### project
 
@@ -153,6 +168,17 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia workflow draft grants`: Run grants of routines
 - `principia workflow market list`: Workflows you can install
 - `principia workflow market preview`: Preview a marketplace workflow
+- `principia workflow schema`: The routine (workflow) authoring schema: nodes, templating, examples
+- `principia workflow repos`: Projects a routine may work in
+- `principia workflow profiles`: Agent profiles a routine step may use
+- `principia workflow find`: Saved routines (search by name)
+- `principia workflow get <id>`: One saved routine
+- `principia workflow check`: Validate a routine draft (errors, warnings, normalized form)
+- `principia workflow propose`: Propose a new routine: the founder approves it on a card
+- `principia workflow propose-update`: Propose a change to a routine: the founder approves it on a card
+- `principia workflow start`: Run a saved routine (on a run grant, or after the founder approves)
+- `principia workflow draft-status`: Where a routine you proposed stands (pending, approved, rejected)
+- `principia workflow run-status <run_id>`: A routine run you started: its status and steps
 
 ### memory
 
@@ -273,6 +299,12 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia slack draft decide`: Send or discard a draft reply (asks the founder: public post)
 - `principia slack trigger list`: Slack triggers
 - `principia slack trigger events`: What a Slack trigger did
+- `principia slack list-channels`: Slack channels you may read
+- `principia slack read-thread`: A Slack thread (or a channel's recent messages)
+- `principia slack find <query>`: Search Slack messages
+- `principia slack draft-reply`: Draft a Slack reply for the founder to send
+- `principia slack post`: Post to Slack (as set up for this run)
+- `principia slack start-session`: Start a coding chat from a Slack run
 
 ### app
 

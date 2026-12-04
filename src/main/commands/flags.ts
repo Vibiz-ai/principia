@@ -5,6 +5,10 @@
  */
 import type { CommandSpec, FlagSpec } from '../../shared/commands/types'
 import { channelOf, pathKey } from '../../shared/commands/registry'
+import { hiveToolOf } from '../../shared/commands/hiveTools'
+
+/** requestSchema's key for a hive tool's own input schema */
+export const TOOL_SCHEMA_PREFIX = 'tool:'
 
 export interface FlagView {
   name: string
@@ -32,6 +36,15 @@ export function schemaOfFlags(flags: readonly FlagSpec[]): Record<string, unknow
 /** The command's input schema: its flags (composite) or its channel's request schema; null when it takes nothing known. */
 export function inputSchemaOf(spec: CommandSpec, requestSchema?: (channel: string) => Record<string, unknown> | null): Record<string, unknown> | null {
   if (spec.flags) return schemaOfFlags(spec.flags)
+  // a hive server tool as a command (hiveTools.ts): the tool's own schema, asked for as `tool:<name>`
+  const tool = hiveToolOf(spec.path)
+  if (tool) {
+    try {
+      return requestSchema?.(`${TOOL_SCHEMA_PREFIX}${tool}`) ?? null
+    } catch {
+      return null
+    }
+  }
   const ch = channelOf(spec)
   if (!ch || !requestSchema) return null
   try {

@@ -15,7 +15,12 @@ import { renderSkill, SKILL_NAME } from '../../../shared/commands/skill'
 import type { Composite, CompositeCtx } from '../dispatch'
 import { eventCompany, eventVisible } from '../events'
 import { ownerIdsOf } from '../scope'
-import { callerLabel } from '../../../shared/commands/types'
+import { callerLabel, type Caller } from '../../../shared/commands/types'
+import type { LiveOwner } from '../../../shared/engine'
+import { HIVE_TOOL_COMPOSITE, hiveToolOf } from '../../../shared/commands/hiveTools'
+
+/** mcpAliases.ts HIVE_LINE_KEY: a gated tool line's cross-checks */
+const HIVE_LINE = '__line'
 
 /** What the composites need from Principia (wire.ts gives the real ones; tests give fakes). */
 export interface CliHost {
@@ -42,6 +47,21 @@ export interface CliHost {
   onEvent?(fn: (event: string, payload: unknown) => void): () => void
   sleep?(ms: number): Promise<void>
   now?(): number
+  /**
+   * A `hive` server tool (task_*, company_*, slack_*, hive_workflow_*) run for its owner: the author broker's serve(),
+   * the one implementation. `hints` are the line's cross-checks (only ever refusals).
+   */
+  hiveTool?(owner: LiveOwner, tool: string, args: Record<string, unknown>, hints: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>>
+}
+
+/** The session or step a caller acts as (the owner a hive tool runs for); null for the founder's own terminal. */
+export function ownerOfCaller(c: Caller): LiveOwner | null {
+  if (c.kind === 'founder') return null
+  const sessionId = 'sessionId' in c ? c.sessionId : null
+  if (sessionId) return { sessionId }
+  const stepId = 'stepId' in c ? c.stepId : null
+  const runId = 'runId' in c ? c.runId : null
+  return stepId && runId ? { stepId, runId } : null
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
@@ -439,6 +459,27 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
         .filter((t) => !status || t.status === status)
         .filter((t) => `${t.identifier ?? ''} ${t.title} ${t.description}`.toLowerCase().includes(q))
         .map((t) => ({ id: t.id, identifier: t.identifier, title: t.title, status: t.status, companyId: t.companyId, updatedAt: t.updatedAt }))
+    },
+
+    // ---------- the hive server's tools as commands (shared/commands/hiveTools.ts) ----------
+    [HIVE_TOOL_COMPOSITE]: async (args, ctx) => {
+      const tool = hiveToolOf(ctx.spec.path)
+      if (!tool) throw new HiveError('not_found', 'Unknown command')
+      if (!host.hiveTool) throw missing('The task, Slack and routine tools')
+      const owner = ownerOfCaller(ctx.caller)
+      if (!owner) throw new HiveError('bad_request', `principia ${ctx.spec.path.join(' ')} acts as a session or a task run: run it inside one`)
+      const { [HIVE_LINE]: line, companyId: _business, ...rest } = args
+      void _business
+      // the envelope's --limit is the tool's own limit (slack find, task find)
+      const toolArgs: Record<string, unknown> = { ...rest, ...(ctx.env.limit !== undefined && rest.limit === undefined ? { limit: ctx.env.limit } : {}) }
+      const hints = line && typeof line === 'object' && !Array.isArray(line) ? (line as Record<string, unknown>) : {}
+      try {
+        return await host.hiveTool(owner, tool, toolArgs, hints, ctx.signal ?? new AbortController().signal)
+      } catch (e) {
+        if (e instanceof HiveError) throw e
+        // the tool's own refusal ("You are not working on a task"): its words, as a failed call (exit 1)
+        throw new HiveError('conflict', e instanceof Error ? e.message : String(e))
+      }
     },
 
     // ---------- meta ----------

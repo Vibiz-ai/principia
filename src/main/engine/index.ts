@@ -494,6 +494,22 @@ export function createEngineWith(ctx: EngineContext, overrides: EngineOverrides 
             ctx.log.warn('engine: session browser MCP attach failed; no browser for this pane', { error: String(e) })
           }
         }
+        // CLI-FIRST.md §10: `principia mcp` next to the hive server, as this session (its token is in the spawn tag)
+        if (ctx.principia && (profile.adapter === 'claude' || profile.adapter === 'codex')) {
+          try {
+            const spec = ctx.principia.attachment(opts.spawnTag)
+            const dir = opts.live?.dir ?? authorDir ?? (grant ? grant.spawnDir : null) ?? join(ctx.paths.scratchDir, 'mcp-principia')
+            if (spec) {
+              const att = attachForum(profile.adapter, spec, ctx.principia.toolNames(profile.adapter === 'codex' ? 'all' : 'read'), mcp, join(dir, 'principia.mcp.json'))
+              if (att) {
+                writeMcpFiles(att.files)
+                mcp = att
+              }
+            }
+          } catch (e) {
+            ctx.log.warn('engine: session principia MCP attach failed; the CLI is still on PATH', { error: String(e) })
+          }
+        }
         // PROACTIVE.md §1: the "Use Principia" section, from the tools this pane really has (company panes only)
         const proactive = !!opts.companyId && ctx.getSettings().proactiveAgents !== false && (profile.adapter === 'claude' || profile.adapter === 'codex')
         const paneTools = [...(memAttached && grant ? grant.toolNames : []), ...(authored && authorSpec ? codexHiveTools ?? listedHiveTools(authorSpec.env ?? {}) : []), ...(gatewayOn ? GATEWAY_TOOLS : []), ...browserTools]

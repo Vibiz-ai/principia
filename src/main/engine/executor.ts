@@ -903,6 +903,22 @@ export class Execution {
           this.ctx.log.warn('engine: browser MCP attach failed; the step runs without the browser', { stepId, error: String(e) })
         }
       }
+      // CLI-FIRST.md §10: `principia mcp` as this step (its token in its spawn tag); the CLI is on its PATH either way
+      if (runnable && this.ctx.principia && (s.adapterId === 'claude' || s.adapterId === 'codex')) {
+        try {
+          const spec = this.ctx.principia.attachment(this.ctx.reaper?.tag(stepId) ?? null)
+          if (spec) {
+            const dir = live?.channel?.dir ?? mem?.grant.spawnDir ?? join(this.ctx.paths.runLogsDir, this.run.id)
+            const att = attachForum(s.adapterId, spec, this.ctx.principia.toolNames(s.adapterId === 'codex' ? 'all' : 'read'), slackMcp ?? mem?.attachment ?? null, join(dir, `${stepId}.principia.mcp.json`))
+            if (att) {
+              writeMcpFiles(att.files)
+              slackMcp = att
+            }
+          }
+        } catch (e) {
+          this.ctx.log.warn('engine: principia MCP attach failed; the step keeps the principia CLI', { stepId, error: String(e) })
+        }
+      }
       // PROACTIVE.md §1: a board task turn ends with the "Use Principia" section, from the tools this step really has;
       // a resumed turn (its conversation already holds the section) gets a one-line reminder. ORCHESTRATOR.md §1.1: then
       // Principia's own context and the run report contract, on every harness

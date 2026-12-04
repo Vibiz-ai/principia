@@ -291,7 +291,7 @@ export class Reaper implements ProcessReaper {
   private selfSpawnId: string | null
   private graceMs: number
   /** Running owners: leader pid + descendants seen by the sampler. */
-  private owners = new Map<string, { rootPid: number; known: Map<number, string> }>()
+  private owners = new Map<string, { rootPid: number; known: Map<number, string>; extra?: Set<number> }>()
   private sampler: NodeJS.Timeout | null = null
   private sampling = false
 
@@ -350,7 +350,7 @@ export class Reaper implements ProcessReaper {
   async belongsTo(spawnId: string, pid: number): Promise<boolean> {
     const o = this.owners.get(spawnId)
     if (!o) return false
-    const q = (): TreeQuery => ({ spawnIds: [], userData: this.userData, rootPids: [o.rootPid], known: this.knownOf(spawnId), selfPid: this.selfPid })
+    const q = (): TreeQuery => ({ spawnIds: [], userData: this.userData, rootPids: [o.rootPid, ...(o.extra ?? [])], known: this.knownOf(spawnId), selfPid: this.selfPid })
     const rows = await this.rows()
     if (collectTree(rows, q()).some((r) => r.pid === pid)) return true
     // a process started after the snapshot: walk its parents in a fresh one
@@ -366,7 +366,7 @@ export class Reaper implements ProcessReaper {
       this.snap = null
       rows = await this.rows()
     }
-    const rootPids = [...this.owners.values()].map((o) => o.rootPid)
+    const rootPids = [...this.owners.values()].flatMap((o) => [o.rootPid, ...(o.extra ?? [])])
     const known = [...this.owners.keys()].flatMap((id) => this.knownOf(id))
     return collectTree(rows, { spawnIds: 'any', userData: this.userData, rootPids, known, selfPid: this.selfPid }).some((r) => r.pid === pid)
   }
@@ -380,6 +380,17 @@ export class Reaper implements ProcessReaper {
       this.sampler = setInterval(() => void this.sample(), every)
       this.sampler.unref?.()
     }
+  }
+
+  /**
+   * A process Principia starts for an owner outside its tree (a cloud chat's MCP servers, hosted on this Mac by the
+   * chat hub): part of that owner from now on, for the peer check (its session token works from it) and for reaping.
+   */
+  adopt(spawnId: string, pid: number | null | undefined): void {
+    if (!pid) return
+    const o = this.owners.get(spawnId)
+    if (!o) return this.register(spawnId, pid)
+    ;(o.extra ??= new Set()).add(pid)
   }
 
   liveOwners(): string[] {
@@ -423,7 +434,8 @@ export class Reaper implements ProcessReaper {
    */
   async reap(spawnId: string, opts: { rootPids?: number[]; pre?: ProcRow[] } = {}): Promise<number> {
     try {
-      const rootPids = [...new Set([...(opts.rootPids ?? []), ...(this.owners.get(spawnId)?.rootPid ? [this.owners.get(spawnId)!.rootPid] : [])])]
+      const own = this.owners.get(spawnId)
+      const rootPids = [...new Set([...(opts.rootPids ?? []), ...(own?.rootPid ? [own.rootPid] : []), ...(own?.extra ?? [])])]
       const known = [...this.knownOf(spawnId), ...(opts.pre ?? []).map((r) => ({ pid: r.pid, command: r.command }))]
       this.owners.delete(spawnId)
       this.stopSamplerIfIdle()

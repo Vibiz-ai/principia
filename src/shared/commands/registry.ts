@@ -24,10 +24,13 @@ import { ACTIVITY } from './nouns/activity'
 import { FORUM } from './nouns/forum'
 import { SLACK } from './nouns/slack'
 import { APP } from './nouns/app'
+import { HIVE_TOOL_SPECS } from './hiveTools'
 
 const ALL = [
   ...BUSINESS, ...AGENT, ...CHAT, ...TASK, ...PROJECT, ...WORKTREE, ...TERMINAL, ...WORKFLOW, ...MEMORY, ...KEYS,
-  ...CONNECTION, ...BROWSER, ...SEARCH, ...SPEND, ...CLOUD, ...ARTIFACT, ...ASK, ...ACTIVITY, ...FORUM, ...SLACK, ...APP
+  ...CONNECTION, ...BROWSER, ...SEARCH, ...SPEND, ...CLOUD, ...ARTIFACT, ...ASK, ...ACTIVITY, ...FORUM, ...SLACK, ...APP,
+  // the hive server's tool families, as commands (hiveTools.ts)
+  ...HIVE_TOOL_SPECS
 ]
 
 export const COMMANDS: readonly CommandSpec[] = ALL

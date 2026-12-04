@@ -52,6 +52,8 @@ export interface ChatHubDeps {
   onConversation?(sessionId: Id, conv: string): void
   killGroup(pid: number, signal: NodeJS.Signals): boolean
   registerPid?(sessionId: Id, pid: number): void
+  /** a process started for a chat outside its tree (a cloud chat's hosted MCP servers) */
+  adoptPid?(sessionId: Id, pid: number): void
   asks?(sessionId: Id): ChatAskBridge | null
   /** AGENT CHAT: the name a chat speaks in (an agent's chat: the agent's name); null = the AI tool's own */
   speakerOf?(sessionId: Id): string | null
@@ -190,7 +192,7 @@ export class ChatHub {
         ? {
             hostedMcp: () => {
               const { servers, allowed } = hostedServers(args)
-              return Object.keys(servers).length ? new HostedMcp({ servers, allowed, env: opts.env, log: this.d.log }) : null
+              return Object.keys(servers).length ? new HostedMcp({ servers, allowed, env: opts.env, log: this.d.log, onSpawn: (pid) => this.d.adoptPid?.(id, pid) }) : null
             }
           }
         : {}),

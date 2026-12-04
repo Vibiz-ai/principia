@@ -31,6 +31,10 @@ import { dbScopeHost } from './scope'
 import { socketPathFor, startCommandSocket, type CommandSocket } from './socket'
 import { Tokens } from './tokens'
 import { companyPath, topFields, type FieldKind } from './schemaShape'
+import { TOOL_SCHEMA_PREFIX } from './flags'
+import { setPrincipiaCli } from './mcpAttach'
+import { COMPANY_TOOL_DEFS, TASK_TOOL_DEFS } from '../company/taskToolDefs'
+import { AUTHOR_TOOL_DEFS, SLACK_TOOL_DEFS, SLACK_WORK_TOOL_DEFS } from '../author/server/tools'
 import { z as zod } from 'zod'
 import { onEmit } from '../ipc'
 import { CLI_BIN_ENV, writeCliLauncher } from './cliBin'
@@ -120,15 +124,27 @@ function askSink(h: Hive): AskSink {
   }
 }
 
+/** The input schema of a `hive` server tool (task_*, company_*, slack_*, hive_workflow_*), from its definition. */
+function hiveToolInputSchema(tool: string): Record<string, unknown> | null {
+  const defs: Record<string, { inputSchema: Record<string, unknown> }> = { ...TASK_TOOL_DEFS, ...COMPANY_TOOL_DEFS, ...AUTHOR_TOOL_DEFS, ...SLACK_TOOL_DEFS, ...SLACK_WORK_TOOL_DEFS }
+  const d = defs[tool]
+  return d ? (JSON.parse(JSON.stringify(d.inputSchema)) as Record<string, unknown>) : null
+}
+
 /** A channel's request as JSON Schema (agent-context, MCP), cached; null when zod cannot say. */
 const schemaCache = new Map<string, Record<string, unknown> | null>()
 function requestSchema(channel: string): Record<string, unknown> | null {
   if (!schemaCache.has(channel)) {
     let v: Record<string, unknown> | null = null
     try {
-      const sch = (REQUEST_SCHEMAS as Record<string, z.ZodType>)[channel]
-      if (sch) v = zod.toJSONSchema(sch, { unrepresentable: 'any', io: 'input' }) as Record<string, unknown>
-      if (v) delete v.$schema
+      if (channel.startsWith(TOOL_SCHEMA_PREFIX)) {
+        // a hive server tool as a command: its own input schema (the same the `hive` server lists)
+        v = hiveToolInputSchema(channel.slice(TOOL_SCHEMA_PREFIX.length))
+      } else {
+        const sch = (REQUEST_SCHEMAS as Record<string, z.ZodType>)[channel]
+        if (sch) v = zod.toJSONSchema(sch, { unrepresentable: 'any', io: 'input' }) as Record<string, unknown>
+        if (v) delete v.$schema
+      }
     } catch {
       v = null
     }
@@ -140,6 +156,10 @@ function requestSchema(channel: string): Record<string, unknown> | null {
 /** What the CLI phase's composites need, from the running app (CLI-FIRST.md §9-§11). */
 function cliHost(h: Hive): Omit<CliHost, 'appVersion'> {
   return {
+    hiveTool: (owner, tool, args, hints, signal) => {
+      if (!h.author) throw new HiveError('not_implemented', 'The task, Slack and routine tools are not available in this Principia')
+      return h.author.serve(owner, tool, args, hints, signal)
+    },
     hq: {
       overview: () => {
         if (!h.hq) throw new HiveError('not_implemented', 'General is not available yet')
@@ -294,7 +314,10 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
     log.error('commands: socket unavailable', { path: socketPath, e: String(e) })
   }
   // §3.2: the `principia` launcher (this build's binary + CLI bundle), first on every session's PATH
-  const binDir = sock ? writeCliLauncher({ userData: h.paths.userData, execPath: process.execPath, cliScript: path.join(__dirname, 'principia-cli.js'), socketPath, log }) : null
+  const cliScript = path.join(__dirname, 'principia-cli.js')
+  const binDir = sock ? writeCliLauncher({ userData: h.paths.userData, execPath: process.execPath, cliScript, socketPath, log }) : null
+  // §10: `principia mcp` next to the hive server in every session (and, hosted here, every cloud chat)
+  setPrincipiaCli(binDir ? { execPath: process.execPath, script: cliScript } : null)
   // §3.2: every session / step spawn gets its own token in the env; it dies with its owner
   if (reaper && typeof reaper.addTagger === 'function') {
     reaper.addTagger((owner) => (sock && (owner.startsWith('s_') || owner.startsWith('st_')) ? { ...tokens.envFor(owner, socketPath), ...(binDir ? { [CLI_BIN_ENV]: binDir } : {}) } : {}))
@@ -321,6 +344,7 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
       approvals.stop()
       setUiDispatch(null)
       setCommandLayer(null)
+      setPrincipiaCli(null)
       await sock?.close()
     }
   }

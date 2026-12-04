@@ -36,7 +36,8 @@ import { AuthorDrafts, type DraftOwner, type DraftRecord } from './drafts'
 import { WorktreeManager, gitRunner, runRepoPaths } from '../worktrees'
 import { NotifyNode } from '../notifyNode'
 import { commandLayer } from '../commands/hooks'
-import { callHqAlias } from '../commands/mcpAliases'
+import { callHiveTool, callHqAlias } from '../commands/mcpAliases'
+import { isHiveToolCommand } from '../../shared/commands/hiveTools'
 import { ClaudeHistory, historyRoots } from '../history'
 
 /** out/main/mcp-hive.js next to the main bundle. */
@@ -472,6 +473,12 @@ export function wireAuthoring(h: Hive, opts: { mainDir: string; reaper: ProcessR
         return h.slack.toolCall(owner, tool, args)
       }
     },
+    // CLI-FIRST.md §1 rule 4: once the command layer is up, every task / company / Slack / routine tool call goes
+    // through dispatch as its owner; the layer runs it with broker.serve (the `@hive.tool` composite)
+    gate: (owner, tool, args, hints, signal) => {
+      const layer = commandLayer()
+      return layer && isHiveToolCommand(tool) ? callHiveTool(layer, h.db, owner, tool, args, hints, signal) : null
+    },
     log
   })
   // every call runs in its session's company (filters above, stamps); a line naming another company is refused while
@@ -489,6 +496,13 @@ export function wireAuthoring(h: Hive, opts: { mainDir: string; reaper: ProcessR
       return writeAnswer(String(l.call_id ?? ''), { ok: false, error: 'This Hive tool server belongs to another company. Restart the session.' })
     }
     return authorCompany.run(companyId, () => handleCall(owner, line, writeAnswer))
+  }
+  // the command layer's `@hive.tool` runs a tool here, in its owner's company like handleCall (a CLI call arrives with
+  // no company context of its own)
+  const serve = broker.serve.bind(broker)
+  broker.serve = (owner, tool, args, hints, signal) => {
+    const company = 'sessionId' in owner ? sessionCompany(owner.sessionId) : (h.store.getRun(owner.runId)?.companyId ?? null)
+    return company ? authorCompany.run(company, () => serve(owner, tool, args, hints, signal)) : serve(owner, tool, args, hints, signal)
   }
   // approving a card saves into the draft's company, whoever clicks (hub, tray, the card). The stamp wins over the
   // session's: the session may have been removed since (it would otherwise read as Personal)

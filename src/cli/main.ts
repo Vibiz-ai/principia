@@ -43,7 +43,8 @@ async function main(): Promise<void> {
       const call = (e: Parameters<typeof callOnce>[1], ms: number) => callOnce(socket, e, ms)
       let loaded: Awaited<ReturnType<typeof loadTools>>
       try {
-        loaded = await loadTools(call, token)
+        // attached next to the `hive` server (every session's --mcp-config), the old tool names are that server's
+        loaded = await loadTools(call, token, { aliases: env.PRINCIPIA_MCP_ALIASES !== '0' })
       } catch (e) {
         process.stderr.write(`principia mcp: ${e instanceof Error ? e.message : String(e)}\n`)
         loaded = { tools: [], byName: new Map(), caller: 'unknown' }

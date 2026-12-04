@@ -43,6 +43,8 @@ export function createChatHub(h: Hive, o: Pick<ChatHubDeps, 'userData' | 'emit' 
       }
     },
     registerPid: (sid, pid) => h.reaper?.register(sid, pid),
+    // CLI-FIRST.md §3.3: a cloud chat's hosted `principia mcp` (and the rest) is that chat's, for its token's peer check
+    adoptPid: (sid, pid) => h.reaper?.adopt?.(sid, pid),
     // an agent's chat is titled "Julia · Code Reviewer" (agentChat.ts): its asks and notices speak as Julia
     speakerOf: (sid) => {
       const s = h.store.getSession(sid)
