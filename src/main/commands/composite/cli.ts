@@ -341,7 +341,7 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
           repoId: repo.id,
           status: 'todo',
           priority: 0,
-          source: preview ? 'github' : 'agent',
+          source: preview ? 'github' : 'manual',
           sourceUrl: preview?.sourceUrl ?? null,
           externalId: preview?.externalId ?? null,
           assigneeProfileId: null,

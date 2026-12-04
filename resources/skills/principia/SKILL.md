@@ -84,7 +84,7 @@ Agent commands of this version, by noun (the founder's own commands are not list
 
 - `principia task list`: Tasks on a business's board
 - `principia task show <id>`: One task with its comments and work
-- `principia task create`: File a task
+- `principia task create <title>`: File a task on a business's board
 - `principia task update`: Change a task
 - `principia task comment`: Comment on a task
 - `principia task brief`: Edit a task's brief
@@ -189,11 +189,11 @@ Agent commands of this version, by noun (the founder's own commands are not list
 
 ### search
 
-- `principia search chats`: Search inside chats
+- `principia search chats <query>`: Search inside chats (Claude and Codex sessions)
 - `principia search tasks <query> [--status <v>]`: Search task titles and briefs
-- `principia search forum`: Search the Forum
-- `principia search slack`: Search Slack
-- `principia search memory`: Search memory
+- `principia search forum <query>`: Search the Forum
+- `principia search slack <query>`: Search Slack
+- `principia search memory <query>`: Search memory
 
 ### spend
 

@@ -91,6 +91,23 @@ export interface LayerDeps {
   log?: { warn(m: string, meta?: Record<string, unknown>): void; error?(m: string, meta?: Record<string, unknown>): void }
 }
 
+/** Moves a top-level companyId to where the request takes it (['task'] -> task.companyId), unless one is there. */
+export function nestCompany(args: unknown, at: string[] | null): unknown {
+  if (!at || !at.length || !args || typeof args !== 'object' || Array.isArray(args)) return args
+  const a = { ...(args as Record<string, unknown>) }
+  const co = a.companyId
+  if (typeof co !== 'string') return args
+  let target = a
+  for (const k of at) {
+    const inner = target[k]
+    if (!inner || typeof inner !== 'object' || Array.isArray(inner)) return args
+    target = target[k] = { ...(inner as Record<string, unknown>) }
+  }
+  if (target.companyId === undefined || target.companyId === null) target.companyId = co
+  delete a.companyId
+  return a
+}
+
 const fail = (code: string, message: string, meta: CallMeta, hint?: string, errors?: unknown): CallResult => ({
   ok: false,
   error: { code, message, ...(hint ? { hint } : {}), ...(errors ? { errors } : {}) },
@@ -231,6 +248,10 @@ export class CommandLayer {
     try {
       // `--business Acme`: a business named by its name is its id from here on (an unknown name is not found)
       env = { ...env, args: this.businessByName(env.args, who.caller) }
+      // the short form (`task create "title"`) becomes the full request
+      if (spec.expand && env.args && typeof env.args === 'object' && !Array.isArray(env.args)) env = { ...env, args: spec.expand(env.args as Record<string, unknown>) }
+      // `--business X` lands at the top; a request that takes its business one level down (tasks:create's task) gets it there
+      if (channel) env = { ...env, args: nestCompany(env.args, this.d.takesCompany(channel)) }
       // a business caller's own business goes in before validation (some requests require one)
       const own = callerCompany(who.caller)
       const at = channel && own ? this.d.takesCompany(channel) : null
@@ -261,7 +282,10 @@ export class CommandLayer {
 
     // 6. rate
     const rateKey = who.token?.id ?? who.caller.kind
-    if (who.token && (!this.burst.take(rateKey) || !this.minute.take(rateKey))) {
+    // agent-context is read a noun at a time when `principia mcp` starts (~40 calls at once): it skips the per-second
+    // burst, never the per-minute cap
+    const introspect = spec.path[0] === 'agent-context'
+    if (who.token && ((!introspect && !this.burst.take(rateKey)) || !this.minute.take(rateKey))) {
       return fail('rate_limited', 'Too many calls; slow down (30 a second, 600 a minute)', meta)
     }
 

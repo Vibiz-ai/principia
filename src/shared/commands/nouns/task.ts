@@ -4,7 +4,34 @@ import { cmd, LIST } from '../define'
 export const TASK = [
   cmd('task list', 'tasks:list', 'A', 'B', 'R', 'Tasks on a business\'s board', { list: LIST, general: true }),
   cmd('task show', 'tasks:get', 'A', 'B', 'R', 'One task with its comments and work', { positional: ['id'], general: true }),
-  cmd('task create', 'tasks:create', 'A', 'B', 'W', 'File a task', { general: true, slack: true }),
+  cmd('task create', 'tasks:create', 'A', 'B', 'W', 'File a task on a business\'s board', {
+    general: true,
+    slack: true,
+    positional: ['title'],
+    // `task create "Fix the footer" --brief "…" [--parent task_…] [--repo-id repo_…]`, or the full `--task '{…}'`
+    expand: (a) => {
+      if (a.task !== undefined || typeof a.title !== 'string') return a
+      const { title, brief, description, parent, parentId, repoId, priority, status, assigneeProfileId, companyId, ...rest } = a
+      return {
+        ...rest,
+        task: {
+          title,
+          description: typeof brief === 'string' ? brief : typeof description === 'string' ? description : '',
+          ...(typeof companyId === 'string' ? { companyId } : {}),
+          repoId: typeof repoId === 'string' ? repoId : null,
+          status: typeof status === 'string' ? status : 'todo',
+          priority: typeof priority === 'number' ? priority : 0,
+          source: 'manual',
+          sourceUrl: null,
+          externalId: null,
+          assigneeProfileId: typeof assigneeProfileId === 'string' ? assigneeProfileId : null,
+          parentId: typeof parentId === 'string' ? parentId : typeof parent === 'string' ? parent : null,
+          dependencyIds: []
+        }
+      }
+    },
+    examples: ['principia task create "Fix the footer" --brief "It overlaps on mobile" --business Acme']
+  }),
   cmd('task update', 'tasks:update', 'A', 'B', 'W', 'Change a task', { undo: 'task update' }),
   cmd('task comment', 'tasks:comment', 'A', 'B', 'W', 'Comment on a task'),
   cmd('task brief', 'tasks:brief', 'A', 'B', 'W', 'Edit a task\'s brief'),

@@ -103,7 +103,13 @@ describe('argv', () => {
     expect(p.spec.path).toEqual(['agent', 'ask'])
     expect(p.json).toBe(true)
     expect(p.envelope).toMatchObject({ v: 1, command: ['agent', 'ask'], requestId: 'req_12345678', limit: 5, args: { agentId: 'agt_1', text: 'Fix the footer' } })
-    expect(() => parseArgv(['task', 'create', 'loose'])).toThrow(/no positional/)
+    expect(() => parseArgv(['task', 'list', 'loose'])).toThrow(/no positional/)
+    // CLI-FIRST.md §11: `task create <title>` is the short form; spec.expand makes the full request
+    const short = parseArgv(['task', 'create', 'Fix', 'it', '--brief', 'why', '--task-json-not-a-flag'])
+    expect(short.envelope.args).toMatchObject({ title: 'Fix it', brief: 'why' })
+    expect(byPath('task create')!.expand!({ title: 'Fix it', brief: 'why', companyId: 'co_a' })).toMatchObject({ task: { title: 'Fix it', description: 'why', companyId: 'co_a', source: 'manual', status: 'todo' } })
+    // a JSON flag value is the object it spells
+    expect(parseArgv(['task', 'create', '--task', '{"title":"x"}']).envelope.args).toEqual({ task: { title: 'x' } })
     expect(parseArgv(['task', 'create', '--args', '{"task":{"title":"x"}}']).envelope.args).toEqual({ task: { title: 'x' } })
     const r = parseArgv(['task', 'list', '--business', 'co_a', '--args', '{"status":["todo"]}', '--no-archived'])
     expect(r.envelope.args).toEqual({ companyId: 'co_a', status: ['todo'], archived: false })

@@ -27,6 +27,14 @@ const camel = (s: string): string => s.replace(/-([a-z0-9])/g, (_, c: string) =>
 function value(raw: string): unknown {
   if (raw === 'true') return true
   if (raw === 'false') return false
+  // a JSON object or array (`--task '{"title":"x"}'`): the request's nested fields
+  if (/^\s*[[{]/.test(raw)) {
+    try {
+      return JSON.parse(raw) as unknown
+    } catch {
+      /* plain text that starts with a bracket */
+    }
+  }
   if (/^-?\d+(\.\d+)?$/.test(raw) && raw.length < 16) return Number(raw)
   return raw
 }

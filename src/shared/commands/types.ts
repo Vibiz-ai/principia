@@ -56,6 +56,11 @@ export interface CommandSpec {
   stream?: boolean
   /** named flags of a composite (channel commands: their request schema) */
   flags?: readonly FlagSpec[]
+  /**
+   * The short form of a channel command's request (`task create "Fix it" --brief …` -> `{ task: {…} }`). Returns the
+   * args unchanged when they are already the full request. Pure.
+   */
+  expand?(args: Record<string, unknown>): Record<string, unknown>
   /** counts against depth / concurrency / spend (§8.2) */
   startsAgent?: boolean
   /** paged (§8.1); native = the handler takes the limit itself */

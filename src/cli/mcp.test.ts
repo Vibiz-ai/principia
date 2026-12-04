@@ -56,6 +56,17 @@ d('principia mcp (generated from the registry)', () => {
     expect(spy.mock.calls.map((c) => (c[0] as CallEnvelope).command)).toEqual([['business', 'headlines'], ['business', 'headlines']])
   })
 
+  it('starting with a real session token does not trip the per-second limit (agent-context a noun at a time)', async () => {
+    const f = makeFixture({ cli: { hq: { overview: () => overview, call: vi.fn() } } })
+    const { token } = f.tokens.mintWithCaller(AGENT_A, { ownerId: 's_agenta' })
+    f.handlers.set('tasks:list', () => [])
+    const call = (env: CallEnvelope) => f.layer.call(env, { kind: 'socket', token: env.token ?? null, peerPid: null })
+    const loaded = await loadTools(call, token)
+    expect(loaded.tools.length).toBeGreaterThan(40)
+    const r = await mcpHandlers(call, token, loaded).callTool('principia_task_list', { limit: 2 })
+    expect(r.isError).toBeUndefined()
+  })
+
   it('limit, cursor and request_id ride on the envelope, not in the args', async () => {
     const sent: CallEnvelope[] = []
     const r = await callTool(async (e) => (sent.push(e), { ok: true, result: [], meta: { command: 'task comment', requestId: 'req_mcp_123', caller: 'x', schema: '1.1' } }), 'pct_t', { path: ['task', 'comment'] }, { id: 'task_1', text: 'hi', request_id: 'req_mcp_123', limit: 3 })
