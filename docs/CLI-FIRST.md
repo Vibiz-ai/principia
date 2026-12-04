@@ -1,6 +1,6 @@
 # Principia, CLI-first (one command layer)
 
-Status: approved design; the Foundation (§13.1), the CLI (§13.2) and the Runtime (§13.3, minus the session daemon and Web Push) are built (see §13.1.1, §13.2.1 and §13.3.1 for where each differs from the design and why). Branch `feat/cli-first`. This doc wins on the command layer; CONTRACT.md still
+Status: approved design; the Foundation (§13.1), the CLI (§13.2), the Runtime (§13.3, minus the session daemon and Web Push) and the Business layer (§13.4, with approval pushes to the iPhone app) are built (see §13.1.1, §13.2.1, §13.3.1 and §13.4.1 for where each differs from the design and why). Branch `feat/cli-first`. This doc wins on the command layer; CONTRACT.md still
 wins on the IPC types it describes. If code and this doc disagree, fix one of them in the same commit.
 
 Principia is a business IDE: businesses with their own keys, memory, agents, board, Forum, Slack, connections, autopilot
@@ -1194,6 +1194,55 @@ Acceptance:
 4. From a plain Terminal (outside Principia) against the built app: `principia login` shows a code, the Mac card shows
    the same code, Approve → `principia business list` works with the founder's scope; the same token file used from a
    process inside a Principia session is refused (`peer_refused`); `principia logout` makes it stop working.
+
+#### 13.4.1 Business as built (where reality differs, and why)
+
+Schema 1.3 (the skill is regenerated). New tables `cmd_links` and `people` (one `founder` row, `company_ids` NULL =
+every business) are added in `DDL_COMMANDS`; new columns (`cmd_tokens.label`, `cmd_tokens.sliding_ms`,
+`phone_devices.push_token|push_env|push_at`) are healed in place, so no schema-version bump.
+
+- **vibiz (§12.1).** `src/main/business/vibiz.ts`. `vibiz status` has no `--json`, so the site part parses its text
+  (url, resources, the deployment marked live); payments and inbox use `payments --json` and `email mailboxes --json`.
+  Each read runs in an empty temp folder (no `vibiz.json` is ever picked up) with a minimal env: PATH, HOME, the
+  business's own `VIBIZ_API_KEY` from its keys, `VIBIZ_PROJECT=<slug>`; nothing else of the Mac's env. The key is
+  redacted from errors and secret-looking fields come back as `[hidden]`. A business without a key says so and runs
+  nothing. `vibiz.test.ts` checks that no allowlist token is a write verb and that the reader's only `exec` argv is the
+  allowlist. `business show` also degrades part by part: agents with Departments off are `[]`, not a failed answer.
+- **Logins (§12.2).** `src/main/business/logins.ts`. `business login <claude|codex>` prepares
+  `<companies>/<slug>/accounts/<provider>` (0700) and returns the argv (`claude auth login`, `codex login`) and env;
+  the CLI runs it in the founder's terminal (`--run false` only prints it). A folder counts as a login only once the
+  provider wrote one (`.claude.json` with `oauthAccount` or `.credentials.json`; `auth.json` for Codex), so a half
+  done login never breaks spawns. Settings, skills, plugins (Claude) and config/AGENTS/prompts/skills (Codex) are
+  symlinked from the system folders so a business keeps the founder's setup; nothing in the system folder is ever
+  written. Sessions (not cloud ones), `conversationExists` and engine steps merge the env. Limitation: conversations
+  started under a business login live in that folder, so the global Claude history list does not show them. No
+  Settings button yet (the UI phase); a Mac sheet login is the CLI's for now.
+- **People (§12.3).** `src/main/commands/people.ts`; dispatch checks `(person, business)` after the scope check: an
+  unknown person is `forbidden`, a business outside the person's list is `not_found`. `app people list` (H, F).
+- **Pairing (§12.4).** `src/main/commands/pairing.ts`. The Mac card is a sheet on a Principia window (a message box
+  with no window runs modal on macOS and stalls the whole main process, found in QA); headless, the card gets a small
+  window of its own. Besides the card, a paired terminal can approve another with `app cli-devices pending` and
+  `app cli-devices approve <id> --code <code>`. The request carries a one-time secret only the asking process holds,
+  and `login wait` must come from the same pid; a process inside any Principia session (the reaper's trees, escaped
+  ones by tty) is refused before a card shows. Pending is capped at 3, 10 per 10 minutes, 2 minutes each.
+  **Not rotated on use:** several `principia` processes share one token file, so rotation would race and log the
+  founder out; instead the token has a 30-day sliding expiry (`sliding_ms`, extended at most once a minute, no 12 h
+  idle cap). The token file is 0600 in a 0700 folder, readable by the founder's own processes (Keychain storage is
+  not done). `app cli install|uninstall [--dir]` replaces the Settings button for now and never replaces a file that
+  is not its own link. Text flags stay text in argv (`--code 0370` was the number 370).
+- **Approvals to the phone (§5 / §4).** `src/main/push/approvalPush.ts` + `src/cloud/control/push.ts`. The Mac cannot
+  hold the APNs key, so it asks the founder's linked cloud (`POST /v1/push`, Mac devices only) to send; the cloud
+  validates a strict body (token, environment, title, ask id, collapse id, kind) and sends through APNs HTTP/2 with an
+  ES256 JWT (`APNS_KEY_P8`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC`). A push never wakes the cloud
+  (`CloudLink.call(…, {wake:false})`); no cloud, no push, and the card in Needs you stays the source of truth. The
+  title says only the kind ("Approval needed: a delete"), never the business, command or args. Timeout policy: one
+  push when the card opens; a reminder at 80 % of its time when it had 10 minutes or more; one outcome push with the
+  same collapse id when it is decided or expires ("Expired: nobody answered, nothing was done"), replacing the old
+  one. The iPhone app sends its APNs token to the Mac (`POST /api/push`), registers the `PRINCIPIA_APPROVAL` category
+  (Approve needs the phone unlocked, Deny), answers from the notification with `POST /api/asks/:askId/answer` (the Mac
+  finds the card's business), a tap opens Needs you, and an approval card shows "Expires in N min. If nobody answers,
+  nothing is done." The `aps-environment` entitlement is in Release only, so a Debug build on a free team still signs.
+  Not verified end to end: no APNs key on the test cloud. PWA Web Push is not built.
 
 ### 13.5 Extras
 
