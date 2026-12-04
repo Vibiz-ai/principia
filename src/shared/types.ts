@@ -793,6 +793,15 @@ export type HiveErrorCode =
   | 'not_implemented'
   /** CONNECTIONS.md §3.2: the service is not connected for this purpose (the message carries the connect link) */
   | 'not_connected'
+  /** CLI-FIRST.md §2: the command layer's refusals */
+  | 'version_mismatch'
+  | 'confirm_required'
+  | 'rate_limited'
+  | 'request_conflict'
+  | 'limit_reached'
+  | 'token_expired'
+  | 'peer_refused'
+  | 'unknown_command'
 export interface HiveErrorShape {
   code: HiveErrorCode
   message: string
