@@ -64,6 +64,8 @@ export interface PhoneHost {
   cloudReady?(): boolean
   /** masks the vault's secrets in text the phone reads (task titles, descriptions, reports); absent: the terminal's */
   redact?(text: string): string
+  /** CLI-FIRST.md §13.4: this phone's APNs token for approval pushes (null: off). Absent: push is not available. */
+  pushToken?(deviceId: string, token: string | null, environment: 'sandbox' | 'production'): boolean
   log?: { warn(m: string, meta?: Record<string, unknown>): void }
 }
 
@@ -101,7 +103,8 @@ const BODIES = {
       ])
     })
     .strict(),
-  roomPost: z.object({ channelId: z.string().min(1).max(64), text: text() }).strict()
+  roomPost: z.object({ channelId: z.string().min(1).max(64), text: text() }).strict(),
+  pushRegister: z.object({ token: z.string().regex(/^[0-9a-f]{64,200}$/, 'Not an APNs device token').nullable(), environment: z.enum(['sandbox', 'production']).default('production') }).strict()
 }
 function body<K extends keyof typeof BODIES>(k: K, raw: unknown): z.infer<(typeof BODIES)[K]> {
   const r = BODIES[k].safeParse(raw)
@@ -236,6 +239,20 @@ export class PhoneApi implements RemoteApi {
   async handle(name: RemoteRouteName, params: Record<string, string>, raw: unknown, device: StoredDevice): Promise<unknown> {
     const d = await this.load()
     if (name === 'me') return this.me(d, device)
+    if (name === 'pushRegister') {
+      const b = body('pushRegister', raw)
+      if (!this.h.pushToken) throw new HttpError(403, 'Notifications are not available from this Mac yet')
+      if (!this.h.pushToken(device.id, b.token, b.environment)) throw new HttpError(404, 'This phone is not paired any more')
+      return { push: b.token ? 'on' : 'off' }
+    }
+    if (name === 'answerAskById') {
+      // a push carries the ask id only: its business is the ask's own (a card of no business the phone sees is 404)
+      const ask = params.askId ? d.asks.find((a) => a.id === params.askId) : undefined
+      if (!ask) throw notFound('Request')
+      const co = askCompany(d, ask)
+      if (!d.companies.some((c) => c.id === co)) throw notFound('Request')
+      return this.answerAsk(d, co, ask.id, body('answerAsk', raw))
+    }
     const companyId = this.company(d, params.companyId)
     switch (name) {
       case 'now':

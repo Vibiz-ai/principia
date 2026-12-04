@@ -16,6 +16,7 @@ import { SqliteDeviceStore } from './devices'
 import { RemoteService } from './service'
 import { fileKeep, findCloudflared } from './tunnel'
 import { phoneInvoke } from '../commands/hooks'
+import { PhonePushTokens } from '../push/approvalPush'
 
 const allowed = new Set<string>(PHONE_CHANNELS)
 
@@ -32,6 +33,8 @@ export function createRemote(o: { cloudReady?: () => boolean; mainDir: string; e
     newChat: ({ companyId, text, title, cloud }) => phoneInvoke('sessions:create', { companyId, adapter: 'claude', repoId: null, cols: 120, rows: 32, initialPrompt: text, title, ...(cloud ? { location: 'cloud' as const } : {}) }),
     ...(o.cloudReady ? { cloudReady: o.cloudReady } : {}),
     ...(o.terminal ? { terminal: o.terminal, redact: (t: string) => o.terminal!.redact(t) } : {}),
+    // CLI-FIRST.md §13.4: the phone's APNs token, for approval pushes through the linked cloud
+    ...(o.db ? { pushToken: (deviceId: string, token: string | null, env: 'sandbox' | 'production') => new PhonePushTokens(o.db!).set(deviceId, token, env) } : {}),
     log
   }
   return new RemoteService({

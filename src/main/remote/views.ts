@@ -246,7 +246,8 @@ export function phoneNeeds(d: PhoneData, companyId: Id): PhoneNeeds {
         options: ok ? phoneOptions(ask) : [],
         text: ok && ask.kind === 'question',
         at: ask.createdAt,
-        open
+        open,
+        ...(ask.cmdApprovalId ? { approval: { command: approvalCommandOf(ask.question), expiresAt: ask.expiresAt ?? null } } : {})
       })
     } else {
       asks.push({ id: i.key, title: i.kind === 'idle' ? 'Finished, your turn' : i.title, question: null, detail: i.kind === 'idle' ? (root ? saidPreview(root, 300) : null) ?? i.title : (i.detail ?? 'Waiting for you on the Mac'), who: w, options: [], text: false, at: i.at, open })
@@ -499,3 +500,8 @@ export function askCompany(d: PhoneData, ask: Ask & Stamped): Id {
 }
 
 export { taskOrigin }
+
+/** The approval card's command for the phone, from its question line ("principia task remove" -> "task remove"). */
+function approvalCommandOf(question: string | null): string {
+  return question?.replace(/^principia\s+/, '').slice(0, 80) || 'command'
+}

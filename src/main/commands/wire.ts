@@ -45,10 +45,20 @@ import { clone as gitClone, defaultGhExec, ghEnv } from '../onboarding/github'
 import { defaultCloneDir } from '../handlers/onboarding'
 import { PERSONAL_COMPANY_ID } from '../../shared/company'
 import { FOUNDER_CLI } from '../../shared/commands/types'
+import { execFile } from 'node:child_process'
+import { BrowserWindow, dialog } from 'electron'
+import { People } from './people'
+import { isPairingCommand, pairOverSocket, Pairing, type PairView } from './pairing'
+import { VibizLinks, VibizReader, VIBIZ_KEY, type VibizExec } from '../business/vibiz'
+import type { BusinessHost } from './composite/business'
+import { baseChildEnv } from '../loginEnv'
+import { ApprovalPush, PhonePushTokens } from '../push/approvalPush'
+import type { PushSendResponse } from '../../shared/cloud'
 
 export interface CommandWiring {
   layer: CommandLayer
   tokens: Tokens
+  pairing: Pairing
   socketPath: string
   peerStatus: PeerStatus
   close(): Promise<void>
@@ -218,6 +228,88 @@ function cliHost(h: Hive): Omit<CliHost, 'appVersion'> {
   }
 }
 
+/** §12.1: runs one allowlisted vibiz read (vibiz.ts builds the argv; nothing from a request reaches it). */
+const execVibiz: VibizExec = (argv, o) =>
+  new Promise((resolve) => {
+    execFile(argv[0]!, argv.slice(1), { env: o.env, cwd: o.cwd, timeout: o.timeoutMs, maxBuffer: 2 * 1024 * 1024 }, (e, stdout, stderr) => {
+      const code = e ? (typeof (e as { code?: unknown }).code === 'number' ? (e as unknown as { code: number }).code : 1) : 0
+      resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') || (e && code !== 0 && !stderr ? e.message : '') })
+    })
+  })
+
+/** §12: what `business show`, `business link|login` read and change. */
+function businessHost(h: Hive, db: Hive['db']): BusinessHost {
+  const links = new VibizLinks(db)
+  const vibiz = new VibizReader({
+    exec: execVibiz,
+    keyOf: (companyId) => {
+      try {
+        return h.vault.resolve([VIBIZ_KEY], companyId)[VIBIZ_KEY] ?? null
+      } catch {
+        return null
+      }
+    },
+    baseEnv: () => baseChildEnv()
+  })
+  return {
+    passport: (id) => {
+      const p = h.company.listPassports({ includeArchived: true }).find((x) => x.id === id)
+      return p ? { id: p.id, name: p.name, mission: p.mission ?? '', audience: p.audience ?? '', products: p.products ?? '', goals: p.goals ?? '', pausedAt: p.pausedAt ?? null, archivedAt: p.archivedAt ?? null, autopilot: !!p.autopilot } : null
+    },
+    projects: async (id) => {
+      const all = (await invokeLocal('repos:list', {} as never)) as { id: string; name: string; companyId?: string | null }[]
+      return (Array.isArray(all) ? all : []).filter((r) => (r.companyId ?? PERSONAL_COMPANY_ID) === id).map((r) => ({ id: r.id, name: r.name }))
+    },
+    agents: async (id) => {
+      const all = (await invokeLocal('companyAgents:list', { companyId: id } as never)) as { id: string; name: string; kind: string; pausedAt: string | null; archivedAt: string | null }[]
+      return (Array.isArray(all) ? all : []).filter((a) => !a.archivedAt).map((a) => ({ id: a.id, name: a.name, kind: a.kind, paused: !!a.pausedAt }))
+    },
+    links,
+    vibiz,
+    logins: h.businessLogins
+  }
+}
+
+/**
+ * §12.4: the Mac card of a terminal asking to pair: the code it shows, Approve or Deny. Closes itself when the request
+ * is decided elsewhere or expires (the signal).
+ */
+/**
+ * The Mac's card for `principia login`. Always a sheet on a window: on macOS a message box with no window runs modal
+ * and stalls the whole main process (every socket call, every agent) until it is answered. With no window open (a
+ * headless Principia) the card gets a small window of its own, closed when the card is answered or ends.
+ */
+async function pairCard(r: PairView, signal: AbortSignal): Promise<'approve' | 'deny' | null> {
+  const open = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.isVisible())
+  const own = open
+    ? null
+    : new BrowserWindow({ width: 480, height: 120, title: 'Pair a terminal', resizable: false, minimizable: false, maximizable: false, fullscreenable: false, backgroundColor: '#0a0c0d', show: true, webPreferences: { sandbox: true, javascript: false } })
+  const win = open ?? own!
+  try {
+    try {
+      app.focus({ steal: true })
+      win.focus()
+    } catch {
+      /* the sheet still shows */
+    }
+    const res = await dialog.showMessageBox(win, {
+      type: 'question',
+      buttons: ['Deny', 'Approve'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Pair a terminal',
+      message: `Let a terminal act as you? Code ${r.code}`,
+      detail: `${r.label} asks to use Principia as you (the founder): every business, every command.\n\nApprove only if your terminal shows the code ${r.code}. It stays paired while you use it (30 days from the last use); principia logout or app cli-devices revoke ends it.`,
+      signal
+    })
+    if (signal.aborted) return null
+    return res.response === 1 ? 'approve' : 'deny'
+  } finally {
+    if (own && !own.isDestroyed()) own.destroy()
+  }
+}
+
 /** HIVE_DEV_FOUNDER_CLI (dev builds only): `<userData>/cli/founder.token`, 0600, one day, a fresh one each start. */
 function writeDevFounderToken(userData: string, tokens: Tokens): void {
   try {
@@ -241,6 +333,7 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
     }
   }
   const tokens = new Tokens(db)
+  const people = new People(db)
   const requests = new Requests(db)
   const audit = new Audit(db, redact)
   const approvals = new Approvals(db)
@@ -259,6 +352,19 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
   ])
   const peerStatus: PeerStatus = peerCred && reaper && typeof reaper.belongsTo === 'function' ? 'ok' : 'unavailable'
   if (peerStatus === 'unavailable') log.warn('commands: socket peer check unavailable (native/peercred not built); tokens still work')
+
+  // §12.4: a terminal pairs as the founder only from outside every Principia session (the founder token's own rule)
+  const pairing = new Pairing({
+    tokens,
+    refuse: async (pid) => {
+      if (!reaper) return null
+      if (await reaper.underAnyOwner(pid)) return 'it runs inside a Principia session'
+      return typeof reaper.escapedOwner === 'function' ? await reaper.escapedOwner(pid) : null
+    },
+    confirm: (r, signal) => pairCard(r, signal),
+    log
+  })
+  const business = businessHost(h, db)
 
   const takes = new Map<string, string[] | null>()
   const fields = new Map<string, Map<string, FieldKind> | null>()
@@ -280,7 +386,26 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
     requests,
     audit,
     limits,
-    composites: makeComposites({ approvals, audit, requests, limits, appVersion: app.getVersion(), cli: cliHost(h), requestSchema, runtime: () => h.runtime?.host ?? null }),
+    composites: makeComposites({
+      approvals,
+      audit,
+      requests,
+      limits,
+      appVersion: app.getVersion(),
+      cli: cliHost(h),
+      requestSchema,
+      runtime: () => h.runtime?.host ?? null,
+      business: () => business,
+      people: () => people,
+      cliDevices: () => ({
+        tokens,
+        pairing,
+        // packaged: the app's own Contents/Resources/bin/principia; dev: the launcher written at startup
+        cliTarget: () => (app.isPackaged ? path.join(process.resourcesPath, 'bin', 'principia') : path.join(h.paths.userData, 'run', 'bin', 'principia')),
+        pathEnv: () => baseChildEnv().PATH ?? process.env.PATH ?? ''
+      })
+    }),
+    people,
     agentRoutes: makeAgentRoutes({
       run: (owner, args, signal) => {
         if (!h.author) throw new HiveError('not_implemented', 'Workflow runs by agents are not available in this Principia')
@@ -320,6 +445,19 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
   })
   setCommandLayer(layer)
   setUiDispatch((channel, req, run) => layer.ui(channel, req, run))
+  // §5 / §13.4: an approval card reaches the founder's phone by push (through the linked cloud; never wakes it)
+  const push = new ApprovalPush({
+    tokens: new PhonePushTokens(db),
+    relay: () => {
+      const link = h.cloud?.link
+      if (!link?.linked) return null
+      return { send: (p) => link.call((c) => c.call<PushSendResponse>('pushSend', { body: p }), { wake: false }) }
+    },
+    log
+  })
+  approvals.on('changed', (v: Parameters<ApprovalPush['onChanged']>[0]) => {
+    void push.onChanged(v).catch((e: unknown) => log.warn('push: failed', { e: String(e) }))
+  })
   approvals.start()
 
   const socketPath = socketPathFor(h.paths.userData)
@@ -332,6 +470,9 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
       handle: (env, peerPid, stream) => {
         // §13.3: `principia status` with no token says only that Principia runs (serve, serve service status)
         if (!env.token && isPublicStatus(env.command)) return Promise.resolve(publicStatus({ appVersion: app.getVersion(), headless: h.runtime?.host.headless() ?? false, peerCheck: peerStatus }))
+        // §12.4: `principia login` has no token yet: it asks to pair, then collects its founder token
+        const pairStep = !env.token ? isPairingCommand(env.command) : null
+        if (pairStep) return pairOverSocket(pairing, pairStep, env, peerStatus === 'ok' ? peerPid : undefined, stream)
         return layer.call(env, { kind: 'socket', token: env.token ?? null, peerPid: peerStatus === 'ok' ? peerPid : undefined, stream })
       }
     })
@@ -366,10 +507,12 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
   return {
     layer,
     tokens,
+    pairing,
     socketPath,
     peerStatus,
     close: async () => {
       clearInterval(prune)
+      push.stop()
       approvals.stop()
       setUiDispatch(null)
       setCommandLayer(null)

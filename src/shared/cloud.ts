@@ -738,7 +738,9 @@ export const CLOUD_ROUTES = {
   chatStart: 'POST /v1/chats/:id',
   chatStop: 'POST /v1/chats/:id/stop',
   chatDelete: 'DELETE /v1/chats/:id',
-  chatTranscript: 'GET /v1/chats/:id/transcript'
+  chatTranscript: 'GET /v1/chats/:id/transcript',
+  // CLI-FIRST.md §5 / §13.4: the push relay for approval cards (the cloud holds the APNs key; only a title and an ask id go)
+  pushSend: 'POST /v1/push'
 } as const
 export type CloudRouteName = keyof typeof CLOUD_ROUTES
 
@@ -874,3 +876,33 @@ const KNOWN_KEYS: Record<string, string> = {
 export function knownKey(name: string): string | null {
   return KNOWN_KEYS[name] ?? null
 }
+
+// ---------- push relay (CLI-FIRST.md §5, §13.4) ----------
+
+/**
+ * One push to one phone, through the cloud (it holds the APNs key; the Mac cannot reach APNs on its own). Only a title
+ * (no work content: "Approval needed: a delete") and the ask id travel; the phone fetches the card from the Mac.
+ * `collapseId` makes a later push (the outcome) replace the earlier one on the phone.
+ */
+export interface PushSendRequest {
+  /** the phone's APNs device token, hex */
+  token: string
+  environment: 'sandbox' | 'production'
+  title: string
+  askId: string
+  collapseId: string
+  /** approval: Approve / Deny actions on the notification; outcome: a plain line that replaces it */
+  kind: 'approval' | 'outcome'
+}
+export interface PushSendResponse {
+  sent: boolean
+  /** why not (APNs said so, or no APNs key on this cloud) */
+  reason?: string | null
+  /** the token is no longer valid on this phone (APNs 410 / BadDeviceToken): the Mac forgets it */
+  unregistered?: boolean
+}
+export const PUSH_TITLE_MAX = 120
+export const APNS_TOKEN_RE = /^[0-9a-f]{64,200}$/
+export const PUSH_ASK_ID_RE = /^ask_[A-Za-z0-9_-]{1,64}$/
+/** the notification category the iPhone app registers (Approve / Deny actions) */
+export const PUSH_APPROVAL_CATEGORY = 'PRINCIPIA_APPROVAL'

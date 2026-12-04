@@ -37,6 +37,7 @@ import { createQueue } from './queue'
 import { createSync, decodeCursor } from './sync'
 import { usageSummary } from './usage'
 import { createWrappedDek, openVault } from './vault'
+import { relayPush, type PushSender } from './push'
 
 export interface ControlAppOptions {
   config: ControlConfig
@@ -55,6 +56,8 @@ export interface ControlAppOptions {
   activityMs?: number
   /** tests: /proc, the shell's grace and binary (phoneTools.ts) */
   phoneTools?: Pick<PhoneToolsDeps, 'procRoot' | 'shellGraceMs' | 'shell'>
+  /** CLI-FIRST.md §13.4: the APNs sender for the Mac's approval pushes (null / absent: push is not set up here) */
+  push?: PushSender | null
 }
 
 type Policy = 'open' | 'device' | 'any' | 'pair' | 'session'
@@ -318,6 +321,8 @@ export function createControlApp(o: ControlAppOptions): ControlApp {
 
     switch (name) {
       case 'health': return ok({ ok: true, api: CLOUD_API_VERSION, workspaceId: ctx.workspaceId })
+      // a Mac device only (routePolicy 'device'; a phone's token is refused above): one notification, nothing stored
+      case 'pushSend': return ok(await relayPush(o.push ?? null, await body()))
       case 'pairStart': {
         const out = mintPairingCode(ctx)
         ctx.audit(actor, 'pair.start', null, null, {})

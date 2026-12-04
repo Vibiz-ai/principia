@@ -1035,3 +1035,33 @@ describe('a terminal session on the phone', () => {
     api.dispose()
   })
 })
+
+describe('approval pushes on the Phone API (CLI-FIRST.md §13.4)', () => {
+  it('pushRegister keeps the token with this device only; null turns it off; a Mac without push says so', async () => {
+    const { host } = world()
+    const set: unknown[] = []
+    const api = new PhoneApi({ ...host, pushToken: (id, token, env) => (set.push([id, token, env]), id === 'dev_1') })
+    const token = 'ab'.repeat(32)
+    expect(await api.handle('pushRegister', {}, { token, environment: 'sandbox' }, dev)).toEqual({ push: 'on' })
+    expect(await api.handle('pushRegister', {}, { token: null }, dev)).toEqual({ push: 'off' })
+    expect(set).toEqual([['dev_1', token, 'sandbox'], ['dev_1', null, 'production']])
+    await expect(api.handle('pushRegister', {}, { token: 'not-a-token' }, dev)).rejects.toMatchObject({ status: 400 })
+    await expect(api.handle('pushRegister', {}, { token, extra: 'x' }, dev)).rejects.toMatchObject({ status: 400 })
+    await expect(api.handle('pushRegister', {}, { token }, { ...dev, id: 'dev_gone' })).rejects.toMatchObject({ status: 404 })
+    await expect(new PhoneApi(host).handle('pushRegister', {}, { token }, dev)).rejects.toMatchObject({ status: 403 })
+  })
+  it('answerAskById finds the card\'s own business; an unknown card is 404 and nothing is answered', async () => {
+    const { host, d } = world()
+    const api = new PhoneApi(host)
+    await expect(api.handle('answerAskById', { askId: 'ask_zzz' }, { optionId: 'allow' }, dev)).rejects.toMatchObject({ status: 404 })
+    expect(d.calls.filter((c) => c.channel === 'asks:answer')).toEqual([])
+    // the phone's limits still hold
+    await expect(api.handle('answerAskById', { askId: 'ask_a' }, { optionId: 'always' }, dev)).rejects.toMatchObject({ status: 400 })
+    await api.handle('answerAskById', { askId: 'ask_b' }, { optionId: 'allow' }, dev)
+    expect(d.calls.find((c) => c.channel === 'asks:answer')?.req).toEqual({ askId: 'ask_b', optionId: 'allow' })
+  })
+  it('the routes are in REMOTE_ROUTES with no business in the path', () => {
+    expect(matchRemoteRoute('POST', '/api/push')?.name).toBe('pushRegister')
+    expect(matchRemoteRoute('POST', '/api/asks/ask_9/answer')).toMatchObject({ name: 'answerAskById', params: { askId: 'ask_9' } })
+  })
+})
