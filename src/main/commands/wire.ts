@@ -114,7 +114,12 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
   approvals.setSink(askSink(h))
 
   const reaper = h.reaper as Reaper | null
-  const peerCred = loadPeerCred([path.join(process.resourcesPath ?? '', 'native', 'peercred.node'), path.join(app.getAppPath(), 'native', 'peercred', 'build', 'Release', 'peercred.node')])
+  // packaged: Contents/Resources/native; dev (out/main/index.js): the repo's native/peercred build
+  const peerCred = loadPeerCred([
+    path.join(process.resourcesPath ?? '', 'native', 'peercred.node'),
+    path.join(__dirname, '..', '..', 'native', 'peercred', 'build', 'Release', 'peercred.node'),
+    path.join(app.getAppPath(), 'native', 'peercred', 'build', 'Release', 'peercred.node')
+  ])
   const peerStatus: PeerStatus = peerCred && reaper && typeof reaper.belongsTo === 'function' ? 'ok' : 'unavailable'
   if (peerStatus === 'unavailable') log.warn('commands: socket peer check unavailable (native/peercred not built); tokens still work')
 
