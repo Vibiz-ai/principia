@@ -1,0 +1,919 @@
+# Principia, CLI-first (one command layer)
+
+Status: approved design, ready to build. Branch `feat/cli-first`. This doc wins on the command layer; CONTRACT.md still
+wins on the IPC types it describes. If code and this doc disagree, fix one of them in the same commit.
+
+Principia is a business IDE: businesses with their own keys, memory, agents, board, Forum, Slack, connections, autopilot
+and a phone app, that also does code work fully (projects, worktrees, terminals, diffs, PRs). This doc makes one
+**command layer** the infrastructure of all of it, the way Orca's runtime sits under `orca` (studied:
+`/Applications/Orca.app/Contents/Resources/bin/orca`, `orca agent-context --json` = `{schemaVersion, commandCount,
+commands[{command, path, aliases, summary, usage, flags, positionalArgs, examples, notes}]}`, `--retry-request` +
+`request-show`, `terminal read/wait`, `serve` + `serve service install`, `terminal-daemon`, `skills get`).
+
+Out of scope (do not build): Jira, Linear agent commands, speech/voice dictation. The `linear:*` channels stay as they
+are, founder-only, and get no agent commands.
+
+---
+
+## 1. Architecture
+
+```
+                     ┌───────────── thin clients ─────────────────────────────────────────────┐
+  Mac UI (renderer)  principia CLI   MCP tools (generated)   Phone API   Slack runs   Cloud chats
+   Electron IPC      unix socket     `principia mcp` stdio   HTTPS/WS    (in-process) (hostedMcp → Mac)
+        │                 │                  │                  │            │             │
+        └─────────────────┴──────────┬───────┴──────────────────┴────────────┴─────────────┘
+                                     ▼
+                     src/main/commands/dispatch.ts   ONE call path
+     caller → audience → args (zod) → scope → rate → idempotency → limits → approval → handler
+                                     → bounded output → audit → envelope
+                                     ▼
+                     the existing handlers (src/main/handlers/*, chat/wire, remote/wire, browser/wire,
+                     author broker, hq.ts, taskTools, forum service), reached through invokeLocal()
+                                     ▼
+                     hive.db (+ backups) · session daemon · engine · cloud link
+```
+
+Rules:
+
+1. **One registry.** `src/shared/commands/registry.ts` lists every command once. It is built from the typed IPC surface
+   (`InvokeMap` in `src/shared/ipc.ts` and its extensions `PlansInvokeMap`, `ChatInvokeMap`, `RemoteInvokeMap`,
+   `BrowserInvokeMap`, `UpdatesInvokeMap`: 397 channels today) and the zod schemas in `src/main/ipcSchemas.ts`
+   (`REQUEST_SCHEMAS`, which already composes `CLOUD_/PLANS_/CHAT_/REMOTE_/BROWSER_REQUEST_SCHEMAS`). A compile-time check,
+   modeled on the `_exhaustive` check under `INVOKE_CHANNELS`, fails the build when a channel is neither mapped to a
+   command nor listed in `UI_ONLY` with a reason.
+2. **One call path.** Every client ends in `dispatch()`. The renderer's Electron IPC (`handle()` in `src/main/ipc.ts`)
+   is re-pointed at it with the caller `founder/ui`; the Phone API (`src/main/remote/api.ts`, which already calls the
+   desktop handlers through a fixed `PHONE_CHANNELS` list) calls it with `founder/phone`; the CLI socket, the generated
+   MCP server, Slack runs and cloud chats call it with their token's caller.
+3. **Handlers stay.** No handler logic moves in the foundation. A command is a typed adapter: argv/MCP args →
+   `InvokeReq<C>` → `invokeLocal(channel, req)` (it already validates with `parseRequest`). Commands that are not one
+   channel (`wait`, `watch`, `business show`, `chat result`, the browser tool ops) are **composite** commands with a
+   function in `src/main/commands/composite/`.
+4. **Logic has one copy.** MCP tools (`hq_*`, `task_*`, `forum_*`, `hive_*`, `slack_*`, `company_*`,
+   `connections_list`, `principia_*`, `browser_*`) become generated from the registry (§10). Their current bodies
+   (hq.ts, taskTools.ts, forum service, author broker, browser tools.ts) are called only through registry commands.
+
+### 1.1 Files (new unless marked)
+
+| Path | What |
+| --- | --- |
+| `src/shared/commands/types.ts` | `CommandSpec`, `Caller`, `Audience`, `Scope`, `Risk`, `ApprovalKind`, `CallEnvelope`, `CallResult`, exit codes |
+| `src/shared/commands/version.ts` | `COMMAND_SCHEMA = { major: 1, minor: 0 }` |
+| `src/shared/commands/nouns/<noun>.ts` | the specs of one noun (business, agent, chat, task, project, worktree, terminal, workflow, memory, keys, connection, browser, search, spend, cloud, artifact, ask, activity, forum, slack, app, meta) |
+| `src/shared/commands/registry.ts` | `COMMANDS`, `byPath()`, `byChannel()`, `UI_ONLY: Record<InvokeChannel, string>`, exhaustiveness check, `commandsHash` |
+| `src/shared/commands/argv.ts` | pure argv → args parser driven by a spec's flags (used by the CLI and tests) |
+| `src/main/commands/dispatch.ts` | the pipeline (§2) |
+| `src/main/commands/callers.ts` | resolve a `Caller` from a token, a `LiveOwner`, the UI, the phone |
+| `src/main/commands/context.ts` | `AsyncLocalStorage<CallContext>` (same pattern as `authorCompany` in `src/main/author/wire.ts`) |
+| `src/main/commands/tokens.ts` | mint / verify / revoke session tokens (§3.2) |
+| `src/main/commands/peer.ts` + `native/peercred/` | peer pid/uid of a socket connection and the process-tree check |
+| `src/main/commands/socket.ts` | the local socket server (JSON lines) |
+| `src/main/commands/scope.ts` | the scope matrix (§4) |
+| `src/main/commands/approvals.ts` | ask-first approvals (§5) |
+| `src/main/commands/requests.ts` | idempotency (§6) |
+| `src/main/commands/audit.ts` | audit + undo (§7) |
+| `src/main/commands/limits.ts`, `paging.ts` | paging, output bounds, depth/concurrency/spend (§8) |
+| `src/main/commands/events.ts` | event scoping for `watch` / `wait` (§9) |
+| `src/main/commands/agentContext.ts` | `agent-context` for one caller (§10) |
+| `src/main/commands/mcp.ts`, `mcpAliases.ts` | generated MCP tools and the old tool names as aliases |
+| `src/main/commands/composite/*.ts` | non-1:1 commands |
+| `src/main/commands/wire.ts` | `registerCommandLayer(h)`: socket, token hooks, IPC re-point; called from `registerAllHandlers` |
+| `src/cli/main.ts` | the `principia` CLI and `principia mcp`; bundled as `out/main/principia-cli.js` (new `electron.vite.config.ts` input `principia-cli`) |
+| `build/bin/principia` | shell launcher shipped at `Principia.app/Contents/Resources/bin/principia` (new `extraResources` entry in `electron-builder.yml`: `from: build/bin, to: bin`) |
+| `src/daemon/main.ts` | the session daemon, `out/main/principia-daemon.js` (runtime phase) |
+| `src/main/db/schema.ts` (changed) | `DDL_COMMANDS`: `cmd_tokens`, `cmd_requests`, `cmd_approvals`, `cmd_audit`, `cmd_links`, `people`; `SCHEMA_VERSION` + 1 with a migration in `src/main/db/index.ts` |
+| `resources/skills/principia/SKILL.md` | generated by `scripts/gen-principia-skill.mjs` from the registry |
+
+### 1.2 The CommandSpec
+
+```ts
+// src/shared/commands/types.ts
+export type Audience = 'agent' | 'human' | 'ui'   // agent: agents and humans; human: founder (CLI, phone) only; ui: Mac window only, never in the CLI
+export type Risk = 'read' | 'write' | 'irreversible'
+export type ApprovalKind = 'money' | 'customer_email' | 'public_post' | 'delete' | 'use_key' | 'publish_code' | 'routine'
+export type Scope =
+  | 'founder'   // founder only
+  | 'general'   // founder + General: across every business (headlines and starting work only)
+  | 'business'  // the caller's own business; founder and General may name one with --business
+  | 'mine'      // only objects the caller is or started (its session, its task and children, its runs)
+export interface CommandSpec<C extends InvokeChannel | null = InvokeChannel | null> {
+  path: readonly string[]                 // ['task', 'create']
+  aliases?: readonly (readonly string[])[]
+  summary: string
+  usage: string
+  target: { channel: C } | { tool: string } | { composite: string }
+  audience: Audience
+  scope: Scope
+  risk: Risk
+  approval?: ApprovalKind                 // required when risk === 'irreversible'
+  startsAgent?: boolean                   // counts against depth/concurrency/spend (§8.2)
+  list?: { defaultLimit: number; maxLimit: number; native?: boolean }   // paged (§8.1)
+  flags: readonly FlagSpec[]; positional?: readonly ArgSpec[]
+  toRequest?(args: ParsedArgs, ctx: CallContext): unknown   // argv/MCP args → InvokeReq<C>; default: args as is
+  resolveTarget?(req: unknown, h: ScopeHost): Target        // which business/session/task the call touches (§4)
+  undo?(req: unknown, before: unknown, result: unknown): { path: string[]; args: unknown } | null
+  examples?: readonly string[]; notes?: readonly string[]
+}
+```
+
+---
+
+## 2. The call pipeline (`src/main/commands/dispatch.ts`)
+
+`dispatch(envelope, transportCaller): Promise<CallResult>`; the steps run in this order and stop at the first refusal.
+
+1. **Envelope + version.** `{ v: 1, schema: '1.<minor>', command: string[] | channel, args, requestId?, cursor?,
+   limit?, wait?, yes? }`. Major mismatch → `version_mismatch` (exit 4). Minor mismatch → runs, `meta.warning`.
+2. **Caller.** From the transport: Electron IPC → `founder/ui`; Phone API → `founder/phone`; socket → token (§3).
+3. **Command + audience.** Unknown → `unknown_command` with the closest paths. `ui` commands are refused off the
+   Electron transport. `human` commands are refused for every caller that is not the founder. The phone is further
+   limited to `PHONE_CHANNELS` (kept as is).
+4. **Args.** `spec.toRequest` then `parseRequest(channel, req)` (existing zod). Errors → `bad_request` with field paths.
+5. **Scope.** `spec.resolveTarget` → `{ companyId, sessionId?, taskId?, runId? }`; `scope.ts` decides (§4). Refusal →
+   `forbidden` (exit 5) naming the scope, never the other business's data.
+6. **Rate.** Per token: 30 calls/s burst, 600/min (`KeyedRateLimit` from `src/main/remote/auth.ts`). → `rate_limited`.
+7. **Idempotency** (risk ≠ read): replay / in progress / conflict (§6).
+8. **Limits** (`startsAgent`): depth, concurrency, spend (§8.2). Over spend becomes an approval, not a refusal.
+9. **Approval** (risk = irreversible): founder/ui → runs (the UI keeps its own `ui:confirm`); founder/cli → needs
+   `--yes` else `confirm_required`; everyone else → `waiting_for_you` (exit 3) and an approval card (§5).
+10. **Execute** inside `context.run({ caller, requestId, depth, auditId })`, through `invokeLocal` / the tool / the
+    composite. Handlers that spawn sessions or runs read the context to stamp `started_by` and `depth`.
+11. **Bound** the output (§8.1).
+12. **Record** the request outcome (§6) and the audit row with the undo (§7).
+13. **Envelope.**
+
+```jsonc
+{ "ok": true, "result": {…}, "meta": { "command": "task create", "requestId": "r_…", "caller": "agent:co_x/s_y",
+  "schema": "1.0", "nextCursor": "…", "truncated": false, "replayed": false, "warning": null } }
+{ "ok": true, "status": "waiting_for_you", "approval": { "id": "ap_…", "kind": "delete", "summary": "…", "expiresAt": "…" }, "meta": {…} }
+{ "ok": false, "error": { "code": "forbidden", "message": "…", "hint": "…" }, "meta": {…} }
+```
+
+CLI exit codes: 0 ok, 1 error, 2 usage, 3 waiting for you, 4 version mismatch, 5 forbidden, 6 Principia not reachable,
+7 wait timed out, 8 approval denied or expired.
+
+Error codes reuse `HiveError` (`src/shared/errors.ts`) plus `version_mismatch`, `confirm_required`, `rate_limited`,
+`request_conflict`, `limit_reached`, `token_expired`, `peer_refused`.
+
+---
+
+## 3. Identity and tokens
+
+### 3.1 Callers (`src/main/commands/callers.ts`)
+
+```ts
+export type Caller =
+  | { kind: 'founder'; via: 'ui' | 'cli' | 'phone'; personId: 'founder' }
+  | { kind: 'general'; sessionId: Id; personId: 'founder' }                       // a chat in co_personal (PERSONAL_COMPANY_ID, named General)
+  | { kind: 'agent'; companyId: Id; sessionId: Id | null; agentId: Id | null; runId: Id | null; stepId: Id | null }
+  | { kind: 'task'; companyId: Id; taskId: Id; runId: Id; stepId: Id }            // a run that holds a board task
+  | { kind: 'slack'; companyId: Id; runId: Id | null; sessionId: Id | null; triggerId: Id | null }
+```
+
+Resolution reuses what exists, never the request's content (the author broker's rule, `src/main/author/broker.ts`):
+`LiveOwner` (`{sessionId}` or `{stepId, runId}`) → session → `companyId` (`co_personal` → `general`); a step whose run
+holds a board task → `task` (the same test `TASK_AUTHOR_TOOLS` uses); a run started by a Slack trigger or a session from
+`slack:askAgent` → `slack`. Cloud chats keep their Mac session's caller: `hostedMcp.ts` forwards calls from the Mac
+session it belongs to. `personId` is on every caller, audit row and approval so a business can later have more than one
+person (§12.3).
+
+### 3.2 Tokens (`src/main/commands/tokens.ts`, table `cmd_tokens`)
+
+- **Minted at spawn**, one per owner: `SessionManager` in `src/main/sessions.ts` (next to `HIVE_SPAWN_ID`), chat
+  sessions (`src/main/chat/chatSession.ts`, `codexSession.ts`), engine steps (where the Forum mints its step token,
+  `src/main/forum/service.ts`), Slack runs. Value `pct_` + 32 random bytes base32; only its SHA-256 is stored.
+- **Bound**: owner (`s_…` / `st_…`), the `Caller`, `depth`, `parentTokenId`, `issuedAt`, `expiresAt`, `lastUsedAt`.
+- **Short-lived**: dies when its owner ends (session exit/kill/remove, step end, run cancel: the same hooks the reaper
+  uses), or after 12 h without use, or 7 days at most; a step token also dies at the step's timeout.
+- **Never widens**: a token can mint a child token only for a session/run its caller starts (`chat start`, `task start`,
+  `agent ask`), with the same or a narrower caller and `depth + 1`. Scope and caller are frozen at mint; no command
+  changes them.
+- **Env** given to the owner (via `buildChildEnv`'s `hive` map, `src/main/childEnv.ts`): `PRINCIPIA_TOKEN`,
+  `PRINCIPIA_SOCKET`, `PRINCIPIA_SCHEMA=1.<minor>`, and `PATH` with `<userData>/run/bin` first (holds the `principia`
+  launcher written at startup with this build's exec path, the Forum-shim pattern). Never in argv.
+- **Founder CLI token** (§12.4) is separate, lives in `<userData>/cli/founder.token` (0600), and the CLI ignores it
+  whenever `HIVE_SPAWN_ID` is set (inside any Principia session).
+
+### 3.3 The socket and the peer check (`socket.ts`, `peer.ts`)
+
+- Unix domain socket `<userData>/run/principia.sock`, dir 0700, socket 0600. When the path is over 100 bytes (macOS
+  `sun_path` is 104) it is `$TMPDIR/principia-<sha256(userData)[0..8]>.sock` in a 0700 dir. No TCP port.
+- Protocol: JSON lines; one request per line, one response line (`watch`/`wait` stream several). Max request 256 KiB.
+- **Peer check** on accept: `native/peercred` (a ~40-line N-API addon, `getsockopt(LOCAL_PEERPID)` and
+  `getpeereid`, rebuilt with better-sqlite3 and node-pty in `postinstall`, asar-unpacked) gives the peer's pid and uid.
+  - uid must equal ours, always.
+  - session/step tokens: the peer pid must belong to the token owner's tree: its process group, or an ancestor chain
+    (ppid, from the reaper's `ps` parsing in `src/main/engine/reaper.ts`, cached 2 s) reaching the owner's leader, or
+    the reaper sampler's known descendants of that owner. Else `peer_refused`.
+  - the founder CLI token: the peer must **not** descend from any live Principia owner (an agent can never borrow the
+    founder's terminal token).
+  - addon missing (dev without rebuild): tokens still work, `principia status` shows `peerCheck: unavailable` and the
+    log warns once. The packaged build must have it (acceptance §13.1).
+
+Why a leaked token is close to useless: it works only on this Mac, only through the local socket, only from inside the
+owner's own process tree, only while the owner lives (12 h idle cap), only within its business, can never reach secret
+values (no command returns them, §11 keys), and every irreversible command still waits for the founder's click.
+
+---
+
+## 4. Scopes (`src/main/commands/scope.ts`)
+
+Who can reach what, by the spec's `scope` and the caller:
+
+| Caller | `founder` | `general` | `business` | `mine` | audience allowed |
+| --- | --- | --- | --- | --- | --- |
+| founder (ui) | yes | yes, any business | any business | anything | agent, human, ui |
+| founder (cli) | yes | yes | any (`--business`) | anything | agent, human |
+| founder (phone) | only `PHONE_CHANNELS` | same | same | same | agent, human |
+| general | no | yes: every business, the `general` commands only | read commands of any business (headlines) | its own chats and what it started | agent |
+| agent | no | no | its own business | its session and what it started | agent |
+| task | no | no | its business, read; writes only on its task and children (today's `TASK_MUTATIONS` rule) | its run, its task tree | agent |
+| slack | no | no | its business: reads, `slack draft`, `task create`, `forum read`; nothing else | its run | agent, minus `startsAgent` beyond depth 1, minus browser |
+
+`general` commands: `business list|show|create`, `chat start|send|result|list` (its own), `agent ask`, `task list|show|create`,
+`ask list`, `approval list`, `activity list`, `spend summary`, `search chats|tasks`, `cloud run`. General never reaches a
+business's keys, memory or connections (the rule already in `src/shared/hq.ts`).
+
+`resolveTarget` resolves every id in the request to its business (as the Phone API does: an id from another business
+answers `not_found`, so existence does not leak). A business-scoped command with no `--business` uses the caller's own;
+`co_personal` is a business too (General's own space).
+
+---
+
+## 5. Ask-first approvals (`src/main/commands/approvals.ts`, table `cmd_approvals`)
+
+- Irreversible kinds: `money` (spend, new machines, budgets), `customer_email`, `public_post` (Slack send/post, public
+  shares), `delete`, `use_key` (moving or sharing a key, sending keys to the cloud), `publish_code` (merge into the
+  default branch), `routine` (an agent creating/updating a workflow or schedule: today's author drafts, unchanged).
+  Reading, starting chats and filing tasks never need one.
+- Flow: dispatch writes `cmd_approvals(id, request_id, person_id, caller json, command, args_redacted json, kind,
+  summary, status 'pending', ask_id, created_at, expires_at, decided_at, decided_by, decided_via)` and an `Ask`:
+  `ASK_KINDS` gains `'command'`, `ASK_CHANNELS` gains `'cli'` (`src/shared/live.ts`), options
+  `[{id:'approve',kind:'allow'},{id:'deny',kind:'deny'}]`, `title` = one plain line ("Marketing agent wants to delete
+  routine Weekly digest"), `detail` = redacted args. `ask:updated` puts it in Needs you on the Mac (and a macOS
+  notification through `src/main/notify.ts`) and on the phone's Needs you (live socket today; Web Push in runtime §13.3).
+- `asks:answer` on a `command` ask calls `approvals.decide`. Approve → dispatch re-runs the stored call **once**, under
+  the original caller and request id, and records the outcome on the request; deny → `denied`.
+- Timeout: default 30 min, the caller may ask `--approval-timeout 1m..24h`. When nobody answers: status `expired`, the
+  Ask closes `answeredVia: 'timeout'`, nothing runs, and the waiting caller (or the next `request show`) gets
+  `{ status: 'expired', message: 'Nobody answered in 30 min; nothing was done.' }` (exit 8).
+- The caller can block: `--wait <s>` (≤ 3300, the author broker's `MAX_WAIT_S`), or later `principia wait --for
+  approval <id>` / `principia request show <id>`.
+
+---
+
+## 6. Idempotent mutations (`src/main/commands/requests.ts`, table `cmd_requests`)
+
+- Every write takes `--request-id <id>` (`[A-Za-z0-9_-]{8,64}`); the CLI generates one when absent and prints it on a
+  transport failure. `--retry-request <id>` = the same id, said on purpose (Orca's flag).
+- Key `(principal, request_id)`; principal = founder, or the token's owner. Row: `command`, `args_hash` (sha256 of the
+  canonical JSON), `status` (`running` | `done` | `failed` | `waiting` | `denied` | `expired`), `outcome` (the envelope,
+  ≤ 64 KiB, bigger results kept as a pointer + summary), `approval_id`, `created_at`, `finished_at`. Kept 7 days.
+- Same id + same args: `done/failed` → the recorded envelope with `meta.replayed: true`; `running` → `{ status:
+  'in_progress' }`; `waiting` → the same `waiting_for_you`. Same id + other args → `request_conflict`.
+- `principia request show <id>` reads it (Orca's `request-show`). Survives app restarts (it is in hive.db).
+- The UI's writes get a generated id too, so a double click replays instead of repeating.
+
+---
+
+## 7. Audit and undo (`src/main/commands/audit.ts`, table `cmd_audit`)
+
+- Row per call: `id, at, person_id, caller_kind, caller_id, company_id, command, channel, args_redacted (≤ 4 KiB,
+  redacted with the existing secret redaction), request_id, outcome (ok | error | waiting | denied | expired |
+  replayed), error_code, duration_ms, approval_id, undo json`.
+- Recorded: every call from every non-UI caller (reads too), and every UI write. UI reads are not recorded (the
+  renderer refetches on every `data:changed`; recording them would bury the log).
+- Undo: `spec.undo(req, before, result)` returns the inverse command when one exists (archive ↔ unarchive, pause ↔
+  resume, schedule enable ↔ disable, playbook on ↔ off, task update → its previous fields, memory mutate →
+  `memory:revertRun`). `principia activity undo <auditId>` runs it as a normal call (audited, scoped, the founder only).
+- Kept 90 days. `activity list` reads it; the Mac's Activity view (UI phase) shows it.
+
+---
+
+## 8. Limits (`src/main/commands/limits.ts`, `paging.ts`)
+
+### 8.1 Paging and bounded output
+
+- Every list takes `--limit` (default 50, max 500 unless the spec says less) and `--cursor`. Handlers that page natively
+  (`forum:messages`, `agents:list`, `history:list`) get the limit passed through; the rest are sliced by `paging.ts`
+  (cursor = base64 `{offset, queryHash}`; a changed query invalidates it).
+- Every response is capped: 256 KiB for agents/general/task/slack, 4 MiB for the founder. A cut response says
+  `meta.truncated: true` and the hint (narrower flags or the next cursor). Single string fields over 64 KiB are cut with
+  `…[truncated N bytes]`.
+- Logs and terminals: `run log`, `terminal read` return at most 2,000 lines per call with a cursor.
+
+### 8.2 Agents starting agents
+
+`startsAgent` commands (`chat start`, `agent ask`, `task start`, `workflow run`, `schedule run`, `forum
+start-conversation`, `cloud run`) are counted **per business**:
+
+- **depth**: founder/UI/General-started work is depth 0 (its token depth 1); a token of depth 3 cannot start more →
+  `limit_reached`.
+- **concurrency**: at most 4 live sessions/runs started by agents in one business (sessions + runs with `started_by`
+  not the founder; new columns `started_by TEXT`, `depth INTEGER` on `sessions` and `runs`).
+- **spend**: agent-started work in one business may use $20 per UTC day (summed from `usage:summary` costs of
+  agent-started sessions/runs); past it the call becomes a `money` approval ("Agents in Acme spent $20 today; allow $20
+  more?").
+- Defaults in settings `commandLimits: { depth, concurrency, spendUsdPerDay }`, per-business overrides in
+  `commandLimits.perCompany[companyId]`; changed with `principia spend limits set` (founder).
+
+---
+
+## 9. Events: `watch` and `wait` (`src/main/commands/events.ts`)
+
+- The stream is `onEmit` in `src/main/ipc.ts` (the same events the UI gets, `EventMap`). `eventScope(event, payload)`
+  maps each to a business (the Phone API's resolution: `askCompany`, session/run/task company) or `global`.
+- `principia watch [--business X] [--events a,b] [--json]` streams `{ at, event, companyId, payload }` lines the caller
+  may see (§4). Excluded: `pty:data`, `chat:ops` (use `terminal read` / `chat show`), `window:state`, `ui:command`,
+  `chime:play`, `activity:changed` (UI only). Payloads capped at 16 KiB each.
+- `principia wait --for done|needs-you|idle|approval (--chat <id> | --task <id> | --run <id> | --agent <id> |
+  --approval <id>) [--timeout <s>]`, held server-side (≤ 3300 s), exit 7 on timeout with the current state:
+  - `done`: session ended, run reached a final status, task in review/done/canceled, approval decided;
+  - `needs-you`: an open Ask or approval on the target, or its agent `needs_you`;
+  - `idle`: its root agent `idle` (turn finished, waiting for input).
+- `chat result --wait <s>` (the old `hq_chat_result`) is `wait --for idle|done` + `chat show`.
+
+---
+
+## 10. Agent context, MCP, version, skill
+
+- `principia agent-context --json` (Orca's shape, plus caller and limits):
+  `{ schemaVersion: '1.0', app: { version }, commandsHash, caller: { kind, id, business: {id, name}, depth, expiresAt },
+  limits, commands: [{ command, path, aliases, summary, usage, flags, positionalArgs, risk, approval, scope, examples,
+  notes }], events: [...], skill: { name: 'principia', version } }`. `commands` lists **exactly** what this caller may
+  run (audience and scope applied), so an agent never sees a command it would be refused.
+- **Generated MCP** (`src/main/commands/mcp.ts`): `principia mcp` (stdio, in the CLI bundle, using the token in its env)
+  exposes one tool per agent command: name `principia_<noun>_<verb>`, `inputSchema` = `z.toJSONSchema` of the command's
+  args (zod 4), `readOnlyHint` for reads. `mcpAliases.ts` keeps today's names working with argument adapters:
+  `hq_overview → business list --overview`, `hq_start_chat → chat start`, `hq_chat_result → chat result`,
+  `hq_create_company → business create`, `task_* → task …`, `forum_* / team_* → forum …`, `hive_workflow_* → workflow
+  …`, `slack_* → slack …`, `company_* → business department …/task create`, `connections_list → connection list`,
+  `principia_repos → project list`, `principia_start_session → chat start`, `browser_* → browser …`. The `hive`,
+  `principia-forum` and `principia-browser` servers become this one server; `hivemem` (memory_*) stays its own server in
+  the CLI phase and is mapped to `memory …` commands later. Cloud chats get the same tools through `hostedMcp.ts`
+  unchanged (it forwards to the stdio server a local chat runs).
+- **Version**: `COMMAND_SCHEMA` major changes when a command is removed/renamed or a required arg changes; minor on
+  additions. The CLI sends its schema; mismatch handling in §2, step 1. `CloudRuntime` (`src/cloud/contract.ts`) gains
+  `schemaVersion`; the Mac compares it on link and in hosted calls (major: refuse hosted commands and say so in Cloud;
+  minor: warn). `commandsHash` = sha256 of the sorted command paths + flag names.
+- **Skill**: `resources/skills/principia/SKILL.md` (frontmatter `version: 1.<minor>`) is generated from the registry by
+  `scripts/gen-principia-skill.mjs`; a test fails when it is stale. `principia skills get principia` prints it. Chat and
+  step prompts get one line: "Run `principia agent-context --json` to see what you can do here."
+
+---
+
+## 11. The command tree
+
+Legend. **Aud**: A = agent (agents and humans), H = human (founder CLI/phone only), U = Mac UI only (not in the CLI;
+reason given). **Scope**: F founder, G general, B business, M mine. **Risk**: R read, W write, X irreversible (approval
+kind). NEW = a channel or tool to add. Every command takes `--json`, writes take `--request-id/--retry-request`, lists
+take `--limit/--cursor`, business commands take `--business <name|id>` (founder/General).
+
+### business (company:*, departments:*, board:*, playbooks:*, dashboards:*, onboarding:*)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `business list [--overview] [--archived]` | `company:list` (+ `company:overview`, hq overview composite with `--overview`) | A | G (agents: their row only) | R |
+| `business show <b>` | composite: `company:overview` + `app:dashboard` + vibiz links (§12.1) | A | B | R |
+| `business create --name --brief [--website]` | composite: hq `createCompany` (rate 3/h, `HQ_CREATE_PER_HOUR`) | A (General) | G | W |
+| `business update <b> [--name …]` | `company:update` | H | F | W, undo |
+| `business archive <b>` / `unarchive` | `company:archive` | H | F | W, undo |
+| `business pause <b>` / `resume` | `company:pause` | H | F | W, undo |
+| `business assign-project <project> <b>` | `company:assignRepo` | H | F | W |
+| `business export <b>` / `import <file>` / `import --preview` | `company:export` / `company:import` / `company:previewImport` | H | F | R / W / R |
+| `business passport export|preview|import|sync|connect|pull` | `company:exportOpenPassport`, `previewOpenPassport`, `importOpenPassport`, `openPassportSync`, `passportConnect`, `passportImport` | H | F | R/W |
+| `business department list` | `departments:list` | A | B | R |
+| `business department save|archive|presets` | `departments:save`, `departments:archive`, `departments:createPresets` | H | F | W |
+| `business autopilot show` / `set on|off` | `board:autopilotPreview` / `board:autopilot` | A / H | B / F | R / W, undo |
+| `business playbook list|summary|overview` | `playbooks:list`, `playbooks:summary`, `playbooks:overview` | A | B | R |
+| `business playbook on|configure|pause|off` | `playbooks:turnOn`, `configure`, `setPaused`, `turnOff` | H | F | W, undo |
+| `business dashboard list|keys` | `dashboards:list`, `dashboards:keys` | A | B | R |
+| `business dashboard refresh` | `dashboards:refresh` | A | B | W |
+| `business dashboard install|update|remove` | `dashboards:install`, `update`, `remove` | H | F | W / W / X delete |
+| `business link vibiz <slug>` / `unlink` | NEW `company:link` / `company:unlink` (§12.1) | H | F | W |
+| `business login claude|codex <b>` | NEW composite (§12.2) | H | F | W |
+| `business onboarding status` | `onboarding:status` | H | F | R |
+
+U: `company:save` (legacy, superseded by update), `company:reorder` (drag order), `company:logos`,
+`company:logoCandidates`, `company:setLogo` (images), `departments:reorder`, `dashboards:sample` (preview data), all of
+`onboarding:*` except status (pickers and the guided flow; the CLI path is `business create`).
+
+### agent (companyAgents:*, agents:*, chat:openAgent, chat:sendAgent)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `agent list` | `companyAgents:list` | A | B | R |
+| `agent show <agent>` | composite: `companyAgents:list` + `agents:get` of its live root | A | B | R |
+| `agent save` / `archive` | `companyAgents:save` / `companyAgents:archive` | H | F | W / W, undo |
+| `agent pause` / `resume` | `companyAgents:pause` / `companyAgents:resume` | H | F | W, undo |
+| `agent ask <agent> <text>` | `chat:sendAgent` | A | B (General: any) | W, startsAgent |
+| `agent open <agent>` | `chat:openAgent` | A | B | W |
+| `agent live list [--status]` | `agents:list` | A | B | R |
+| `agent live show <id>` | `agents:get` | A | B | R |
+| `agent events <id>` | `agents:events` | A | B | R, paged |
+| `agent reply <id> <text>` | `agents:reply` | A | M (agents it started; founder any) | W |
+
+### chat (sessions:* for chats, chat:*, history:*)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `chat list` | `sessions:list` (kind chat) | A | B (agents: M) | R |
+| `chat start <prompt> [--project] [--agent] [--cloud]` | `sessions:create` / hq `startChat` composite | A | B (General: any) | W, startsAgent |
+| `chat show <id>` | `chat:snapshot` | A | M (founder/General: B) | R, bounded |
+| `chat result <id> [--wait s]` | composite (§9) | A | M | R |
+| `chat send <id> <text>` | `chat:send` | A | M | W |
+| `chat interrupt <id> [--send-now]` | `chat:interrupt` | A | M | W |
+| `chat model <id> <model>` | `chat:setModel` | A | M | W |
+| `chat files <id> <query>` | `chat:files` | A | M | R |
+| `chat rename|stop|restart|retry <id>` | `sessions:rename`, `sessions:kill`, `sessions:restart`, `sessions:retry` | A | M | W |
+| `chat handoff <id> --to claude|codex` | `sessions:handoff` | A | M | W |
+| `chat answer <id> <requestId> allow|deny` | `chat:answer` | H | F | W (an agent never answers another agent's permission prompt) |
+| `chat mode <id> <mode>` | `chat:setPermissionMode` | H | F | W (never an agent: it widens permissions) |
+| `chat queue-edit` | `chat:queueEdit` | H | F | W |
+| `chat to-terminal|to-chat <id>` | `chat:toTerminal`, `chat:toChat` | H | F | W |
+| `chat remove <id>` | `sessions:remove` | H | F | X delete |
+| `chat history list|show|resume` | `history:list`, `history:get`, `history:resume` | A | B | R / R / W |
+
+U: `sessions:attach` (renderer pty attach), `sessions:saveImage` (pasted image), send channels `sessions:write`,
+`sessions:resize`.
+
+### task (tasks:*, taskWork:*, plans:*)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `task list [--status] [--agent]` | `tasks:list` | A | B | R, paged |
+| `task show <id>` | `tasks:get` | A | B | R |
+| `task create <title> [--brief] [--parent] [--agent]` | `tasks:create` | A | B (task callers: children of their task) | W |
+| `task update <id> …` | `tasks:update` | A | B (task callers: own tree) | W, undo |
+| `task comment <id> <text>` | `tasks:comment` | A | B | W |
+| `task brief <id> <op>` | `tasks:brief` | A | B (task callers: own) | W |
+| `task assign <id> <agent>` | `tasks:assign` | A | B (task callers: own children) | W, undo |
+| `task start <id>` | `tasks:start` | A | B | W, startsAgent |
+| `task stop|pause <id>` | `tasks:stop`, `tasks:pause` | A | M (founder: any) | W |
+| `task approve|send-back|answer|unpark|accept-route|takeover <id>` | `tasks:approve`, `sendBack`, `answer`, `unpark`, `acceptRoute`, `takeover` | H | F | W |
+| `task preview-github <url>` | `tasks:previewGithub` | A | B | R |
+| `task work start|refresh|resolve-gone <id>` | `taskWork:start`, `refresh`, `resolveGone` | A | B | W |
+| `task work merge <id>` | `taskWork:merge` | A | B | X publish_code |
+| `task work remove <id>` | `taskWork:remove` | A | B | X delete |
+| `task plan list|show` | `plans:list`, `plans:get` | A | B | R |
+| `task plan create|redraft|save` | `plans:create`, `plans:redraft`, `plans:saveDraft` | A | B | W |
+| `task plan approve|autonomy|start|pass|send-back|resume|pause|archive|publish` | `plans:approve`, `setAutonomy`, `start`, `pass`, `sendBack`, `resume`, `pause`, `archive`, `publish` | H | F | W |
+| `task plan discard <id>` | `plans:discard` | H | F | X delete |
+
+U: `tasks:openSession`, `taskWork:openEditor` (open windows), `tasks:proofPreview` (image data URL).
+
+### project (repos:*, profiles:*)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `project list` | `repos:list` | A | B | R |
+| `project siblings <id>` | `repos:siblings` | A | B | R |
+| `project add <path>` | `repos:add` | H | F | W |
+| `project update|move <id>` | `repos:update`, `repos:move` | H | F | W |
+| `project remove <id>` | `repos:remove` | H | F | X delete |
+| `project profile list` | `profiles:list` | A | B | R |
+| `project profile create|update|remove` | `profiles:create`, `update`, `remove` | H | F | W / W / X delete |
+
+U: `repos:pick` (folder picker).
+
+### worktree (worktrees:*, NEW code-work channels)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `worktree list [--project]` | `worktrees:list` | A | B | R |
+| `worktree branches <project>` | `worktrees:branches` | A | B | R |
+| `worktree create <project> --name [--base]` | NEW `worktrees:create` (uses `src/main/worktrees.ts`) | A | B | W |
+| `worktree diff <id> [--staged] [--stat]` | NEW `worktrees:diff` (bounded, paged by file) | A | B | R |
+| `worktree pr create <id> --title [--body]` | NEW `worktrees:prCreate` (`gh pr create`, with the business's GitHub login) | A | B | W |
+| `worktree pr show <id>` | NEW `worktrees:prShow` | A | B | R |
+| `worktree remove <id>` | `worktrees:remove` | A | B | X delete |
+| `worktree delete-branches <project> <branch…>` | `worktrees:deleteBranches` | H | F | X delete |
+
+### terminal (sessions:* with a pty, processes:*)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `terminal list` | `sessions:list` (kind pty) | A | B (agents: M) | R |
+| `terminal create [--project] [--command]` | `sessions:create` (pty) | A | B | W, startsAgent when it launches an agent CLI |
+| `terminal read <id> [--cursor] [--limit] [--screen]` | NEW `sessions:read` (tail buffer / `remote/terminalFeed.ts` screen) | A | M (founder/General: B) | R |
+| `terminal send <id> --text [--enter] [--interrupt]` | NEW `sessions:send` (main-side write, the Phone's guarded path: never into a dialog) | A | M | W |
+| `terminal wait <id> --for exit|idle` | composite (§9) | A | M | R |
+| `terminal close <id>` | `sessions:kill` | A | M | W |
+| `terminal leftovers` / `stop <pid…>` | `processes:leftovers` / `processes:stop` | H | F | R / W |
+
+### workflow (workflows:*, runs:*, schedules:*, author:*, marketplace:*)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `workflow list|show|validate` | `workflows:list`, `workflows:get`, `workflows:validate` | A | B | R |
+| `workflow schema` | composite (`hive_workflow_schema`) | A | B | R |
+| `workflow create|update` | `workflows:create`, `workflows:update` (agents: an author draft, today's broker) | A | B | X routine for agents; W for founder |
+| `workflow duplicate|export|import` | `workflows:duplicate`, `export`, `import` | H | F | W |
+| `workflow remove <id>` | `workflows:remove` | H | F | X delete |
+| `workflow run <id> [--input k=v]` | `runs:start` (agents: author run grants) | A | B | W, startsAgent |
+| `workflow runs` / `run show|log` | `runs:list` / `runs:get`, `runs:stepLog` | A | B | R, paged |
+| `workflow run cancel|rerun <id>` | `runs:cancel`, `runs:rerun` | A | M / B | W |
+| `workflow run retry-at <id> <when>` | `runs:retryAt` | H | F | W |
+| `workflow schedule list|preview|events` | `schedules:list`, `preview`, `events` | A | B | R |
+| `workflow schedule create|update` | `schedules:create`, `schedules:update` | A | B | X routine for agents |
+| `workflow schedule run <id>` | `schedules:runNow` | A | B | W, startsAgent |
+| `workflow schedule enable|disable|skip-next|pause-all` | `schedules:setEnabled`, `skipNext`, `pauseAll` | H | F | W, undo |
+| `workflow schedule remove <id>` | `schedules:remove` | H | F | X delete |
+| `workflow draft list|show|grants` | `author:list`, `author:get`, `author:grants` | A | B | R |
+| `workflow draft decide <id>` / `revoke-run` | `author:decide` / `author:revokeRun` | H | F | W |
+| `workflow market list|preview` / `install` | `marketplace:list`, `preview` / `install` | A / H | B / F | R / W |
+
+U: `runs:openAsSession`.
+
+### memory (memory:*)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `memory overview|graph|entity|facts|links|proposals|vault` | `memory:overview`, `graph`, `entity`, `facts`, `links`, `proposals`, `vault` | A | B | R, paged |
+| `memory note <text>` | `memory:note` | A | B | W |
+| `memory mutate …` | `memory:mutate` | A | B | W, undo (`memory:revertRun`) |
+| `memory revert-run <runId>` | `memory:revertRun` | H | F | W |
+| `memory delete <id>` | `memory:delete` | H | F | X delete |
+| `memory grants|pause|export` | `memory:grants`, `memory:setPaused`, `memory:export` | H | F | R / W / R |
+
+(`memory search` is under search.) General has no memory commands (§4).
+
+### keys (secrets:*: names only) and connection (connections:*, gateway:*)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `keys list` | `secrets:list` (names, scope, updatedAt; never values) | A | B | R |
+| `keys set <name>` (value from stdin only) | `secrets:set` | H | F | W |
+| `keys import-env <file>` | `secrets:importEnv` | H | F | W |
+| `keys move <name> --to <b>` | `secrets:move` | H | F | X use_key |
+| `keys remove <name>` | `secrets:remove` | H | F | X delete |
+| `connection list|show|usage|sources|key-tools` | `connections:list`, `get`, `usage`, `sources`, `keyTools` | A | B | R |
+| `connection connect-key|sign-in|settings|choose|confirm` | `connections:connectKey`, `signIn`, `settings`, `choose`, `confirm` | H | F | W |
+| `connection reuse <service> --from <b>` | `connections:reuse` | H | F | X use_key |
+| `connection disconnect <service>` | `connections:disconnect` | H | F | X delete |
+| `connection gateway list` | `gateway:list` | A | B | R |
+| `connection gateway save|remove|test|connect|disconnect` | `gateway:save`, `remove`, `test`, `connect`, `disconnect` | H | F | W |
+
+U (never in the CLI: values stay in the window): `secrets:reveal`, `secrets:copy`, `secrets:parseEnv`,
+`secrets:pickEnvFile`.
+
+### browser (browser:*, the browser tool ops, NEW extras)
+
+| Command | Target | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `browser state|scopes` | `browser:state`, `browser:scopes` | A | B | R |
+| `browser goto <url>` / `back|forward|reload` | `browser:navigate` / `browser:nav` (tools `browser_navigate`, `browser_back`…) | A | M (its own browser scope) | W |
+| `browser tab list|new|close|select` | `browser:tab` / tool `browser_tabs` | A | M | W |
+| `browser snapshot|click|hover|type|press|select|scroll|screenshot|console|network|wait` | tools `browser_snapshot`, `browser_click`, … (`src/main/browser/tools.ts`) | A | M | R / W |
+| `browser takeover on|off` | `browser:takeover` | H | F | W |
+| `browser clear` | `browser:clear` | H | F | X delete |
+| `browser eval|upload|download|cookies list|set|clear|pdf|device` | NEW (extras §12.5) | A | M | W (cookies clear: X delete) |
+
+U: `browser:bounds`, `browser:openShot`.
+
+### search
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `search chats <q>` | `history:search` | A | B (General: G) | R |
+| `search tasks <q>` | composite over `tasks:list` | A | B (General: G) | R |
+| `search forum <q>` | `forum:search` | A | B | R |
+| `search slack <q>` | `slack:search` | A | B | R |
+| `search memory <q>` | `memory:search` | A | B | R |
+| `search <q>` | composite: all of the above the caller may run, merged, paged | A | B | R |
+
+### spend (usage:*, limits)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `spend summary [--range]` | `usage:summary` (filtered to the business) | A | B (General: G) | R |
+| `spend tokens [--range]` | `usage:tokens` | A | B | R |
+| `spend limits show` | NEW composite (§8.2) | A | B | R |
+| `spend limits set …` | NEW `settings:update` of `commandLimits` | H | F | W, undo |
+| `spend disk` / `cleanup list` | `usage:disk` / `usage:cleanupList` | H | F | R |
+| `spend cleanup run` | `usage:cleanup` | H | F | X delete |
+
+U: `activity:open`, `activity:close` (the token-activity layer subscription).
+
+### cloud (cloud:*, remote:*)
+
+All H/F unless said. Reads (R): `cloud state|summary|providers|accounts|devices|asks|proposals|runs|run|run log|machine
+show|machine info|machine options|move plan` → `cloud:state`, `summary`, `providers`, `accounts`, `devices`, `asks`,
+`proposals`, `runs`, `run`, `runLog`, `machine`, `machineInfo`, `machineOptions`, `movePlan`.
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `cloud run <b> [--workflow]` | `cloud:runOnce` | A | B (General: G) | W, startsAgent |
+| `cloud run cancel <id>` | `cloud:runCancel` | A | M | W |
+| `cloud pair|unlink` | `cloud:pair`, `cloud:unlink` | H | F | W / X delete |
+| `cloud provider put|test` (secret from stdin) / `delete` | `cloud:providerPut`, `providerTest` / `providerDelete` | H | F | W / X delete |
+| `cloud login claude|codex|cancel` | `cloud:loginClaude`, `loginCodex`, `loginCancel` | H | F | W |
+| `cloud move` / `bring-back` | `cloud:move` / `cloud:bringBack` | H | F | W |
+| `cloud answer` / `proposal decide` | `cloud:answer` / `cloud:decideProposal` | H | F | W |
+| `cloud device revoke <id>` | `cloud:revokeDevice` | H | F | X delete |
+| `cloud login-link|phone-link` | `cloud:loginLink`, `cloud:phoneLink` | H | F | W |
+| `cloud pause [--business]` | `cloud:pause`, `cloud:pauseCompany` | H | F | W, undo |
+| `cloud connection authorize` | `cloud:connectionAuthorize` | H | F | W |
+| `cloud github connect|remove` / `vibiz connect|remove` | `cloud:githubConnect`, `githubRemove`, `vibizConnect`, `vibizRemove` | H | F | W / X delete |
+| `cloud keys on|off <name>` / `sync` | `cloud:keyCloud` / `cloud:keysSync` | H | F | X use_key |
+| `cloud machine create` | `cloud:machineCreate` | H | F | X money |
+| `cloud machine retry|wake` | `cloud:machineRetry`, `cloud:machineWake` | H | F | W |
+| `cloud machine delete` | `cloud:machineDelete` | H | F | X delete |
+| `cloud phone state|on|off|tunnel|pair-link` | `remote:state`, `remote:setEnabled`, `remote:tunnel`, `remote:pairLink` | H | F | R/W |
+| `cloud phone revoke <id>` / `sign-out-all` | `remote:revoke` / `remote:signOutAll` | H | F | X delete |
+
+### artifact (artifacts:*)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `artifact list [--kind]` | `artifacts:list` | A | B | R, paged |
+| `artifact peek <id>` | `artifacts:peek` | A | B | R, bounded |
+| `artifact trash <id>` | `artifacts:trash` | A | B | X delete (Finder Trash) |
+| `artifact share <id> [--expires]` | NEW (extras §12.5) | A | B | X public_post |
+
+U: `artifacts:thumbnail`, `quickLook`, `open`, `reveal`, `copyPath`, `openDir`, send `artifacts:startDrag`.
+
+### ask (asks:*, approvals, chatCompany:*, orchestrator:*)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `ask list [--open]` | `asks:list` | A | M (General: G; founder: all) | R |
+| `ask answer <id> [--option] [--text]` | `asks:answer` | H | F | W (an agent never answers an ask) |
+| `approval list` / `show <id>` | NEW composite on `cmd_approvals` | A | M (founder: all) | R |
+| `approval approve|deny <id>` | NEW → `approvals.decide` | H | F | W |
+| `proposal list` / `decide <id>` | `chatCompany:list` / `chatCompany:decide` | A / H | B / F | R / W |
+| `suggestion list|decisions|for-run` | `orchestrator:suggestions`, `decisions`, `forRun` | A | B | R |
+| `suggestion decide <id>` | `orchestrator:decideSuggestion` | H | F | W |
+
+U: `chatCompany:open`.
+
+### activity (NEW, cmd_audit)
+
+| Command | Target | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `activity list [--business] [--caller] [--command] [--since]` | composite on `cmd_audit` | A | M (agents: own calls; General: G headlines; founder: all) | R, paged |
+| `activity show <id>` | composite | A | M | R |
+| `activity undo <id>` | composite (§7) | H | F | W |
+
+U: `app:markSeen`.
+
+### forum (forum:*)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `forum state|read|thread|invites` | `forum:state`, `forum:messages`, `forum:thread`, `forum:invites` | A | B | R, paged |
+| `forum post|reply|edit|react|mark-read` | `forum:post`, `forum:edit` (own messages), `forum:react`, `forum:markRead` | A | B | W |
+| `forum channel new|update|membership` / `dm` | `forum:createChannel`, `updateChannel`, `membership` / `forum:openDm` | A | B | W |
+| `forum conversation start|run` / `collab` | `forum:startConversation`, `forum:runConversation` / `forum:collab` | A | B | W, startsAgent |
+| `forum to-task <msg>` | `forum:toTask` | A | B | W |
+| `forum decide|answer` | `forum:decide`, `forum:answer` | H | F | W |
+| `forum invite|revoke-invite|accept-invite` | `forum:invite`, `revokeInvite`, `acceptInvite` | H | F | W / X delete / W |
+| `forum ask|mention|ask-agent|activity|usage|board` | today's Forum tools (`forum_ask`, … `team_board`) via the Forum service | A | B | R/W |
+
+The `forum` shim stays as an alias: `forum <args>` → `principia forum <args>`.
+
+### slack (slack:*, slackTriggers:*)
+
+| Command | Channel | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `slack status|channels|users|messages|thread|permalink|company` | `slack:status`, `channels`, `users`, `messages`, `thread`, `permalink`, `company` | A | B (the business Slack is linked to) | R |
+| `slack draft <channel> <thread> <text>` | tool `slack_draft_reply` | A | B | W |
+| `slack drafts` / `draft show` | `slack:drafts` / `slack:draftGet` | A | B | R |
+| `slack draft send|discard <id>` | `slack:draftDecide` | A | B | X public_post (send) / W |
+| `slack post <channel> <text>` | tool `slack_post` | A | B | X public_post |
+| `slack connect|disconnect|test|retry|manifest|join|join-all|mark-read|backfill|test-alert|set-company` | `slack:connect`, … `setCompany` | H | F | W |
+| `slack ask-agent <channel> <thread>` | `slack:askAgent` | H | F | W, startsAgent |
+| `slack trigger list|events` | `slackTriggers:list`, `events` | A | B | R |
+| `slack trigger create|update|enable|test` / `remove` | `slackTriggers:create`, `update`, `setEnabled`, `test` / `remove` | H | F | W / X delete |
+
+### app and meta (app:*, settings:*, providers:*, updates:*, linear:*, ui:*, CLI-only)
+
+| Command | Target | Aud | Scope | Risk |
+| --- | --- | --- | --- | --- |
+| `status` | `app:status` + socket/daemon/peer-check/version | A | — | R |
+| `app info` | `app:info` | A | — | R |
+| `app settings get|set` | `settings:get` / `settings:update` | H | F | R / W, undo |
+| `app providers` | `providers:list` | A | — | R |
+| `app providers claude-auth|sign-in|…` | `providers:claudeAuth`, `claudeSignIn`, `claudeSignInWait`, `claudeSignInCode`, `claudeSignInCancel` | H | F | W |
+| `app update state|check|restart` | `updates:state`, `updates:check`, `updates:restart` | H | F | R / W / W |
+| `app linear status` | `linear:status` | H | F | R |
+| `open-url <url>` | NEW (extras §12.5; founder: `app:openExternal`) | A | B | W |
+| `agent-context`, `watch`, `wait`, `request show`, `skills list|get`, `mcp`, `login`, `logout`, `version` | CLI/composite | A (login/logout: H) | — | R |
+| `serve`, `serve service install|status|uninstall`, `daemon status|restart`, `backup list|create|verify|restore` | runtime §13.3 | H | F | R/W (restore: X delete) |
+
+U: `app:home`, `app:canvas` (view composites, replaced by commands in the UI phase), `app:quit`, `app:showItemInFolder`,
+`app:hideWindow`, `ui:contextMenu`, `ui:confirm`, `ui:setEdited`, `clipboard:writeText`, `linear:*` except status (out of
+scope for agents), `providers:*` sign-in pickers when they need a window.
+
+---
+
+## 12. Business layer and extras (designs)
+
+### 12.1 Link a business to its thelastapi (vibiz) projects
+
+- Table `cmd_links(company_id, kind 'vibiz', ref (project slug), added_at, added_by)`; commands `business link vibiz
+  <slug>` / `unlink` (founder).
+- `business show` adds `vibiz: [{ slug, site, payments, inbox, error? }]`, gathered in
+  `src/main/business/vibiz.ts` by running the **vibiz CLI's read-only JSON commands** (a fixed allowlist in that file;
+  QA checks it has no write verb) with the business's own vibiz key from its keys, 10 s timeout, cached 60 s, failures
+  shown as `error` and never blocking the rest. Principia orchestrates; it never re-implements a vibiz command. Agents
+  that need vibiz work run `vibiz` themselves with their business's key (connections already provide it).
+
+### 12.2 Claude/Codex logins per business
+
+- `<userData>/companies/<slug>/accounts/claude` (`CLAUDE_CONFIG_DIR`) and `…/codex` (`CODEX_HOME`), created on `business
+  login claude|codex` (founder; runs the provider's login in the founder's terminal, or a Mac sheet in the UI).
+- Spawns (`sessions.ts`, chat sessions, engine steps) use the business's dir when it has a login, else the system
+  login. `business show` says which login each provider uses (`business` or `system`), never a credential.
+
+### 12.3 More than one person
+
+- Table `people(id, name, role, company_ids json, created_at)` with one row `founder`. `person_id` is on tokens,
+  approvals, requests and audit; scope checks take `(person, caller)`. No invite flow now; the founder is the only
+  person who can exist.
+
+### 12.4 The founder's own terminal (pairing)
+
+- `principia login` outside any Principia session: the CLI connects with no token and asks to pair; the Mac shows a
+  `command` approval with a 4-digit code the terminal also prints; Approve → a founder token (`via: 'cli'`, 30 days
+  sliding, rotated on use like phone tokens in `src/main/remote/auth.ts`) saved at `<userData>/cli/founder.token` 0600.
+  `principia logout` revokes it; `app cli-devices list|revoke` (H, F) lists and revokes paired terminals.
+- The packaged CLI on PATH: Settings → "Install the principia command" symlinks `~/.local/bin/principia` →
+  `Principia.app/Contents/Resources/bin/principia` (no sudo; tells the founder if `~/.local/bin` is not on PATH).
+
+### 12.5 Extras
+
+- **artifact share**: a private link through the founder's linked cloud (`src/cloud/control/shares.ts`, expiring, 7
+  days default); not linked → `error: cloud_not_linked`. Agents: `public_post` approval.
+- **open-url**: opens an http(s) URL on the founder's screen (`shell.openExternal`); agents rate-limited to 3/min per
+  token, audited; other schemes refused.
+- **browser**: `eval <js>`, `upload --element --files`, `download --element|--url` (into the business's artifacts),
+  `cookies list|set|clear` (the business's browser profile only), `pdf` (into artifacts), `device <name>|--width/--height
+  /--scale/--mobile` — new ops in `src/main/browser/driver.ts` + `service.ts`, exposed as tools and commands.
+- **iOS Simulator** (`src/main/sim/simctl.ts`, `xcrun simctl` only): `sim list|boot|shutdown|install <app>|launch
+  <bundle>|open-url <url>|screenshot|record start|stop|logs`. Screenshots and recordings go to the business's artifacts.
+  Aud A, scope B. Taps/typing come later through a helper; not in this plan.
+
+---
+
+## 13. Phases, order of work and acceptance criteria
+
+Every phase ends with `npx tsc --noEmit -p tsconfig.node.json`, `npx tsc --noEmit -p tsconfig.web.json` and `npx vitest
+run` green, new tests for what it adds, and a commit pushed to `feat/cli-first`. QA runs the app only as a separate
+instance: `npx electron-vite build` then `HIVE_USER_DATA=$(mktemp -d) npx electron out/main/index.js` (never the real
+`~/Library/Application Support/Hive`, never `/Applications/Principia.app`), and stops what it starts. No email, payments,
+public posts, Slack messages, vibiz write endpoints or cloud VM changes during QA.
+
+### 13.1 Foundation
+
+Work: `src/shared/commands/*` (types, version, registry with every noun of §11, argv parser), `src/main/commands/`
+dispatch, callers, context, tokens, peer (+ `native/peercred`), socket, scope, approvals (+ `ASK_KINDS 'command'`,
+`ASK_CHANNELS 'cli'`), requests, audit, limits, paging, events (scoping only), `DDL_COMMANDS` + migration,
+`started_by`/`depth` columns; `handle()` in `src/main/ipc.ts` routes through `dispatch` as `founder/ui`; the Phone API
+calls through `dispatch` as `founder/phone`; tokens minted for sessions, chat sessions and steps.
+
+Acceptance:
+1. `src/shared/commands/__tests__/registry.test.ts`: every `InvokeChannel` (397 today) is the target of a command or in
+   `UI_ONLY` with a non-empty reason; no path is duplicated; every `irreversible` command has an `approval`; every
+   `list` command has limits; removing a mapping fails `tsc`.
+2. `src/main/commands/__tests__/scope.test.ts`: a table test of §4: for each caller kind × each scope, allowed/refused;
+   a business agent asking for another business's task id gets `not_found`; a task caller cannot update a task outside
+   its tree; General cannot call `keys list` or `memory facts` for any business.
+3. `tokens.test.ts`: a token stops working after its owner ends and after 12 h idle (fake clock); a child token cannot
+   carry a wider caller or a lower depth; only the hash is in `cmd_tokens`.
+4. `peer.test.ts` (fake ps rows + fake peercred): a pid outside the owner's tree is `peer_refused`; the founder token
+   from a process under a Principia owner is refused. In the built app, `status --json` (via a socket test client)
+   shows `peerCheck: "ok"`.
+5. `approvals.test.ts`: an agent's `workflow remove` returns `waiting_for_you` and creates an open Ask kind `command`;
+   approving runs it once; denying returns `denied`; no answer by `expiresAt` → `expired`, nothing ran; the phone's
+   Needs you list (`remote/views.ts`) includes the card.
+6. `requests.test.ts`: the same request id + args twice runs the handler once and replays; other args →
+   `request_conflict`; state survives reopening the DB.
+7. `audit.test.ts`: every non-UI call writes a row with its caller; a UI read writes none, a UI write writes one;
+   `activity undo` of a `business pause` resumes it.
+8. `limits.test.ts`: depth 3 refuses `chat start`; the 5th concurrent agent-started session in one business is refused
+   while another business is unaffected; spend over the cap becomes a `money` approval; lists default to 50 and
+   cursors walk a 120-item list in 3 pages; a 1 MiB result to an agent comes back `truncated: true` under 256 KiB.
+9. Running the built app (temp userData): every existing view still loads and works (the UI goes through `dispatch`);
+   `ls <userData>/run` shows `principia.sock` with mode `srw-------`.
+
+### 13.2 CLI
+
+Work: `src/cli/main.ts` (argv from the registry, human and `--json` output, exit codes), `principia-cli` entry,
+`<userData>/run/bin/principia` launcher written at startup, `build/bin/principia` + `extraResources`, env injection
+(§3.2), `agent-context`, `watch`, `wait`, `request show`, the NEW channels of §11 for worktree/terminal (`worktrees:create`,
+`diff`, `prCreate`, `prShow`, `sessions:read`, `sessions:send`), generated MCP (`principia mcp`, aliases), the skill file
+and generator, version checks (CLI, app; `CloudRuntime.schemaVersion` field).
+
+Acceptance:
+1. In a session of the built app (temp userData): `which principia` → `<userData>/run/bin/principia`; `principia
+   agent-context --json` parses, has `schemaVersion`, `caller.kind` = `agent` with that business, and **only** commands
+   that caller may run (no `keys set`, no `chat answer`, no ui commands); for the founder (paired, §12.4 can be stubbed
+   with a test token in this phase) it lists the human commands too.
+2. `principia task create "x" --json` then `principia task list --json` shows it; retrying with `--retry-request <same
+   id>` returns `meta.replayed: true` and no second task; `principia request show <id>` shows `done`.
+3. `principia task list --business <other business>` from an agent exits 5.
+4. `principia workflow remove <id>` from an agent exits 3 with an approval id; the card is on the Mac; `principia wait
+   --for approval <id> --timeout 2` exits 7; after Deny it exits 8.
+5. `principia watch --json` in one terminal prints `ask:updated` / `session:updated` lines for that business only;
+   `principia wait --for idle --chat <id>` returns when that chat's turn ends.
+6. `principia terminal read <id> --limit 50` returns ≤ 50 lines and a cursor; `terminal send` reaches the pty.
+7. MCP: `hq_overview` through the hive server and `principia business list --overview --json` return the same data, and
+   a spy test proves both went through `dispatch` (one copy). An old tool name still works (alias test for each family).
+8. A CLI built with schema major 2 against the app (test) exits 4 with the hint; minor mismatch warns on stderr.
+9. `node scripts/gen-principia-skill.mjs --check` passes; the skill's version equals `COMMAND_SCHEMA`.
+10. The token is not in any argv (`ps -ww -o command` of the session's tree contains no `pct_`).
+11. The packaged app (`npm run dist`, unsigned) contains `Contents/Resources/bin/principia` and it runs `principia
+    --help`.
+
+### 13.3 Runtime
+
+Work: backups (`src/main/db/backup.ts`, better-sqlite3 `db.backup()`, hourly when changed + before migrations/restores,
+keep 24 hourly + 14 daily, `integrity_check` on each copy, every SQLite file under userData) and `backup
+list|create|verify|restore` (restore: marker file, quit, swap at startup in `src/main/db/index.ts` before opening, the
+current DB kept as `pre-restore-<ts>.db`); the session daemon (`src/daemon/main.ts`, detached
+`ELECTRON_RUN_AS_NODE`, socket `<userData>/run/daemon-v1.sock`, holds PTYs and chat CLI processes with 2 MB ring
+buffers via `tailBuffer.ts`; `SessionManager`/chat sessions spawn through a `ProcessHost` interface with in-process and
+daemon implementations; the reaper skips owners the daemon holds; idle exit after 10 min with nothing live); restore
+after a restart (reattach) and staggered wake-up after a crash (`interrupted` sessions resume 2 at a time, 5 s apart,
+the founder's open chats first, paused businesses skipped, `serve restore pause|resume`); `principia serve` (the same
+binary with `--headless`: no window, no dock icon, single-instance lock; opening the app while it runs shows the window
+of that process) and `serve service install|status|uninstall` (`~/Library/LaunchAgents/ai.vibiz.principia.<hash of
+userData>.plist`, `launchctl bootstrap gui/<uid>`); the VM setting `cloud.serveOnVm` (default false, founder only,
+not switched on); Web Push for approvals through the cloud control plane (`src/cloud/control/push.ts`, VAPID; only the
+title and the ask id travel) when the cloud is linked; the `principia` client on cloud chat VMs forwarding over the chat
+socket like hosted MCP.
+
+Acceptance:
+1. `backup.test.ts`: a backup is a valid DB that passes `integrity_check`; retention keeps 24 + 14; restore swaps on
+   next start and keeps the previous file. In the built app (temp userData): `principia backup create` then `backup
+   list` shows it; `backup restore <id> --yes` restarts into the restored data.
+2. With a terminal and a chat running in the built app (temp userData), quitting and relaunching the app reattaches
+   both with their scrollback; `principia daemon status` shows them.
+3. Killing the daemon (`kill -9`) marks sessions `interrupted`; relaunch resumes them 2 at a time ≥ 5 s apart (log
+   timestamps); `serve restore pause` stops it.
+4. `HIVE_USER_DATA=<tmp> principia serve` runs with no window and answers `principia status`; `serve service install`
+   writes a plist with the userData hash in its label, `status` shows it running, `uninstall` removes it (QA uninstalls).
+5. `cloud.serveOnVm` exists, is false, and no test or QA step calls the VM.
+6. `push.test.ts` with a fake sender: an approval sends exactly `{title, askId}`; nothing is sent when the cloud is not
+   linked.
+
+### 13.4 Business
+
+Work: §12.1 vibiz link + `business show`, §12.2 per-business logins, §12.3 `people` + `person_id`, §12.4 pairing and
+the founder token, "Install the principia command".
+
+Acceptance:
+1. `vibiz.test.ts`: the allowlist contains only read commands (a test greps for create/delete/send/deploy/pay verbs);
+   a fake vibiz CLI's JSON shows up in `business show`; a failing CLI gives `error` and the rest of `business show` still
+   returns.
+2. With a business login dir present, a spawned session's env has that `CLAUDE_CONFIG_DIR`; without it, none.
+3. Every audit, approval, request and token row has `person_id = 'founder'`.
+4. From a plain Terminal (outside Principia) against the built app: `principia login` shows a code, the Mac card shows
+   the same code, Approve → `principia business list` works with the founder's scope; the same token file used from a
+   process inside a Principia session is refused (`peer_refused`); `principia logout` makes it stop working.
+
+### 13.5 Extras
+
+Work: §12.5 artifact share, open-url, browser ops, iOS Simulator commands.
+
+Acceptance:
+1. `browser eval "document.title"` in a business browser scope returns the title; `cookies list` shows only that
+   business's profile; `pdf` and `download` land in the business's artifacts.
+2. `open-url ftp://x` is refused; a 4th agent `open-url` in a minute is rate limited.
+3. `artifact share` from an agent waits for approval; without a linked cloud it fails with `cloud_not_linked`.
+4. `sim list --json` lists simulators (or a clear error when Xcode is missing); `sim screenshot` writes an artifact.
+
+### 13.6 UI
+
+Work: the Mac UI made simpler, its structure the CLI nouns, every call through the registry.
+
+- Sidebar: **General** (the main chat and Needs you) on top; then each business with **Chats** (chats, terminals,
+  Forum, Slack threads), **Tasks** (board, plans), **Agents** (seats and live agents), **Projects** (worktrees,
+  terminals, diffs, PRs), **Workflows** (routines, schedules, runs, marketplace), **Memory**, **Keys** (keys and
+  connections), **Browser**, **Artifacts**, **Activity**; at the bottom **Spend**, **Cloud**, **Settings**.
+- Merged away: Canvas (into Agents' live view), Knowledge (into Memory), Team (into Agents), Portfolio/Passport views
+  (into the business's settings), Usage (into Spend), Marketplace (into Workflows), Schedules (into Workflows).
+- `src/renderer/src/lib/cmd.ts`: `cmd(path, args)` → preload `window.hive.cmd.run` → IPC `cmd:run` → `dispatch` as
+  `founder/ui`. Views call `cmd()`; the per-channel facade is left only for `ui` commands.
+- Every action menu has "Copy as command" (the exact `principia …` line), so the UI and the CLI read the same.
+
+Acceptance:
+1. A test lists the sidebar items and they equal the noun set above (no extra top-level views).
+2. A source test: no file under `src/renderer/src` calls `window.hive.<domain>.<method>` for a channel that is not in
+   `UI_ONLY`; everything else goes through `cmd()`.
+3. Every action that changes data appears in `activity list` with caller `founder/ui`.
+4. In the built app (temp userData), QA walks each sidebar item: it loads, its main action works, "Copy as command"
+   pasted into a paired terminal does the same thing.
+5. The existing render tests are updated, not deleted, and pass.
+
+---
+
+## 14. Rules that do not change
+
+- Secret values never leave the window: no command returns them; `keys set` reads stdin; `secrets:reveal/copy` are UI.
+- The author broker's approval of routines, the Forum's rules, the Phone's `PHONE_CHANNELS` and the company guards
+  (`src/main/handlers/companyScope.ts`) stay in force underneath; the command layer adds checks, it never removes one.
+- General routes work to businesses and never reads their keys, memory or connections.
+- The brain stays on the Mac by default; the VM can run `principia serve` only behind `cloud.serveOnVm` (off).
