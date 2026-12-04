@@ -5,9 +5,7 @@
  * that project's `error` and never blocks the rest. Principia orchestrates; it never re-implements a vibiz command, and
  * never runs one that writes: agents that need vibiz work run `vibiz` themselves with their business's key.
  */
-import fs from 'node:fs'
 import os from 'node:os'
-import path from 'node:path'
 import { HiveError } from '../../shared/errors'
 import type { DB } from '../db'
 
@@ -149,25 +147,19 @@ export interface VibizReaderDeps {
   /** the login-shell env (PATH, HOME): no secrets */
   baseEnv?(): Record<string, string>
   now?(): number
-  /** where the empty working folder lives (default the OS temp dir) */
-  tmpDir?: string
 }
+
+/** The folder vibiz reads run in: root-owned, so no vibiz.json an agent wrote is ever above it. */
+export const VIBIZ_CWD = '/'
 
 export class VibizReader {
   private cache = new Map<string, { at: number; view: VibizProjectView }>()
   private inflight = new Map<string, Promise<VibizProjectView>>()
   private readonly now: () => number
-  private cwd: string | null = null
   constructor(private readonly d: VibizReaderDeps) {
     this.now = d.now ?? Date.now
   }
 
-  /** An empty folder no vibiz.json can be found above (the project is named by VIBIZ_PROJECT only). */
-  private workDir(): string {
-    if (this.cwd && fs.existsSync(this.cwd)) return this.cwd
-    this.cwd = fs.mkdtempSync(path.join(this.d.tmpDir ?? os.tmpdir(), 'principia-vibiz-'))
-    return this.cwd
-  }
 
   async read(companyId: string, slug: string): Promise<VibizProjectView> {
     const key = `${companyId}\u0000${slug}`
@@ -178,7 +170,8 @@ export class VibizReader {
     const p = this.readNow(companyId, slug).finally(() => this.inflight.delete(key))
     this.inflight.set(key, p)
     const view = await p
-    this.cache.set(key, { at: this.now(), view })
+    // a "no key" answer is not kept: a key saved a moment later is used on the next read
+    if (this.d.keyOf(companyId) || !view.error) this.cache.set(key, { at: this.now(), view })
     return view
   }
 
@@ -190,7 +183,9 @@ export class VibizReader {
     // only what vibiz needs: the PATH and HOME to start, the key and the project; never the rest of the vault
     const env: Record<string, string> = { PATH: base.PATH ?? '/usr/bin:/bin', HOME: base.HOME ?? os.homedir(), [VIBIZ_KEY]: apiKey, VIBIZ_PROJECT: slug, NO_COLOR: '1', CI: '1' }
     if (base.LANG) env.LANG = base.LANG
-    const cwd = this.workDir()
+    // vibiz takes the project from the first vibiz.json above its cwd before VIBIZ_PROJECT: it runs in / (root's,
+    // no process of the founder can put a vibiz.json there), never in a temp folder every agent can write into
+    const cwd = VIBIZ_CWD
     const errors: string[] = []
     const run = async (part: VibizPart): Promise<string | null> => {
       try {

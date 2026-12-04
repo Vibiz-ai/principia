@@ -25,6 +25,7 @@ import { Limits } from './limits'
 import { Tokens, type TokenInfo } from './tokens'
 import { AGENT_MAX_BYTES, bound, cursorAfterBound, decodeCursor, FOUNDER_MAX_BYTES, limitOf, page } from './paging'
 import { UNDO } from './undo'
+import { needsPresence, TERMINAL_CONFIRM_S } from '../../shared/commands/presence'
 import type { People } from './people'
 import type { FieldKind } from './schemaShape'
 import type { Repo } from '../../shared/types'
@@ -160,12 +161,19 @@ interface Resolved {
   signal?: AbortSignal
 }
 
+/** The founder's token from a paired terminal (`principia login`): founder/cli, reached through a token. */
+export function isPairedTerminal(who: { caller: Caller; token: TokenInfo | null }): boolean {
+  return !!who.token && who.caller.kind === 'founder' && who.caller.via === 'cli'
+}
+
 export class CommandLayer {
   /** §2 step 6: per token, 30 calls/s burst and 600/min */
   private burst = new KeyedRateLimit(30, 1000)
   /** when each caller's last rate_limited refusal was audited */
   private rateAudited = new Map<string, number>()
   private minute = new KeyedRateLimit(600, 60_000)
+  /** a paired terminal's confirm cards: approval id -> the request, kept in memory only */
+  private terminalArgs = new Map<string, unknown>()
   private readonly now: () => number
 
   constructor(readonly d: LayerDeps) {
@@ -173,6 +181,7 @@ export class CommandLayer {
     d.approvals.setRunner((a) => this.runApproved(a))
     // denied or expired with nobody waiting: the request row and the audit say so (request show)
     d.approvals.on('changed', (v: { id: string; status: string }) => {
+      if (v.status !== 'pending' && v.status !== 'approved') this.terminalArgs.delete(v.id)
       if (v.status !== 'denied' && v.status !== 'expired') return
       const a = d.approvals.get(v.id)
       if (a) this.recordApprovalOutcome(a)
@@ -437,6 +446,46 @@ export class CommandLayer {
     }
 
     // 9. approval
+    // §12.4: a paired terminal's token is a file any process of the founder can read (an agent included), so what only
+    // the founder may decide never runs on that token alone: approving is done on the Mac or the phone, and every other
+    // founder-only write and every irreversible command is confirmed there (a card, like an agent's ask-first call)
+    const terminal = isPairedTerminal(who)
+    if (terminal && pathKey(spec.path) === 'approval approve') {
+      this.d.log?.warn('commands: approval approve refused from a paired terminal', { tokenId: who.token?.id ?? null })
+      this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'error', errorCode: 'forbidden', t0, requestId, companyId: decision.companyId })
+      this.release(principal, requestId)
+      return fail('forbidden', 'Approvals are approved on your Mac or your phone, not from a terminal (anything on this Mac can read its token).', meta, 'Open Needs you on the Mac or the phone')
+    }
+    const confirmHere = terminal && needsPresence(spec)
+    if (confirmHere && (!approvalKind || env.yes)) {
+      const kind: ApprovalKind = approvalKind ?? 'terminal'
+      const a = this.d.approvals.create({
+        requestId: requestId!,
+        principal,
+        caller: who.caller,
+        companyId: decision.companyId,
+        command: meta.command,
+        // the request (a key's value too) stays in memory only: it is never written into the approvals table
+        args: null,
+        argsRedacted: this.redactJson(auditArgs(channel, req), FULL_CONTENT_KINDS.has(kind) ? 64 * 1024 : 4000),
+        kind,
+        summary: `Your terminal wants to ${spec.summary.charAt(0).toLowerCase()}${spec.summary.slice(1)}`,
+        timeoutMs: clampTimeout(env.approvalTimeoutS ?? TERMINAL_CONFIRM_S),
+        depth: 0,
+        ownerId: null,
+        tokenId: who.token?.id ?? null
+      })
+      this.terminalArgs.set(a.id, req)
+      this.d.log?.warn('commands: a paired terminal asked for a founder-only command; confirm on the Mac or phone', { command: meta.command, approvalId: a.id, tokenId: who.token?.id ?? null })
+      const waiting: CallResult = { ok: true, status: 'waiting_for_you', approval: { id: a.id, kind: a.kind, summary: a.summary, expiresAt: a.expiresAt, askId: a.askId }, meta: { ...meta, hint: 'Confirm it on your Mac or your phone' } }
+      finish('waiting', waiting, a.id)
+      this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'waiting', t0, requestId, companyId: decision.companyId, approvalId: a.id })
+      // the founder is at the terminal: wait for their tap (the CLI's --wait 0 returns at once)
+      const waitS = Math.min(3300, Math.max(0, Number(env.wait ?? TERMINAL_CONFIRM_S)))
+      if (!waitS) return waiting
+      const decided = await this.d.approvals.waitFor(a.id, waitS * 1000)
+      return decided ? this.outcomeOfApproval(decided, meta) : waiting
+    }
     if (approvalKind) {
       if (who.caller.kind === 'founder') {
         if (who.caller.via === 'cli' && !env.yes) {
@@ -497,12 +546,19 @@ export class CommandLayer {
       if (rec.outcome && (rec.status === 'done' || rec.status === 'failed')) return rec.outcome
       return fail('conflict', `This call already ended (${rec.status}); it does not run again.`, meta)
     }
+    // a paired terminal's confirm card: its request was kept in memory only (never in the table); gone after a restart
+    let args = a.args
+    if (a.caller.kind === 'founder') {
+      if (!this.terminalArgs.has(a.id)) return fail('conflict', 'This terminal request is no longer held (Principia restarted); run it again.', meta)
+      args = this.terminalArgs.get(a.id)
+      this.terminalArgs.delete(a.id)
+    }
     if (a.kind === 'money' && a.companyId) this.d.limits.grantMore(a.companyId)
     const channel = channelOf(spec)
     // the asker's own depth, owner and token: approving never resets the depth limit (§8.2)
     const who: Resolved = { caller: a.caller, token: null, tokenId: a.tokenId, depth: a.depth ?? (a.caller.kind === 'founder' ? 0 : 1), ownerId: a.ownerId ?? ownerIdsOf(a.caller)[0] ?? null }
-    const decision: ScopeDecision = { companyId: a.companyId, req: a.args, visible: a.companyId && a.caller.kind !== 'general' ? new Set([a.companyId]) : null }
-    const r = await this.execute({ spec, channel, req: a.args, who, decision, meta, requestId: a.requestId, env: { v: 1, command: spec.path }, t0: this.now(), approvalId: a.id })
+    const decision: ScopeDecision = { companyId: a.companyId, req: args, visible: a.companyId && a.caller.kind !== 'general' ? new Set([a.companyId]) : null }
+    const r = await this.execute({ spec, channel, req: args, who, decision, meta, requestId: a.requestId, env: { v: 1, command: spec.path }, t0: this.now(), approvalId: a.id })
     try {
       this.d.requests.finish(a.principal, a.requestId, r.ok ? 'done' : 'failed', r, a.id)
     } catch {

@@ -13,11 +13,17 @@ export const CLI_NAME = 'principia'
 const q = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
 
 /** The launcher's text (pure). The socket is the session's (PRINCIPIA_SOCKET), else this app's. */
-export function launcherScript(execPath: string, cliScript: string, socketPath: string): string {
+export function launcherScript(execPath: string, cliScript: string, socketPath: string, userData?: string): string {
+  // the socket and the data folder (where `principia login` keeps the paired token) are this instance's together: a
+  // dev or QA instance's launcher never reads or writes the installed app's token file
+  const ud = userData ?? (path.basename(socketPath) === 'principia.sock' && path.basename(path.dirname(socketPath)) === 'run' ? path.dirname(path.dirname(socketPath)) : null)
+  const sh = (v: string): string => v.replace(/(["$`\\])/g, '\\$1')
   return [
     '#!/bin/sh',
     '# principia: Principia\'s command line (CLI-FIRST.md). Written by Principia at startup; do not edit.',
-    `: "\${PRINCIPIA_SOCKET:=${socketPath.replace(/(["$`\\])/g, '\\$1')}}"`,
+    ...(ud
+      ? [`if [ -z "\${PRINCIPIA_SOCKET:-}" ]; then`, `  PRINCIPIA_SOCKET="${sh(socketPath)}"`, `  HIVE_USER_DATA="${sh(ud)}"`, '  export HIVE_USER_DATA', 'fi']
+      : [`: "\${PRINCIPIA_SOCKET:=${sh(socketPath)}}"`]),
     'export PRINCIPIA_SOCKET',
     `ELECTRON_RUN_AS_NODE=1 exec ${q(execPath)} ${q(cliScript)} "$@"`,
     ''
@@ -35,7 +41,7 @@ export function writeCliLauncher(o: { userData: string; execPath: string; cliScr
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     const file = path.join(dir, CLI_NAME)
     const tmp = `${file}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, launcherScript(o.execPath, o.cliScript, o.socketPath), { mode: 0o755 })
+    fs.writeFileSync(tmp, launcherScript(o.execPath, o.cliScript, o.socketPath, o.userData), { mode: 0o755 })
     fs.renameSync(tmp, file)
     return dir
   } catch (e) {

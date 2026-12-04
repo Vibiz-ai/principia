@@ -37,6 +37,12 @@ export interface CliDevicesHost {
   pathEnv?(): string
 }
 
+/** A link Principia made: to a Principia launcher (an app's Contents/Resources/bin/principia, a build's run/bin/principia). */
+export function isOwnLauncherLink(target: string): boolean {
+  const t = path.normalize(target)
+  return path.basename(t) === 'principia' && (/\/Contents\/Resources\/bin\/principia$/.test(t) || /\/run\/bin\/principia$/.test(t))
+}
+
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 
 /** The business a command is about: --business (resolved by dispatch), else the caller's own. */
@@ -206,6 +212,8 @@ export function makeBusinessComposites(get: () => BusinessHost | null, devices: 
         current = null
       }
       if (current === null && fs.existsSync(link)) throw new HiveError('conflict', `${link} exists and is not a link Principia made; move it away first`)
+      // a link to another program (or to a principia that is not a Principia launcher) is someone else's: left alone
+      if (current !== null && current !== target && !isOwnLauncherLink(current)) throw new HiveError('conflict', `${link} is a link to ${current}, not one Principia made; move it away first`)
       if (current !== target) {
         if (current !== null) fs.unlinkSync(link)
         fs.symlinkSync(target, link)
@@ -224,7 +232,7 @@ export function makeBusinessComposites(get: () => BusinessHost | null, devices: 
       }
       if (current === null) return { link, removed: false }
       // only a link to a principia launcher is ours to remove
-      if (path.basename(current) !== 'principia') throw new HiveError('conflict', `${link} points somewhere else; leaving it`)
+      if (!isOwnLauncherLink(current)) throw new HiveError('conflict', `${link} points somewhere else; leaving it`)
       fs.unlinkSync(link)
       return { link, removed: true }
     }

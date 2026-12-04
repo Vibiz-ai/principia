@@ -132,6 +132,8 @@ export function parseArgv(argv: readonly string[], o: { flagTypes?: FlagTypes } 
       if (positionals[k] !== undefined && !(n in args)) args[n] = positionals[k]
     })
   }
+  const timeoutS = env['approval-timeout'] !== undefined ? parseDurationS(env['approval-timeout']) : undefined
+  if (timeoutS === null) throw new ArgvError('--approval-timeout takes a duration such as 90, 90s, 1m, 2h or 24h', 'Plain numbers are seconds; between 1m and 24h')
   if (env.limit !== undefined && (typeof env.limit !== 'string' || !/^\d+$/.test(env.limit) || Number(env.limit) < 1)) throw new ArgvError('--limit is a whole number, 1 or more')
   const str = (k: string): string | undefined => (typeof env[k] === 'string' ? (env[k] as string) : env[k] === undefined ? undefined : String(env[k]))
   const requestId = str('retry-request') ?? str('request-id')
@@ -145,8 +147,21 @@ export function parseArgv(argv: readonly string[], o: { flagTypes?: FlagTypes } 
     ...(env.limit !== undefined ? { limit: Number(env.limit) } : {}),
     ...(env.wait !== undefined ? { wait: Number(env.wait) } : {}),
     ...(env.yes ? { yes: true } : {}),
-    ...(env['approval-timeout'] !== undefined ? { approvalTimeoutS: Number(env['approval-timeout']) } : {})
+    ...(timeoutS !== undefined ? { approvalTimeoutS: timeoutS } : {})
   }
   if (str('business') && !('companyId' in args)) args.companyId = str('business')
   return { spec: m.spec, envelope, json: !!env.json }
+}
+
+/** `--approval-timeout` value -> seconds: `90`, `90s`, `1m`, `1.5h`, `24h`, `1h30m`. null when it is not a duration. */
+export function parseDurationS(raw: unknown): number | null {
+  if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? raw : null
+  if (typeof raw !== 'string') return null
+  const t = raw.trim().toLowerCase()
+  if (/^\d+(\.\d+)?$/.test(t)) return Number(t) > 0 ? Number(t) : null
+  if (!/^(\d+(\.\d+)?(s|m|h|d))+$/.test(t)) return null
+  const mult: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 }
+  let total = 0
+  for (const m of t.matchAll(/(\d+(?:\.\d+)?)(s|m|h|d)/g)) total += Number(m[1]) * mult[m[2]!]!
+  return total > 0 ? Math.round(total) : null
 }

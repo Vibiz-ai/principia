@@ -2,7 +2,8 @@
  * QA pass 2 of the Business phase (CLI-FIRST.md §13.4 / §12): found driving the built app (temp HIVE_USER_DATA) with the
  * real `principia` CLI from shell sessions in Acme and Beta, from a terminal paired with `principia login` /
  * `app cli-devices approve`, and from a fake phone paired over the local Phone API. Each `it.fails` states the behavior
- * the design asks for and starts failing (turn it into `it`) once its bug is fixed. Live reproductions are in the comments.
+ * the design asks for; all three are fixed now (reads run in /, a no-key answer is not cached, the launcher pins
+ * HIVE_USER_DATA with its socket). Live reproductions are in the comments.
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -25,7 +26,7 @@ describe('§12.1: a vibiz read never picks up a vibiz.json an agent can write', 
   })
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
-  it.fails('no folder from the read\'s cwd up to / is one this user can write a vibiz.json into', async () => {
+  it('no folder from the read\'s cwd up to / is one this user can write a vibiz.json into', async () => {
     const cwds: string[] = []
     const reader = new VibizReader({
       exec: async (_argv, o) => {
@@ -53,7 +54,7 @@ describe('§12.1: a vibiz read never picks up a vibiz.json an agent can write', 
   // live: after `business show` answered "This business has no VIBIZ_API_KEY", `printf … | principia keys set --name
   // VIBIZ_API_KEY --business Acme` succeeded, and `business show --business Acme` still said "no VIBIZ_API_KEY" (the
   // cached answer, up to 60 s); only `--fresh` read again.
-  it.fails('a "no key" answer is not served from the cache once the business has a key', async () => {
+  it('a "no key" answer is not served from the cache once the business has a key', async () => {
     let key: string | null = null
     let runs = 0
     const reader = new VibizReader({
@@ -62,8 +63,7 @@ describe('§12.1: a vibiz read never picks up a vibiz.json an agent can write', 
         return { code: 0, stdout: '{}', stderr: '' }
       },
       keyOf: () => key,
-      baseEnv: () => ({ PATH: '/usr/bin:/bin', HOME: tmp }),
-      tmpDir: tmp
+      baseEnv: () => ({ PATH: '/usr/bin:/bin', HOME: tmp })
     })
     const first = await reader.read('co_a', 'acme-shop')
     expect(first.error).toMatch(/no VIBIZ_API_KEY/)
@@ -81,7 +81,7 @@ describe('§12.4: a dev or QA instance\'s principia pairs with its own data fold
   // founder.token (the installed app's file, replacing the founder's real paired token); every later call from that
   // terminal reads the installed app's token file and sends it to the <tmp> instance's socket. The token file and the
   // socket must belong to the same instance.
-  it.fails('the launcher pins the instance\'s data folder together with its socket', () => {
+  it('the launcher pins the instance\'s data folder together with its socket', () => {
     const ud = '/tmp/qa-instance'
     const text = launcherScript('/x/Electron', '/x/out/main/principia-cli.js', path.join(ud, 'run', 'principia.sock'))
     expect(text).toMatch(/HIVE_USER_DATA/)

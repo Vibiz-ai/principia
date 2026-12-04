@@ -6,6 +6,7 @@
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { HiveError } from '../../shared/errors'
+import { parseDurationS } from '../../shared/commands/argv'
 import type { ApprovalKind, Caller, CallResult } from '../../shared/commands/types'
 import type { DB } from '../db'
 
@@ -140,8 +141,10 @@ export function viewOf(a: ApprovalRow): ApprovalView {
   return v
 }
 
-export function clampTimeout(seconds: number | undefined): number {
-  if (seconds === undefined || seconds === null || !Number.isFinite(seconds)) return APPROVAL_DEFAULT_MS
+export function clampTimeout(raw: number | string | undefined): number {
+  // an envelope from any client may carry "1m": parse it the same way the CLI does, never fall back silently
+  const seconds = raw === undefined || raw === null ? null : parseDurationS(raw)
+  if (seconds === null) return APPROVAL_DEFAULT_MS
   return Math.min(APPROVAL_MAX_MS, Math.max(APPROVAL_MIN_MS, Math.round(seconds * 1000)))
 }
 

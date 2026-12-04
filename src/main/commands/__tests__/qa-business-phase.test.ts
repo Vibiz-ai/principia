@@ -77,7 +77,7 @@ describe('§5: --approval-timeout takes the durations the design names (1m..24h)
   // live: as the Beta agent, `principia artifact trash art_05aq7h6cp2 --approval-timeout 1m --request-id qa-expire-00001`
   // -> waiting_for_you with expiresAt 30 minutes out (06:36 -> 07:06), not 1 minute. argv.ts does Number('1m') = NaN and
   // clampTimeout(NaN) silently falls back to the 30-minute default; `--approval-timeout 60` works (expired after 60 s).
-  it.fails('--approval-timeout 1m asks for 60 seconds (or is refused as a usage error, never silently 30 min)', () => {
+  it('--approval-timeout 1m asks for 60 seconds (or is refused as a usage error, never silently 30 min)', () => {
     let envelope: { approvalTimeoutS?: number } | null = null
     let usageError = false
     try {
@@ -135,7 +135,7 @@ d('§12.4: app cli install never replaces a file that is not its own link', () =
   })
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
-  it.fails('a symlink to another program is left alone (conflict)', async () => {
+  it('a symlink to another program is left alone (conflict)', async () => {
     const launcher = path.join(tmp, 'Principia.app', 'Contents', 'Resources', 'bin', 'principia')
     fs.mkdirSync(path.dirname(launcher), { recursive: true })
     fs.writeFileSync(launcher, '#!/bin/sh\n', { mode: 0o755 })

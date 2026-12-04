@@ -47,7 +47,8 @@ export const KIND_WORDS: Record<ApprovalKind, string> = {
   delete: 'a delete',
   use_key: 'using a key',
   publish_code: 'publishing code',
-  routine: 'a routine'
+  routine: 'a routine',
+  terminal: 'a command from your terminal'
 }
 /**
  * §5: money, a customer email and a public post are approved on the card that shows all of it, so their push offers

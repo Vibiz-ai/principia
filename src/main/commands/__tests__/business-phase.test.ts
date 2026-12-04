@@ -61,7 +61,7 @@ function businessHost(exec: VibizExec, keys: Record<string, string | null> = { [
     projects: (id) => (id === CO_A ? [{ id: 'repo_web', name: 'acme-web' }] : []),
     agents: () => [],
     links: null as unknown as VibizLinks,
-    vibiz: new VibizReader({ exec, keyOf: (id) => keys[id] ?? null, baseEnv: () => ({ PATH: '/usr/bin:/bin', HOME: tmp, SECRET_OF_THE_MAC: 'nope' }), tmpDir: tmp }),
+    vibiz: new VibizReader({ exec, keyOf: (id) => keys[id] ?? null, baseEnv: () => ({ PATH: '/usr/bin:/bin', HOME: tmp, SECRET_OF_THE_MAC: 'nope' }) }),
     logins: new BusinessLogins({ companyDir: (id) => path.join(tmp, 'companies', id), systemDir: (p) => path.join(tmp, 'system', p) })
   }
 }
@@ -340,8 +340,16 @@ d('the founder\'s own terminal (§12.4)', () => {
     const s = result<{ pairingId: string; code: string; secret: string }>(await pairOverSocket(pairing, 'start', { args: { label: 'second' } }, 7))
     const pend = result<{ items: { id: string; code: string }[] }>(await g.layer.call({ v: 1, command: ['app', 'cli-devices', 'pending'] }, { kind: 'socket', token: first.token }))
     expect(pend.items.map((p) => p.id)).toEqual([s.pairingId])
-    expect(code(await g.layer.call({ v: 1, command: ['app', 'cli-devices', 'approve'], args: { id: s.pairingId, code: 'xxxx' }, requestId: 'req_pairapp_01' }, { kind: 'socket', token: first.token }))).toBe('bad_request')
-    expect(code(await g.layer.call({ v: 1, command: ['app', 'cli-devices', 'approve'], args: { id: s.pairingId, code: s.code }, requestId: 'req_pairapp_02' }, { kind: 'socket', token: first.token }))).toBe('ok')
+    // §12.4: from a paired terminal it is confirmed on the Mac or the phone first (the token file is readable by agents)
+    const onMac = async (args: Record<string, unknown>, requestId: string): Promise<CallResult> => {
+      const w = await g.layer.call({ v: 1, command: ['app', 'cli-devices', 'approve'], args, requestId, wait: 0 }, { kind: 'socket', token: first.token })
+      expect(code(w)).toBe('waiting_for_you')
+      const ap = (w as { approval: { id: string; kind: string } }).approval
+      expect(ap.kind).toBe('terminal')
+      return (await g.approvals.decide(ap.id, 'approve', 'ui')).outcome!
+    }
+    expect(code(await onMac({ id: s.pairingId, code: 'xxxx' }, 'req_pairapp_01'))).toBe('bad_request')
+    expect(code(await onMac({ id: s.pairingId, code: s.code }, 'req_pairapp_02'))).toBe('ok')
     const second = result<{ token: string; tokenId: string }>(await pairOverSocket(pairing, 'wait', { args: { pairingId: s.pairingId, secret: s.secret } }, 7))
     const list = result<{ items: { id: string; label: string; revokedAt: string | null }[] }>(await g.layer.call({ v: 1, command: ['app', 'cli-devices', 'list'] }, { kind: 'socket', token: second.token }))
     expect(list.items.map((d) => d.label).sort()).toEqual(['first terminal', 'second'])

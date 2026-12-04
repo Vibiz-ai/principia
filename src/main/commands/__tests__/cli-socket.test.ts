@@ -61,7 +61,10 @@ describe('the principia launcher (§3.2)', () => {
     const t = launcherScript('/Apps/Principia.app/Contents/MacOS/Principia', "/x/out/main/principia-cli.js", '/u/run/principia.sock')
     expect(t).toMatch(/^#!\/bin\/sh/)
     expect(t).toContain(`ELECTRON_RUN_AS_NODE=1 exec '/Apps/Principia.app/Contents/MacOS/Principia' '/x/out/main/principia-cli.js' "$@"`)
-    expect(t).toContain(': "${PRINCIPIA_SOCKET:=/u/run/principia.sock}"')
+    // the socket and the data folder are this instance's together (unless the session names its own socket)
+    expect(t).toContain('if [ -z "${PRINCIPIA_SOCKET:-}" ]; then')
+    expect(t).toContain('PRINCIPIA_SOCKET="/u/run/principia.sock"')
+    expect(t).toContain('HIVE_USER_DATA="/u"')
     expect(t).not.toMatch(/pct_|PRINCIPIA_TOKEN/)
   })
 

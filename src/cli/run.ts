@@ -4,6 +4,7 @@
  * token and socket come from the env (PRINCIPIA_TOKEN, PRINCIPIA_SOCKET); the token is never on argv. Pure apart from
  * the injected io (tests run it with fakes).
  */
+import { needsPresence, TERMINAL_CONFIRM_S } from '../shared/commands/presence'
 import { randomBytes } from 'node:crypto'
 import { ArgvError, parseArgv } from '../shared/commands/argv'
 import { COMMANDS, matchArgv, NOUNS, pathKey } from '../shared/commands/registry'
@@ -85,6 +86,8 @@ export function timeoutFor(spec: CommandSpec, env: CallEnvelope): number {
   else if (key === 'business setup') s = 420
   else if (key === 'project clone') s = 330
   else if (key === 'worktree pr create') s = 210
+  // a founder-only command from a paired terminal waits for the founder's tap on the Mac or the phone
+  if (needsPresence(spec)) s = Math.max(s, TERMINAL_CONFIRM_S + 30)
   if (env.wait) s = Math.max(s, Math.min(env.wait, 3300) + 30)
   return s * 1000
 }

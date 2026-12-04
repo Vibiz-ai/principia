@@ -1203,10 +1203,12 @@ every business) are added in `DDL_COMMANDS`; new columns (`cmd_tokens.label`, `c
 
 - **vibiz (§12.1).** `src/main/business/vibiz.ts`. `vibiz status` has no `--json`, so the site part parses its text
   (url, resources, the deployment marked live); payments and inbox use `payments --json` and `email mailboxes --json`.
-  Each read runs in an empty temp folder (no `vibiz.json` is ever picked up) with a minimal env: PATH, HOME, the
+  Each read runs with cwd `/` (root-owned: vibiz takes the first `vibiz.json` above its cwd before `VIBIZ_PROJECT`,
+  and no process of the founder, an agent included, can put one there; a temp folder could be, QA pass 2) with a
+  minimal env: PATH, HOME, the
   business's own `VIBIZ_API_KEY` from its keys, `VIBIZ_PROJECT=<slug>`; nothing else of the Mac's env. The key is
   redacted from errors and secret-looking fields come back as `[hidden]`. A business without a key says so and runs
-  nothing. `vibiz.test.ts` checks that no allowlist token is a write verb and that the reader's only `exec` argv is the
+  nothing, and that "no key" answer is not cached. `vibiz.test.ts` checks that no allowlist token is a write verb and that the reader's only `exec` argv is the
   allowlist. `business show` also degrades part by part: agents with Departments off are `[]`, not a failed answer.
 - **Logins (§12.2).** `src/main/business/logins.ts`. `business login <claude|codex>` prepares
   `<companies>/<slug>/accounts/<provider>` (0700) and returns the argv (`claude auth login`, `codex login`) and env;
@@ -1234,9 +1236,21 @@ every business) are added in `DDL_COMMANDS`; new columns (`cmd_tokens.label`, `c
   exits 5. Pending is capped at 3, 10 per 10 minutes, 2 minutes each.
   **Not rotated on use:** several `principia` processes share one token file, so rotation would race and log the
   founder out; instead the token has a 30-day sliding expiry (`sliding_ms`, extended at most once a minute, no 12 h
-  idle cap). The token file is 0600 in a 0700 folder, readable by the founder's own processes (Keychain storage is
-  not done). `app cli install|uninstall [--dir]` replaces the Settings button for now and never replaces a file that
-  is not its own link. Text flags stay text in argv (`--code 0370` was the number 370).
+  idle cap). The token file is 0600 in a 0700 folder, so it is readable by every process of the founder, an agent's
+  included (QA pass 2 used it from a fresh pty made with `script`; a Keychain item would not help, since the agent
+  can run the same signed launcher). So the token alone never decides what only the founder may decide
+  (`src/shared/commands/presence.ts`, dispatch step 9): `approval approve` from a paired terminal is refused
+  (`forbidden`, approve on the Mac or the phone), and every founder-only write (`keys set`, `app cli-devices approve`,
+  `app settings set`, …) and every irreversible command with `--yes` becomes a card of kind `terminal` (or the
+  command's own kind) that the founder confirms on the Mac or the phone; the terminal waits up to 2 minutes for the
+  tap (`--wait 0` returns at once). The request stays in memory only (a key's value never reaches `cmd_approvals`), so
+  a card left over from before a restart does not run. Reads, `logout`, `approval deny`, `app cli-devices deny|
+  revoke`, `backup create`, `app update check` and the sign-in cancel run at once. A launcher written by a dev or QA
+  instance pins `HIVE_USER_DATA` together with its socket, so its `principia login` never writes the installed app's
+  token file. `app cli install|uninstall [--dir]` replaces the Settings button for now and never replaces a file that
+  is not its own link (a link counts as its own only when it points at a Principia launcher, `…/Contents/Resources/
+  bin/principia` or `…/run/bin/principia`). `--approval-timeout` takes `90`, `90s`, `1m`, `2h`, `1h30m`; anything
+  else is a usage error, never a silent 30 minutes. Text flags stay text in argv (`--code 0370` was the number 370).
 - **Approvals to the phone (§5 / §4).** `src/main/push/approvalPush.ts` + `src/cloud/control/push.ts`. The Mac cannot
   hold the APNs key, so it asks the founder's linked cloud (`POST /v1/push`, Mac devices only) to send; the cloud
   validates a strict body (token, environment, title, ask id, collapse id, kind) and sends through APNs HTTP/2 with an

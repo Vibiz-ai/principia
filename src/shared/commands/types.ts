@@ -9,7 +9,7 @@ import type { Id } from '../types'
 /** agent: agents and humans; human: the founder (CLI, phone) only; ui: the Mac window only, never in the CLI */
 export type Audience = 'agent' | 'human' | 'ui'
 export type Risk = 'read' | 'write' | 'irreversible'
-export const APPROVAL_KINDS = ['money', 'customer_email', 'public_post', 'delete', 'use_key', 'publish_code', 'routine'] as const
+export const APPROVAL_KINDS = ['money', 'customer_email', 'public_post', 'delete', 'use_key', 'publish_code', 'routine', 'terminal'] as const
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number]
 /**
  * founder: the founder only. general: founder + General, across every business (headlines and starting work).
