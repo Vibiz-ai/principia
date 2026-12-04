@@ -4,7 +4,7 @@
  */
 import Database from 'better-sqlite3'
 import { describe, expect, it } from 'vitest'
-import { ApprovalPush, approvalTitle, outcomeTitle, PhonePushTokens, type ApprovalEvent, type PushRelay } from '../approvalPush'
+import { ApprovalPush, approvalTitle, outcomeTitle, PhonePushTokens, pushKindOf, type ApprovalEvent, type PushRelay } from '../approvalPush'
 import type { PushSendRequest } from '../../../shared/cloud'
 import { apnsPayload, PushSendSchema, relayPush, type PushSender } from '../../../cloud/control/push'
 import { openDatabase } from '../../db'
@@ -125,6 +125,50 @@ describe('ApprovalPush', () => {
     t.forget(TOKEN)
     expect(t.targets()).toEqual([])
     db.close()
+  })
+})
+
+describe('§5: money, a customer email, a public post are never approved from a notification', () => {
+  it('their push is a review (no Approve action), the reminder too; other kinds keep Approve', async () => {
+    expect(pushKindOf('money')).toBe('review')
+    expect(pushKindOf('customer_email')).toBe('review')
+    expect(pushKindOf('public_post')).toBe('review')
+    expect(pushKindOf('delete')).toBe('approval')
+    for (const kind of ['money', 'customer_email', 'public_post'] as const) {
+      const r = rig()
+      await r.push.onChanged(ev({ kind, id: `apr_${kind}` }))
+      r.clock.now = T0 + 24 * 60_000
+      r.timers[0]!.fn()
+      await Promise.resolve()
+      expect(r.sent.map((p) => p.kind)).toEqual(['review', 'review'])
+      const payload = apnsPayload(r.sent[0]!)
+      expect(payload).toMatchObject({ aps: { category: 'PRINCIPIA_REVIEW' } })
+      expect(JSON.stringify(payload)).not.toContain('PRINCIPIA_APPROVAL')
+    }
+  })
+  it('a cloud that does not know review yet gets a plain notification (no actions), never an approval', async () => {
+    const sent: PushSendRequest[] = []
+    const push = new ApprovalPush({
+      tokens: { targets: () => [{ deviceId: 'dev_1', token: TOKEN, environment: 'production' as const }], forget: () => undefined },
+      relay: () => ({
+        send: async (p) => {
+          if (p.kind === 'review') throw new Error('bad_request: kind')
+          sent.push(p)
+          return { sent: true }
+        }
+      }),
+      now: () => T0,
+      setTimer: () => ({ cancel: () => undefined })
+    })
+    await push.onChanged(ev({ kind: 'money' }))
+    expect(sent.map((p) => p.kind)).toEqual(['outcome'])
+  })
+  it('the relay takes review and sends it at high priority with the review category', async () => {
+    const seen: PushSendRequest[] = []
+    const sender: PushSender = { send: async (p) => (seen.push(p), { sent: true }) }
+    const review = { token: TOKEN, environment: 'production', title: 'Approval needed: spending money', askId: 'ask_1', collapseId: 'apr_1', kind: 'review' }
+    expect(await relayPush(sender, review)).toEqual({ sent: true })
+    expect(apnsPayload(review as PushSendRequest)).toEqual({ aps: { alert: { title: 'Approval needed: spending money' }, sound: 'default', category: 'PRINCIPIA_REVIEW', 'thread-id': 'principia-approvals' }, askId: 'ask_1' })
   })
 })
 

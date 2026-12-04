@@ -33,6 +33,8 @@ export interface CliIo {
   login?: LoginIo
   /** §12.2: runs a provider's sign-in in this terminal (`business login`), stdio inherited; resolves with its exit code */
   runInteractive?(argv: readonly string[], env: Record<string, string>): Promise<number>
+  /** all of stdin when it is a pipe or a file; null when it is a terminal (nothing piped) */
+  readStdin?(): Promise<string | null>
 }
 
 const HELP_FLAGS = new Set(['--help', '-h', 'help'])
@@ -194,13 +196,21 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
   // a session's env names its socket; the founder's own terminal reaches the app at its default one (§12.4)
   const socket = socketOf(io.env) ?? (!inside ? (io.defaultSocket?.() ?? null) : null)
   // §12.4: the founder's paired token only outside every Principia session
-  const token = io.env.PRINCIPIA_TOKEN?.trim() || (!inside ? (io.founderToken?.() ?? null) : null)
+  const envToken = io.env.PRINCIPIA_TOKEN?.trim() || null
+  const token = envToken || (!inside ? (io.founderToken?.() ?? null) : null)
+  // logout may remove the founder token file only from the founder's own terminal, signing out with that file's token
+  const ownsFounderFile = !inside && !envToken
 
   if (isLocalServe(args) && io.serve) return io.serve(args)
   // §12.4: pairing has no token yet; it is the CLI's own two calls (login, login wait)
   if (args[0] === 'login' && !args.some((a) => HELP_SWITCHES.has(a))) return runLogin(args.slice(1), io, socket)
+  // §12.4: a Principia session never signs the founder's terminal out; the file is not its to touch
+  if (args[0] === 'logout' && inside && !token && !args.some((a) => HELP_SWITCHES.has(a))) {
+    io.err('principia: logout is for the founder\'s own terminal; it cannot run inside a Principia session')
+    return EXIT.forbidden
+  }
   if (args[0] === 'logout' && !token) {
-    io.login?.removeToken()
+    if (ownsFounderFile) io.login?.removeToken()
     io.out('This terminal is not paired.')
     return EXIT.ok
   }
@@ -281,6 +291,21 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
     throw e
   }
   const { spec, envelope, json } = parsed
+  // §11/§14: a key's value comes from stdin only, never argv (where `ps` and the shell history see it)
+  if (pathKey(spec.path) === 'keys set') {
+    const a = (envelope.args && typeof envelope.args === 'object' ? envelope.args : {}) as Record<string, unknown>
+    if ('value' in a) {
+      io.err('principia: a key\'s value is never passed as a flag (anyone can read it in `ps`)\nPipe it in: printf %s "$VALUE" | principia keys set --name NAME')
+      return EXIT.usage
+    }
+    const raw = io.readStdin ? await io.readStdin().catch(() => null) : null
+    const value = raw?.replace(/\r?\n$/, '') ?? ''
+    if (!value) {
+      io.err('principia: keys set reads the value from stdin\nPipe it in: printf %s "$VALUE" | principia keys set --name NAME')
+      return EXIT.usage
+    }
+    envelope.args = { ...a, value }
+  }
   if (!socket) {
     io.err('principia: Principia is not reachable: PRINCIPIA_SOCKET is not set (run this inside a Principia session, or pair this terminal)')
     return EXIT.unreachable
@@ -315,7 +340,7 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
       // an ended token is still a sign-out (afterLogout says so); any other failure says why
       if (r.ok || json || (r.error.code !== 'token_expired' && r.error.code !== 'forbidden')) printResult(io, r, json)
       if (r.ok && !json) io.out('Signed out: this terminal is no longer paired.')
-      return afterLogout(io, r, json)
+      return afterLogout(io, r, json, ownsFounderFile)
     }
     printResult(io, r, json)
     // §12.2: `business login claude` signs the business in right here, in the founder's terminal

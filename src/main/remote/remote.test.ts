@@ -11,6 +11,7 @@ import { WebSocket } from 'ws'
 import type { CompanyAgent, CompanyPassport, CompanyTask, Department } from '@shared/company'
 import type { AgentNode, Ask } from '@shared/live'
 import type { Session } from '@shared/types'
+import type { ApprovalKind } from '@shared/commands/types'
 import type { ForumChannel, ForumMember, ForumMessage } from '@shared/forum'
 import type { ChatSnapshot } from '@shared/chat'
 import { EMPTY_CHAT_META } from '@shared/chat'
@@ -1059,6 +1060,25 @@ describe('approval pushes on the Phone API (CLI-FIRST.md §13.4)', () => {
     await expect(api.handle('answerAskById', { askId: 'ask_a' }, { optionId: 'always' }, dev)).rejects.toMatchObject({ status: 400 })
     await api.handle('answerAskById', { askId: 'ask_b' }, { optionId: 'allow' }, dev)
     expect(d.calls.find((c) => c.channel === 'asks:answer')?.req).toEqual({ askId: 'ask_b', optionId: 'allow' })
+  })
+  it('§5: a notification\'s Approve never approves money, a customer email or a public post; Deny still works', async () => {
+    const { host, d } = world()
+    const card = (id: string, apr: string) => ask(id, { agentId: 'n_a', rootId: 'n_a', runId: 'run_a', companyId: 'co_a', kind: 'command', cmdApprovalId: apr, options: [{ id: 'approve', label: 'Approve', kind: 'allow' }, { id: 'deny', label: 'Deny', kind: 'deny' }] } as Partial<Ask>)
+    d.asks.push(card('ask_money', 'apr_money'), card('ask_del', 'apr_del'), card('ask_mail', 'apr_mail'))
+    const kinds: Record<string, ApprovalKind> = { apr_money: 'money', apr_del: 'delete', apr_mail: 'customer_email' }
+    const api = new PhoneApi({ ...host, approvalKindOf: (id) => kinds[id] ?? null })
+    const answered = () => d.calls.filter((c) => c.channel === 'asks:answer').map((c) => c.req)
+    await expect(api.handle('answerAskById', { askId: 'ask_money' }, { optionId: 'approve' }, dev)).rejects.toMatchObject({ status: 409 })
+    await expect(api.handle('answerAskById', { askId: 'ask_mail' }, { optionId: 'approve' }, dev)).rejects.toMatchObject({ status: 409 })
+    expect(answered()).toEqual([])
+    await api.handle('answerAskById', { askId: 'ask_money' }, { optionId: 'deny' }, dev)
+    await api.handle('answerAskById', { askId: 'ask_del' }, { optionId: 'approve' }, dev)
+    expect(answered()).toEqual([{ askId: 'ask_money', optionId: 'deny' }, { askId: 'ask_del', optionId: 'approve' }])
+    // the card itself (Needs you shows all of it) still approves money
+    await api.handle('answerAsk', { companyId: 'co_a', askId: 'ask_mail' }, { optionId: 'approve' }, dev)
+    expect(answered().at(-1)).toEqual({ askId: 'ask_mail', optionId: 'approve' })
+    // a Mac that cannot tell the kind refuses every approve-by-id of a command card
+    await expect(new PhoneApi(host).handle('answerAskById', { askId: 'ask_del' }, { optionId: 'approve' }, dev)).rejects.toMatchObject({ status: 409 })
   })
   it('the routes are in REMOTE_ROUTES with no business in the path', () => {
     expect(matchRemoteRoute('POST', '/api/push')?.name).toBe('pushRegister')

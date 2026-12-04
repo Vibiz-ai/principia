@@ -891,8 +891,12 @@ export interface PushSendRequest {
   title: string
   askId: string
   collapseId: string
-  /** approval: Approve / Deny actions on the notification; outcome: a plain line that replaces it */
-  kind: 'approval' | 'outcome'
+  /**
+   * approval: Approve / Deny actions on the notification; review: a card approved only on its full content (money, a
+   * customer email, a public post), so the notification offers Deny and a tap that opens it, never Approve; outcome: a
+   * plain line that replaces it
+   */
+  kind: 'approval' | 'review' | 'outcome'
 }
 export interface PushSendResponse {
   sent: boolean
@@ -906,3 +910,5 @@ export const APNS_TOKEN_RE = /^[0-9a-f]{64,200}$/
 export const PUSH_ASK_ID_RE = /^ask_[A-Za-z0-9_-]{1,64}$/
 /** the notification category the iPhone app registers (Approve / Deny actions) */
 export const PUSH_APPROVAL_CATEGORY = 'PRINCIPIA_APPROVAL'
+/** the category of a card approved only on its full content: Deny only (a tap opens Needs you) */
+export const PUSH_REVIEW_CATEGORY = 'PRINCIPIA_REVIEW'

@@ -82,7 +82,9 @@ export function createChatHub(h: Hive, o: Pick<ChatHubDeps, 'userData' | 'emit' 
       return cur?.status === 'working'
     },
     onTitle: (sid, text) => titleChat(h, sid, text),
-    claudeDir: () => claudeDataDir(o.baseEnv())
+    // §12.2: a business with its own Claude login writes its transcripts in that folder
+    claudeDir: (companyId) => claudeDataDir({ ...o.baseEnv(), ...(companyId ? (h.businessLogins?.envFor(companyId, 'claude') ?? {}) : {}) }),
+    companyOf: (sid) => h.store.getSession(sid)?.companyId ?? null
   })
   // CHAT-UI.md §8: a task this chat filed reports back here when it comes back
   const notes = new ChatTaskNotes({ isSession: (id) => !!h.store.getSession(id), note: (sid, text) => hub.note(sid, text) })

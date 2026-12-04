@@ -60,8 +60,13 @@ export interface ChatHubDeps {
   terminalWorking?(sessionId: Id): boolean
   /** the chat's first user message: a default session title becomes it */
   onTitle?(sessionId: Id, text: string): void
-  /** ~/.claude (CLAUDE_CONFIG_DIR aware) */
-  claudeDir(): string
+  /**
+   * ~/.claude (CLAUDE_CONFIG_DIR aware). With a business: its own Claude login folder when it has one (CLI-FIRST.md
+   * §12.2: its sessions write their transcripts there), else the system one.
+   */
+  claudeDir(companyId?: Id | null): string
+  /** the business a session belongs to (its transcripts live in that business's Claude folder when it has a login) */
+  companyOf?(sessionId: Id): Id | null
   spawnChild?: ChildSpawn
   /** docs/CLOUD-CHATS.md: the spawner whose process runs in the linked cloud; null when no cloud is linked */
   cloudSpawn?(sessionId: Id): ChildSpawn | null
@@ -206,7 +211,7 @@ export class ChatHub {
       },
       terminalWorking: () => this.d.terminalWorking?.(id) ?? false,
       speaker: () => this.d.speakerOf?.(id) ?? null,
-      transcript: (conv) => this.transcript(conv),
+      transcript: (conv) => this.transcript(conv, this.d.companyOf?.(id) ?? null),
       onModeChanged: (m) => this.remember(id, { mode: m }),
       onConversation: (conv) => {
         this.remember(id, { conv })
@@ -302,7 +307,7 @@ export class ChatHub {
   }
 
   /** chat:snapshot. Exited (or never chat) sessions are read from Claude's transcript. */
-  snapshot(id: Id, session?: { agentSessionId: string | null; adapter: AdapterId; status: string } | null): ChatSnapshot {
+  snapshot(id: Id, session?: { agentSessionId: string | null; adapter: AdapterId; status: string; companyId?: Id | null } | null): ChatSnapshot {
     this.flush(id)
     const seq = this.seq.get(id) ?? 0
     const live = this.sessions.get(id)
@@ -311,7 +316,7 @@ export class ChatHub {
     const conv = session?.agentSessionId ?? row?.conv ?? null
     const isChat = (session?.adapter === 'claude' || session?.adapter === 'codex') && row?.mode === 'chat'
     // an ended Codex chat reads nothing here: its history comes back when the chat is opened again (thread/resume)
-    const items = isChat && conv && session?.adapter === 'claude' ? replayItems(this.transcript(conv)) : []
+    const items = isChat && conv && session?.adapter === 'claude' ? replayItems(this.transcript(conv, session?.companyId ?? this.d.companyOf?.(id) ?? null)) : []
     return redactDeep(
       {
         sessionId: id,
@@ -380,25 +385,41 @@ export class ChatHub {
     if (/^[A-Za-z0-9-]+$/.test(conv)) fs.rmSync(this.cloudTranscriptPath(conv), { force: true })
   }
 
-  transcriptFile(conv: string): string | null {
+  /** The Claude folders a conversation of this business may be in: its own login's first, then the system one. */
+  claudeDirs(companyId?: Id | null): string[] {
+    const dirs: string[] = []
+    for (const get of [() => this.d.claudeDir(companyId ?? null), () => this.d.claudeDir()]) {
+      try {
+        const d = path.resolve(get())
+        if (!dirs.includes(d)) dirs.push(d)
+      } catch {
+        /* no such folder: the next one */
+      }
+    }
+    return dirs
+  }
+
+  transcriptFile(conv: string, companyId?: Id | null): string | null {
     if (!/^[A-Za-z0-9-]+$/.test(conv)) return null
     const cloudCopy = this.cloudTranscriptPath(conv)
     if (fs.existsSync(cloudCopy)) return cloudCopy
-    const projects = path.join(this.d.claudeDir(), 'projects')
-    try {
-      for (const dir of fs.readdirSync(projects)) {
-        const f = path.join(projects, dir, `${conv}.jsonl`)
-        if (fs.existsSync(f)) return f
+    for (const root of this.claudeDirs(companyId)) {
+      const projects = path.join(root, 'projects')
+      try {
+        for (const dir of fs.readdirSync(projects)) {
+          const f = path.join(projects, dir, `${conv}.jsonl`)
+          if (fs.existsSync(f)) return f
+        }
+      } catch {
+        /* no projects folder here */
       }
-    } catch {
-      return null
     }
     return null
   }
 
-  /** Claude's transcript for a conversation id (read-only; ~/.claude/projects/<slug>/<id>.jsonl). */
-  transcript(conv: string): unknown[] {
-    const file = this.transcriptFile(conv)
+  /** Claude's transcript for a conversation id (read-only; <claude dir>/projects/<slug>/<id>.jsonl). */
+  transcript(conv: string, companyId?: Id | null): unknown[] {
+    const file = this.transcriptFile(conv, companyId)
     if (!file) return []
     try {
       const st = fs.statSync(file)

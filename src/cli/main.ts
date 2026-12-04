@@ -41,6 +41,26 @@ for (const s of [process.stdout, process.stderr]) {
   })
 }
 
+/** All of stdin when something is piped in (keys set); null on a terminal, so nothing waits for typing. */
+function readStdin(): Promise<string | null> {
+  if (process.stdin.isTTY) return Promise.resolve(null)
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    process.stdin.on('data', (c: Buffer) => {
+      size += c.length
+      if (size > 1024 * 1024) {
+        process.stdin.destroy()
+        reject(new Error('stdin is over 1 MB; a key is shorter'))
+        return
+      }
+      chunks.push(c)
+    })
+    process.stdin.once('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    process.stdin.once('error', reject)
+  })
+}
+
 async function main(): Promise<void> {
   const env = process.env
   const code = await run(process.argv.slice(2), {
@@ -55,6 +75,7 @@ async function main(): Promise<void> {
       return s.done
     },
     founderToken: () => founderToken(env),
+    readStdin: () => readStdin(),
     login: {
       saveToken: (token) => {
         const dir = path.join(userDataOf(env), 'cli')

@@ -53,14 +53,18 @@ enum PushAction: Equatable, Sendable {
     case answer(askId: String, optionId: String)
 
     static let category = "PRINCIPIA_APPROVAL"
+    /// money, a customer email, a public post (CLI-FIRST.md §5): approved only on the card that shows all of it, so
+    /// the notification offers Deny and a tap that opens Needs you, never Approve
+    static let reviewCategory = "PRINCIPIA_REVIEW"
     static let approveId = "PRINCIPIA_APPROVE"
     static let denyId = "PRINCIPIA_DENY"
 
-    /// The action for a notification response: its action id and its payload's ask id (nothing else rides in a push).
-    static func from(actionIdentifier: String, userInfo: [AnyHashable: Any]) -> PushAction? {
+    /// The action for a notification response: its action id, its category and its payload's ask id (nothing else
+    /// rides in a push). An Approve from any category but the approval one is never an answer: it opens the card.
+    static func from(actionIdentifier: String, userInfo: [AnyHashable: Any], category: String) -> PushAction? {
         guard let askId = userInfo["askId"] as? String, askId.hasPrefix("ask_") else { return nil }
         switch actionIdentifier {
-        case approveId: return .answer(askId: askId, optionId: "approve")
+        case approveId: return category == Self.category ? .answer(askId: askId, optionId: "approve") : .open
         case denyId: return .answer(askId: askId, optionId: "deny")
         case UNNotificationDefaultActionIdentifier: return .open
         default: return nil
@@ -72,6 +76,12 @@ enum PushAction: Equatable, Sendable {
         let approve = UNNotificationAction(identifier: approveId, title: "Approve", options: [.authenticationRequired])
         let deny = UNNotificationAction(identifier: denyId, title: "Deny", options: [.destructive])
         return UNNotificationCategory(identifier: category, actions: [approve, deny], intentIdentifiers: [], options: [])
+    }
+
+    /// Deny only: the founder approves money, a customer email or a public post on its full content in Needs you.
+    static var reviewCategoryValue: UNNotificationCategory {
+        let deny = UNNotificationAction(identifier: denyId, title: "Deny", options: [.destructive])
+        return UNNotificationCategory(identifier: reviewCategory, actions: [deny], intentIdentifiers: [], options: [])
     }
 }
 
@@ -136,7 +146,7 @@ final class PushManager: ObservableObject {
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        UNUserNotificationCenter.current().setNotificationCategories([PushAction.notificationCategory])
+        UNUserNotificationCenter.current().setNotificationCategories([PushAction.notificationCategory, PushAction.reviewCategoryValue])
         return true
     }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
@@ -150,7 +160,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
-        guard let action = PushAction.from(actionIdentifier: response.actionIdentifier, userInfo: info) else { return }
+        let category = response.notification.request.content.categoryIdentifier
+        guard let action = PushAction.from(actionIdentifier: response.actionIdentifier, userInfo: info, category: category) else { return }
         await PushManager.shared.handle(action)
     }
 }

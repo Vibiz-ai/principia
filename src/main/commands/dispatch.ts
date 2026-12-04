@@ -224,6 +224,29 @@ export class CommandLayer {
     }
   }
 
+  /**
+   * §6: the recorded outcome of a finished write under this request id, when scope can no longer resolve its ids. Same
+   * principal, same command, same args (as hashed after the agent guards); a running or unknown request is not replayed.
+   */
+  private replayFinished(spec: CommandSpec, who: Resolved, requestId: string | undefined, req: unknown): CallResult | null {
+    if (spec.risk === 'read' || !requestId || !REQUEST_ID_RE.test(requestId)) return null
+    let row
+    try {
+      row = this.d.requests.get(this.principalOf(who), requestId)
+    } catch {
+      return null
+    }
+    if (!row || !row.outcome || row.status === 'running' || row.command !== pathKey(spec.path)) return null
+    const hashes = new Set([argsHash(row.command, req)])
+    try {
+      hashes.add(argsHash(row.command, guardAgentArgs(spec, who.caller, req)))
+    } catch {
+      /* the guard refuses these args: only the unguarded hash */
+    }
+    if (!hashes.has(row.argsHash)) return null
+    return { ...row.outcome, meta: { ...row.outcome.meta, requestId, replayed: true } } as CallResult
+  }
+
   // ---------- every other client: the full pipeline ----------
 
   async call(env: CallEnvelope, transport: Transport): Promise<CallResult> {
@@ -324,6 +347,13 @@ export class CommandLayer {
       this.d.people?.check(who.caller.personId, decision.companyId)
     } catch (e) {
       const err = HiveError.from(e)
+      // §6: a retry of a request that already finished replays its outcome even when the object is gone now (an
+      // approved trash, merge or remove): the outcome was recorded for this same principal, request id and args
+      const replay = this.replayFinished(spec, who, env.requestId, req)
+      if (replay) {
+        this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'replayed', t0, requestId: env.requestId ?? null })
+        return replay
+      }
       this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'error', errorCode: err.code, t0 })
       return fail(err.code, err.message, meta)
     }

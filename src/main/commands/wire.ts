@@ -48,7 +48,7 @@ import { FOUNDER_CLI } from '../../shared/commands/types'
 import { execFile } from 'node:child_process'
 import { BrowserWindow, dialog } from 'electron'
 import { People } from './people'
-import { isPairingCommand, pairOverSocket, Pairing, type PairView } from './pairing'
+import { isPairingCommand, pairOverSocket, Pairing, recordPairing, type PairView } from './pairing'
 import { VibizLinks, VibizReader, VIBIZ_KEY, type VibizExec } from '../business/vibiz'
 import type { BusinessHost } from './composite/business'
 import { baseChildEnv } from '../loginEnv'
@@ -300,7 +300,7 @@ async function pairCard(r: PairView, signal: AbortSignal): Promise<'approve' | '
       noLink: true,
       title: 'Pair a terminal',
       message: `Let a terminal act as you? Code ${r.code}`,
-      detail: `${r.label} asks to use Principia as you (the founder): every business, every command.\n\nApprove only if your terminal shows the code ${r.code}. It stays paired while you use it (30 days from the last use); principia logout or app cli-devices revoke ends it.`,
+      detail: `A terminal that calls itself "${r.label}" (its own words: Principia cannot check them) asks to use Principia as you (the founder): every business, every command.\n\nApprove only if you just ran principia login in your own terminal and it shows the code ${r.code}. It stays paired while you use it (30 days from the last use); principia logout or app cli-devices revoke ends it.`,
       signal
     })
     if (signal.aborted) return null
@@ -357,11 +357,13 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
   const pairing = new Pairing({
     tokens,
     refuse: async (pid) => {
-      if (!reaper) return null
+      // no reaper, no way to tell an agent's process from the founder's terminal: closed
+      if (!reaper) return 'Principia cannot check which session a process belongs to'
       if (await reaper.underAnyOwner(pid)) return 'it runs inside a Principia session'
       return typeof reaper.escapedOwner === 'function' ? await reaper.escapedOwner(pid) : null
     },
     confirm: (r, signal) => pairCard(r, signal),
+    audit: (e) => recordPairing(audit, e),
     log
   })
   const business = businessHost(h, db)

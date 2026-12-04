@@ -37,12 +37,25 @@ final class PushTests: XCTestCase {
 
     func testActionsFromANotification() {
         let info: [AnyHashable: Any] = ["askId": "ask_9", "aps": ["alert": ["title": "Approval needed: a delete"]]]
-        XCTAssertEqual(PushAction.from(actionIdentifier: PushAction.approveId, userInfo: info), .answer(askId: "ask_9", optionId: "approve"))
-        XCTAssertEqual(PushAction.from(actionIdentifier: PushAction.denyId, userInfo: info), .answer(askId: "ask_9", optionId: "deny"))
-        XCTAssertEqual(PushAction.from(actionIdentifier: UNNotificationDefaultActionIdentifier, userInfo: info), .open)
+        let cat = PushAction.category
+        XCTAssertEqual(PushAction.from(actionIdentifier: PushAction.approveId, userInfo: info, category: cat), .answer(askId: "ask_9", optionId: "approve"))
+        XCTAssertEqual(PushAction.from(actionIdentifier: PushAction.denyId, userInfo: info, category: cat), .answer(askId: "ask_9", optionId: "deny"))
+        XCTAssertEqual(PushAction.from(actionIdentifier: UNNotificationDefaultActionIdentifier, userInfo: info, category: cat), .open)
         // a push that is not an approval card does nothing
-        XCTAssertNil(PushAction.from(actionIdentifier: PushAction.approveId, userInfo: ["askId": "nope"]))
-        XCTAssertNil(PushAction.from(actionIdentifier: PushAction.approveId, userInfo: [:]))
+        XCTAssertNil(PushAction.from(actionIdentifier: PushAction.approveId, userInfo: ["askId": "nope"], category: cat))
+        XCTAssertNil(PushAction.from(actionIdentifier: PushAction.approveId, userInfo: [:], category: cat))
+    }
+
+    /// CLI-FIRST.md §5: money, a customer email, a public post are approved on the card that shows all of it.
+    func testAReviewCardIsNeverApprovedFromTheNotification() {
+        let info: [AnyHashable: Any] = ["askId": "ask_7", "aps": ["alert": ["title": "Approval needed: spending money"]]]
+        let review = PushAction.reviewCategoryValue
+        XCTAssertEqual(review.identifier, "PRINCIPIA_REVIEW")
+        XCTAssertEqual(review.actions.map(\.identifier), [PushAction.denyId])
+        // even an Approve that somehow arrives for it only opens the card
+        XCTAssertEqual(PushAction.from(actionIdentifier: PushAction.approveId, userInfo: info, category: PushAction.reviewCategory), .open)
+        XCTAssertEqual(PushAction.from(actionIdentifier: PushAction.approveId, userInfo: info, category: ""), .open)
+        XCTAssertEqual(PushAction.from(actionIdentifier: PushAction.denyId, userInfo: info, category: PushAction.reviewCategory), .answer(askId: "ask_7", optionId: "deny"))
     }
 
     func testApproveNeedsTheUnlockedPhone() {

@@ -16,10 +16,10 @@ import { codexMeta, type TranscriptRef } from './transcript'
 export interface TerminalHostDeps {
   /** the live terminal session (SessionLive), or null once it ended */
   live(sessionId: Id): { transcriptPath: string | null; screen(): string | null; type(text: string): void; typeHeld(): string | null } | null
-  /** Claude's transcript of a conversation id, or null */
-  claudeFile(conv: string): string | null
-  /** folders a Claude transcript may be read from (…/projects) */
-  claudeRoots(): string[]
+  /** Claude's transcript of a conversation id (in its business's own Claude folder first, §12.2), or null */
+  claudeFile(conv: string, companyId?: Id | null): string | null
+  /** folders a Claude transcript may be read from (…/projects), the business's own login folder among them */
+  claudeRoots(companyId?: Id | null): string[]
   /** $CODEX_HOME, else ~/.codex */
   codexHome(): string
   /** the desktop's recent Codex sessions (terminal and chat): a rollout goes to the one it belongs to among them */
@@ -158,10 +158,10 @@ export function terminalHost(d: TerminalHostDeps): PhoneTerminalHost {
     transcript(s: Session): TranscriptRef | null {
       if (s.adapter === 'claude') {
         const hooked = d.live(s.id)?.transcriptPath ?? null
-        if (hooked && fs.existsSync(hooked) && inside(hooked, d.claudeRoots())) known.set(s.id, { file: hooked, format: 'claude' })
+        if (hooked && fs.existsSync(hooked) && inside(hooked, d.claudeRoots(s.companyId ?? null))) known.set(s.id, { file: hooked, format: 'claude' })
         const k = known.get(s.id)
         if (k && fs.existsSync(k.file)) return k
-        const byId = s.agentSessionId ? d.claudeFile(s.agentSessionId) : null
+        const byId = s.agentSessionId ? d.claudeFile(s.agentSessionId, s.companyId ?? null) : null
         return byId ? { file: byId, format: 'claude' } : null
       }
       if (s.adapter === 'codex') {

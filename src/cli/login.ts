@@ -76,11 +76,20 @@ export async function runLogin(args: readonly string[], io: CliIo, socket: strin
   return EXIT.ok
 }
 
-/** After `principia logout`: the file goes whatever the app said (a token it no longer knows is no token). */
-export function afterLogout(io: CliIo, r: CallResult | null, json: boolean): number {
-  const removed = io.login?.removeToken() ?? false
+/**
+ * After `principia logout`: the founder's own terminal drops its file once the app ended the token (or no longer knows
+ * it). A refusal (forbidden) never removes the file: an agent's logout must not sign the founder out. `ownsFile` is false
+ * inside a Principia session or when the token came from PRINCIPIA_TOKEN rather than the founder's file.
+ */
+export function afterLogout(io: CliIo, r: CallResult | null, json: boolean, ownsFile = true): number {
+  if (r && !r.ok && r.error.code === 'forbidden') {
+    if (!json) io.err(`principia: ${r.error.message}`)
+    return EXIT.forbidden
+  }
+  const ended = !!r && (r.ok || r.error.code === 'token_expired')
+  const removed = ownsFile && ended ? (io.login?.removeToken() ?? false) : false
   if (r && r.ok) return EXIT.ok
-  if (r && !r.ok && (r.error.code === 'token_expired' || r.error.code === 'forbidden')) {
+  if (r && !r.ok && r.error.code === 'token_expired') {
     if (!json) io.out(removed ? 'Signed out (this terminal\'s token had already ended).' : 'This terminal is not paired.')
     return EXIT.ok
   }

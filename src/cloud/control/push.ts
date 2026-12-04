@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import http2 from 'node:http2'
 import { z } from 'zod'
 import { ApiError } from './http'
-import { APNS_TOKEN_RE, PUSH_APPROVAL_CATEGORY, PUSH_ASK_ID_RE, PUSH_TITLE_MAX, type PushSendRequest, type PushSendResponse } from '../../shared/cloud'
+import { APNS_TOKEN_RE, PUSH_APPROVAL_CATEGORY, PUSH_ASK_ID_RE, PUSH_REVIEW_CATEGORY, PUSH_TITLE_MAX, type PushSendRequest, type PushSendResponse } from '../../shared/cloud'
 
 export interface ApnsConfig {
   keyP8: string
@@ -34,13 +34,17 @@ export function apnsConfigFrom(env: NodeJS.ProcessEnv): ApnsConfig | null {
   return keyP8 ? { keyP8, keyId, teamId, topic } : null
 }
 
-/** The notification APNs gets: the title, the ask id, the category (Approve / Deny on the phone). Nothing else. */
+/**
+ * The notification APNs gets: the title, the ask id, the category (Approve / Deny on the phone; Deny only for a card
+ * approved on its full content). Nothing else.
+ */
 export function apnsPayload(p: Pick<PushSendRequest, 'title' | 'askId' | 'kind'>): Record<string, unknown> {
+  const asks = p.kind === 'approval' || p.kind === 'review'
   return {
     aps: {
       alert: { title: p.title },
-      sound: p.kind === 'approval' ? 'default' : undefined,
-      ...(p.kind === 'approval' ? { category: PUSH_APPROVAL_CATEGORY } : {}),
+      sound: asks ? 'default' : undefined,
+      ...(p.kind === 'approval' ? { category: PUSH_APPROVAL_CATEGORY } : p.kind === 'review' ? { category: PUSH_REVIEW_CATEGORY } : {}),
       'thread-id': 'principia-approvals'
     },
     askId: p.askId
@@ -101,7 +105,7 @@ export class ApnsSender implements PushSender {
           authorization: `bearer ${this.bearer()}`,
           'apns-topic': this.cfg.topic,
           'apns-push-type': 'alert',
-          'apns-priority': p.kind === 'approval' ? '10' : '5',
+          'apns-priority': p.kind === 'outcome' ? '5' : '10',
           'apns-collapse-id': p.collapseId.slice(0, 64),
           // an approval card past its time means nothing: APNs drops it after an hour
           'apns-expiration': String(Math.floor(this.now() / 1000) + 3600),
@@ -157,7 +161,7 @@ export const PushSendSchema = z
     title: z.string().trim().min(1).max(PUSH_TITLE_MAX),
     askId: z.string().regex(PUSH_ASK_ID_RE),
     collapseId: z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/),
-    kind: z.enum(['approval', 'outcome'])
+    kind: z.enum(['approval', 'review', 'outcome'])
   })
   .strict()
 

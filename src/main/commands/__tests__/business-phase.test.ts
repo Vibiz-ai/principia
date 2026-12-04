@@ -303,6 +303,7 @@ d('the founder\'s own terminal (§12.4)', () => {
     const shown: string[] = []
     const pairing = new Pairing({
       tokens: f.tokens,
+      refuse: async () => null,
       now: () => f.clock.now,
       ttlMs: 1000,
       confirm: async (r) => {
@@ -329,7 +330,7 @@ d('the founder\'s own terminal (§12.4)', () => {
     const g = makeFixture({
       people: true,
       cliDevices: ({ tokens }) => {
-        pairing ??= new Pairing({ tokens })
+        pairing ??= new Pairing({ tokens, refuse: async () => null })
         return { tokens, pairing, cliTarget: () => null }
       }
     })

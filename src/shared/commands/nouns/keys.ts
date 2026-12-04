@@ -3,7 +3,7 @@ import { cmd, LIST } from '../define'
 
 export const KEYS = [
   cmd('keys list', 'secrets:list', 'A', 'B', 'R', 'Key names of a business (never values)', { list: LIST }),
-  cmd('keys set', 'secrets:set', 'H', 'F', 'W', 'Save a key (the value comes from stdin)'),
+  cmd('keys set', 'secrets:set', 'H', 'F', 'W', 'Save a key (the value comes from stdin, never a flag)'),
   cmd('keys import-env', 'secrets:importEnv', 'H', 'F', 'W', 'Import keys from a .env file'),
   cmd('keys move', 'secrets:move', 'H', 'F', 'X:use_key', 'Move a key to another business'),
   cmd('keys remove', 'secrets:remove', 'H', 'F', 'X:delete', 'Remove a key')

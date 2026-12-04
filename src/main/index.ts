@@ -351,8 +351,13 @@ if (!app.requestSingleInstanceLock()) {
       // a terminal session reads on the phone as a chat: its CLI's transcript (or screen), and messages typed into it
       const terminal = terminalHost({
         live: (sid) => h.sessionLive?.get(sid) ?? null,
-        claudeFile: (conv) => h.chats?.transcriptFile(conv) ?? null,
-        claudeRoots: () => [...historyRoots(baseChildEnv()), path.join(claudeDataDir(baseChildEnv()), 'projects')],
+        claudeFile: (conv, companyId) => h.chats?.transcriptFile(conv, companyId) ?? null,
+        // §12.2: a business with its own Claude login keeps its transcripts in that folder
+        claudeRoots: (companyId) => [
+          ...historyRoots(baseChildEnv()),
+          path.join(claudeDataDir(baseChildEnv()), 'projects'),
+          ...(h.chats && companyId ? h.chats.claudeDirs(companyId).map((d) => path.join(d, 'projects')) : [])
+        ],
         codexHome: () => baseChildEnv().CODEX_HOME?.trim() || path.join(os.homedir(), '.codex'),
         // every recent Codex session, so a rollout goes to its own session whichever one a phone opens first
         codexSessions: () => h.store.listSessions('all', new Date(Date.now() - 2 * 86_400_000).toISOString()).filter((s) => s.adapter === 'codex'),

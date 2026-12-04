@@ -7,13 +7,18 @@
  * nothing.
  *
  * A request from a process inside any Principia session (or one that left a session) is refused before any card shows:
- * an agent can never pair itself, whoever clicks.
+ * an agent can never pair itself, whoever clicks. When Principia cannot tell which process asks (the peer check is not
+ * built, or there is no reaper to say whose process it is), every request is refused: pairing is closed, never open.
+ * The label is what the asking terminal says about itself; the card says so. Every decision (approved, denied,
+ * expired) and every refusal is an audit row (command `login`).
  */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { HiveError } from '../../shared/errors'
 import type { Tokens } from './tokens'
 import type { CallMeta, CallResult } from '../../shared/commands/types'
+import { FOUNDER_CLI, FOUNDER_UI } from '../../shared/commands/types'
+import type { Audit } from './audit'
 import { COMMAND_SCHEMA_STRING } from '../../shared/commands/version'
 
 export const PAIR_TTL_MS = 120_000
@@ -35,6 +40,15 @@ export interface PairView {
   /** the paired terminal's token id (tok_…) once approved */
   tokenId: string | null
 }
+export interface PairAudit {
+  outcome: 'approved' | 'denied' | 'expired' | 'refused'
+  pairingId: string | null
+  label: string
+  /** mac, cli, timeout (or null for a refusal) */
+  decidedVia: string | null
+  tokenId: string | null
+  reason?: string
+}
 interface PairReq extends PairView {
   secretHash: string
   peerPid: number | null | undefined
@@ -44,10 +58,12 @@ interface PairReq extends PairView {
 export interface PairingDeps {
   tokens: Tokens
   /**
-   * Why this process may not pair (it is in, or left, a Principia session), or null. Absent, or the peer is unknown
-   * (`undefined`: the peer check is unavailable in this build): no check.
+   * Why this process may not pair (it is in, or left, a Principia session, or the check cannot run), or null. Absent,
+   * or the peer is unknown (`undefined`: the peer check is unavailable in this build): every request is refused.
    */
   refuse?(peerPid: number): Promise<string | null>
+  /** an audit row for each decision and refusal (founder/ui from the Mac card, founder/cli from a paired terminal) */
+  audit?(e: PairAudit): void
   /** shows the card on the Mac; resolves with the founder's answer (null: closed or timed out). Absent: no Mac card. */
   confirm?(r: PairView, signal: AbortSignal): Promise<'approve' | 'deny' | null>
   now?(): number
@@ -84,14 +100,19 @@ export class Pairing extends EventEmitter {
   /** `principia login`: a new request. Returns the code to show and the secret only this terminal keeps. */
   async start(args: { label?: unknown }, peerPid: number | null | undefined): Promise<{ pairingId: string; code: string; secret: string; expiresAt: string }> {
     this.sweep()
-    if (peerPid === null) throw new HiveError('peer_refused', 'Could not tell which process is asking to pair')
-    if (typeof peerPid === 'number' && this.d.refuse) {
-      const why = await this.d.refuse(peerPid)
-      if (why) {
-        this.d.log?.warn('commands: pairing refused', { peerPid, why })
-        throw new HiveError('peer_refused', `A terminal inside Principia cannot pair as the founder (${why}). Run principia login from your own terminal.`)
-      }
+    const label = cleanLabel(args.label)
+    const refused = (why: string, message: string): HiveError => {
+      this.d.log?.warn('commands: pairing refused', { peerPid, why })
+      this.audit({ outcome: 'refused', pairingId: null, label, decidedVia: null, tokenId: null, reason: why })
+      return new HiveError('peer_refused', message)
     }
+    if (peerPid === null) throw refused('unknown peer', 'Could not tell which process is asking to pair')
+    // closed, never open: without the peer check an agent could ask (and be approved) as the founder
+    if (peerPid === undefined || !this.d.refuse) {
+      throw refused('peer check unavailable', 'This Principia cannot tell which process asks to pair (its peer check is not available), so no terminal can pair as the founder. Update or reinstall Principia.')
+    }
+    const why = await this.d.refuse(peerPid)
+    if (why) throw refused(why, `A terminal inside Principia cannot pair as the founder (${why}). Run principia login from your own terminal.`)
     const t = this.now()
     this.recent = this.recent.filter((x) => t - x < WINDOW_MS)
     const pending = [...this.reqs.values()].filter((r) => r.status === 'pending')
@@ -101,7 +122,7 @@ export class Pairing extends EventEmitter {
     const r: PairReq = {
       id: `pair_${randomBytes(8).toString('hex')}`,
       code: String(randomInt(0, 10_000)).padStart(4, '0'),
-      label: cleanLabel(args.label),
+      label,
       createdAt: new Date(t).toISOString(),
       expiresAt: new Date(t + this.ttl).toISOString(),
       status: 'pending',
@@ -220,7 +241,18 @@ export class Pairing extends EventEmitter {
     }
   }
 
+  private audit(e: PairAudit): void {
+    try {
+      this.d.audit?.(e)
+    } catch (err) {
+      this.d.log?.warn('commands: pairing audit failed', { e: String(err) })
+    }
+  }
+
   private finish(r: PairReq): void {
+    if (r.status === 'approved' || r.status === 'denied' || r.status === 'expired') {
+      this.audit({ outcome: r.status, pairingId: r.id, label: r.label, decidedVia: r.decidedVia, tokenId: r.tokenId })
+    }
     this.aborts.get(r.id)?.abort()
     this.aborts.delete(r.id)
     this.emit('changed', view(r))
@@ -256,4 +288,24 @@ export async function pairOverSocket(
     const err = HiveError.from(e)
     return { ok: false, error: { code: err.code, message: err.message }, meta }
   }
+}
+
+/**
+ * The audit row of a pairing decision or refusal: command `login`, the founder's surface that decided (the Mac card is
+ * founder/ui, `app cli-devices approve|deny` from a paired terminal founder/cli; a timeout or a refusal is the Mac's
+ * own), the token it minted, the label the terminal gave (marked as its own words).
+ */
+export function recordPairing(audit: Pick<Audit, 'record'>, e: PairAudit): string {
+  const outcome = e.outcome === 'approved' ? 'ok' : e.outcome === 'denied' ? 'denied' : e.outcome === 'expired' ? 'expired' : 'error'
+  return audit.record({
+    caller: e.decidedVia === 'cli' ? FOUNDER_CLI : FOUNDER_UI,
+    companyId: null,
+    command: 'login',
+    channel: null,
+    args: { pairingId: e.pairingId, labelFromTerminal: e.label, tokenId: e.tokenId, decidedVia: e.decidedVia, outcome: e.outcome, ...(e.reason ? { reason: e.reason } : {}) },
+    requestId: null,
+    outcome,
+    errorCode: e.outcome === 'refused' ? 'peer_refused' : null,
+    durationMs: 0
+  })
 }

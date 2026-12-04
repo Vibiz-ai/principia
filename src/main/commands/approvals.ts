@@ -43,6 +43,16 @@ export type ApprovalView = Omit<ApprovalRow, 'args' | 'tokenId'>
  * money): the founder approves the content itself, so it is never cut to a preview.
  */
 export const FULL_CONTENT_KINDS: ReadonlySet<ApprovalKind> = new Set<ApprovalKind>(['public_post', 'customer_email', 'money'])
+
+/** An approval's kind from hive.db (null when there is no such approval or no table). */
+export function approvalKindOf(db: DB, id: string): ApprovalKind | null {
+  try {
+    const r = db.prepare('SELECT kind FROM cmd_approvals WHERE id = ?').get(id) as { kind: ApprovalKind } | undefined
+    return r?.kind ?? null
+  } catch {
+    return null
+  }
+}
 export const CARD_PREVIEW_CHARS = 300
 
 /**

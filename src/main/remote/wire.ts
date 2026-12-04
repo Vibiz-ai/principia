@@ -17,6 +17,7 @@ import { RemoteService } from './service'
 import { fileKeep, findCloudflared } from './tunnel'
 import { phoneInvoke } from '../commands/hooks'
 import { PhonePushTokens } from '../push/approvalPush'
+import { approvalKindOf } from '../commands/approvals'
 
 const allowed = new Set<string>(PHONE_CHANNELS)
 
@@ -35,6 +36,8 @@ export function createRemote(o: { cloudReady?: () => boolean; mainDir: string; e
     ...(o.terminal ? { terminal: o.terminal, redact: (t: string) => o.terminal!.redact(t) } : {}),
     // CLI-FIRST.md §13.4: the phone's APNs token, for approval pushes through the linked cloud
     ...(o.db ? { pushToken: (deviceId: string, token: string | null, env: 'sandbox' | 'production') => new PhonePushTokens(o.db!).set(deviceId, token, env) } : {}),
+    // §5: which approvals a notification's Approve may answer (never money, a customer email or a public post)
+    ...(o.db ? { approvalKindOf: (id: string) => approvalKindOf(o.db!, id) } : {}),
     log
   }
   return new RemoteService({

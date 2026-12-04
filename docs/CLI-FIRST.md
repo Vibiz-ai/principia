@@ -1214,9 +1214,10 @@ every business) are added in `DDL_COMMANDS`; new columns (`cmd_tokens.label`, `c
   provider wrote one (`.claude.json` with `oauthAccount` or `.credentials.json`; `auth.json` for Codex), so a half
   done login never breaks spawns. Settings, skills, plugins (Claude) and config/AGENTS/prompts/skills (Codex) are
   symlinked from the system folders so a business keeps the founder's setup; nothing in the system folder is ever
-  written. Sessions (not cloud ones), `conversationExists` and engine steps merge the env. Limitation: conversations
-  started under a business login live in that folder, so the global Claude history list does not show them. No
-  Settings button yet (the UI phase); a Mac sheet login is the CLI's for now.
+  written. Sessions (not cloud ones), `conversationExists` and engine steps merge the env. Conversations started
+  under a business login live in that folder: the chat hub, chat resume/replay and the phone's terminal feed look in
+  the session's business folder first, then the system one (only the global Claude history list does not show
+  them). No Settings button yet (the UI phase); a Mac sheet login is the CLI's for now.
 - **People (§12.3).** `src/main/commands/people.ts`; dispatch checks `(person, business)` after the scope check: an
   unknown person is `forbidden`, a business outside the person's list is `not_found`. `app people list` (H, F).
 - **Pairing (§12.4).** `src/main/commands/pairing.ts`. The Mac card is a sheet on a Principia window (a message box
@@ -1224,7 +1225,13 @@ every business) are added in `DDL_COMMANDS`; new columns (`cmd_tokens.label`, `c
   window of its own. Besides the card, a paired terminal can approve another with `app cli-devices pending` and
   `app cli-devices approve <id> --code <code>`. The request carries a one-time secret only the asking process holds,
   and `login wait` must come from the same pid; a process inside any Principia session (the reaper's trees, escaped
-  ones by tty) is refused before a card shows. Pending is capped at 3, 10 per 10 minutes, 2 minutes each.
+  ones by tty) is refused before a card shows. When Principia cannot tell who asks (the peercred addon is not built,
+  or there is no reaper), every `login` is refused (`peer_refused`): pairing is closed, never open. The card quotes
+  the terminal's label as its own words. Every decision (approved, denied, expired) and every refusal is an audit row
+  (command `login`, founder/ui from the Mac card or founder/cli from `app cli-devices`, the tok_ id, the label).
+  `principia logout` drops the token file only from the founder's own terminal, signing out with that file's token
+  and only once the app ended it; inside a session (or with PRINCIPIA_TOKEN) the file is never touched and a refusal
+  exits 5. Pending is capped at 3, 10 per 10 minutes, 2 minutes each.
   **Not rotated on use:** several `principia` processes share one token file, so rotation would race and log the
   founder out; instead the token has a 30-day sliding expiry (`sliding_ms`, extended at most once a minute, no 12 h
   idle cap). The token file is 0600 in a 0700 folder, readable by the founder's own processes (Keychain storage is
@@ -1239,7 +1246,10 @@ every business) are added in `DDL_COMMANDS`; new columns (`cmd_tokens.label`, `c
   push when the card opens; a reminder at 80 % of its time when it had 10 minutes or more; one outcome push with the
   same collapse id when it is decided or expires ("Expired: nobody answered, nothing was done"), replacing the old
   one. The iPhone app sends its APNs token to the Mac (`POST /api/push`), registers the `PRINCIPIA_APPROVAL` category
-  (Approve needs the phone unlocked, Deny), answers from the notification with `POST /api/asks/:askId/answer` (the Mac
+  (Approve needs the phone unlocked, Deny) and `PRINCIPIA_REVIEW` (Deny only). Money, customer email and public post
+  cards are pushed as kind `review`, so their notification never offers Approve: they are approved on the card in
+  Needs you that shows all of it, and the Mac refuses approve-by-id for them (409); a cloud that predates `review`
+  gets a plain notification with no actions instead. Other cards are answered from the notification with `POST /api/asks/:askId/answer` (the Mac
   finds the card's business), a tap opens Needs you, and an approval card shows "Expires in N min. If nobody answers,
   nothing is done." The `aps-environment` entitlement is in Release only, so a Debug build on a free team still signs.
   Not verified end to end: no APNs key on the test cloud. PWA Web Push is not built.

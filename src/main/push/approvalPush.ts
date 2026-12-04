@@ -15,6 +15,7 @@
 import type { ApprovalKind } from '../../shared/commands/types'
 import type { PushSendRequest, PushSendResponse } from '../../shared/cloud'
 import type { DB } from '../db'
+import { FULL_CONTENT_KINDS } from '../commands/approvals'
 
 export interface PushTarget {
   deviceId: string
@@ -47,6 +48,13 @@ export const KIND_WORDS: Record<ApprovalKind, string> = {
   use_key: 'using a key',
   publish_code: 'publishing code',
   routine: 'a routine'
+}
+/**
+ * §5: money, a customer email and a public post are approved on the card that shows all of it, so their push offers
+ * no Approve (kind 'review': Deny, or a tap that opens Needs you). Every other kind may be approved from the push.
+ */
+export function pushKindOf(kind: ApprovalKind): 'approval' | 'review' {
+  return FULL_CONTENT_KINDS.has(kind) ? 'review' : 'approval'
 }
 export const REMINDER_AT = 0.8
 export const REMINDER_MIN_MS = 10 * 60_000
@@ -130,7 +138,7 @@ export class ApprovalPush {
       if (this.opened.has(e.id)) return Promise.resolve()
       this.opened.add(e.id)
       this.schedule(e)
-      return this.sendAll({ title: approvalTitle(e.kind), askId: e.askId, collapseId: e.id, kind: 'approval' })
+      return this.sendAll({ title: approvalTitle(e.kind), askId: e.askId, collapseId: e.id, kind: pushKindOf(e.kind) })
     }
     // decided or expired: the reminder goes; the phone's card is replaced by the outcome (once)
     this.reminders.get(e.id)?.cancel()
@@ -161,7 +169,7 @@ export class ApprovalPush {
       set(() => {
         this.reminders.delete(e.id)
         if (!this.opened.has(e.id)) return
-        void this.sendAll({ title: reminderTitle(e.kind, expires - this.now()), askId: e.askId!, collapseId: e.id, kind: 'approval' })
+        void this.sendAll({ title: reminderTitle(e.kind, expires - this.now()), askId: e.askId!, collapseId: e.id, kind: pushKindOf(e.kind) })
       }, ms)
     )
   }
@@ -179,7 +187,15 @@ export class ApprovalPush {
     await Promise.all(
       targets.map(async (t) => {
         try {
-          const r = await relay!.send({ ...p, token: t.token, environment: t.environment })
+          let r: PushSendResponse
+          try {
+            r = await relay!.send({ ...p, token: t.token, environment: t.environment })
+          } catch (e) {
+            // a cloud from before 'review' refuses the kind: a plain notification (no actions at all) still reaches
+            // the phone, and still never offers Approve
+            if (p.kind !== 'review') throw e
+            r = await relay!.send({ ...p, kind: 'outcome', token: t.token, environment: t.environment })
+          }
           if (r.unregistered) this.d.tokens.forget(t.token)
           if (!r.sent) this.d.log?.warn('push: not sent', { device: t.deviceId, reason: r.reason ?? null })
         } catch (e) {

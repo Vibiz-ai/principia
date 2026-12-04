@@ -57,7 +57,7 @@ describe('§12.4: principia logout inside a Principia session never touches the 
   // it was paired again. run.ts sends `logout` to the app and then afterLogout() removes the file whatever the answer.
   // In a real install the file is ~/Library/Application Support/Hive/cli/founder.token, so any agent that tries
   // `principia logout` signs the founder's own terminal out (the token stays valid in cmd_tokens, orphaned).
-  it.fails('an agent\'s logout is refused and the founder token file stays', async () => {
+  it('an agent\'s logout is refused and the founder token file stays', async () => {
     const t = cliIo({ PRINCIPIA_SOCKET: '/tmp/principia-qa.sock', PRINCIPIA_TOKEN: 'pct_agent_token', HIVE_SPAWN_ID: 's_agenta' }, FORBIDDEN)
     const exit = await run(['logout'], t.io)
     expect(t.removed()).toBe(false)
@@ -66,7 +66,7 @@ describe('§12.4: principia logout inside a Principia session never touches the 
 
   // same path without a token in the env (an agent that unset PRINCIPIA_TOKEN): `if (args[0] === 'logout' && !token)`
   // removes the file before anything else and prints "This terminal is not paired."
-  it.fails('logout with HIVE_SPAWN_ID set and no token does not remove the founder token file', async () => {
+  it('logout with HIVE_SPAWN_ID set and no token does not remove the founder token file', async () => {
     const t = cliIo({ PRINCIPIA_SOCKET: '/tmp/principia-qa.sock', HIVE_SPAWN_ID: 's_agenta' }, FORBIDDEN)
     await run(['logout'], t.io)
     expect(t.removed()).toBe(false)
@@ -102,7 +102,7 @@ d('§6: a retry of an approved irreversible request replays its outcome', () => 
   })
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
-  it.fails('same request id + same args after the object is gone -> replayed done, not not_found', async () => {
+  it('same request id + same args after the object is gone -> replayed done, not not_found', async () => {
     const f = makeFixture({
       handlers: {
         'artifacts:trash': (req) => {

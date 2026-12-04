@@ -19,7 +19,7 @@ d('principia login / logout', () => {
   it('pairs, works as the founder, and logs out', async () => {
     let pairing!: Pairing
     const f = makeFixture({ people: true, cliDevices: ({ tokens }) => ({ tokens, pairing, cliTarget: () => null }) })
-    pairing = new Pairing({ tokens: f.tokens })
+    pairing = new Pairing({ tokens: f.tokens, refuse: async () => null })
     // the Mac card: approve with the code it shows
     pairing.on('changed', (v: { id: string; code: string; status: string }) => {
       if (v.status === 'pending') setTimeout(() => pairing.approve(v.id, v.code, 'mac'), 20)
@@ -30,7 +30,7 @@ d('principia login / logout', () => {
       path: sock,
       handle: (env, peerPid, stream) => {
         const step = !env.token ? isPairingCommand(env.command) : null
-        if (step) return pairOverSocket(pairing, step, env, peerPid, stream)
+        if (step) return pairOverSocket(pairing, step, env, peerPid ?? process.pid, stream)
         return f.layer.call(env, { kind: 'socket', token: env.token ?? null, peerPid, stream })
       }
     })
