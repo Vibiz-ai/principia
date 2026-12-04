@@ -15,6 +15,22 @@ import path from 'node:path'
 export const HEADLESS_FLAG = '--headless'
 export const SERVICE_PREFIX = 'ai.vibiz.principia'
 
+/**
+ * The exit code that asks launchd to start the service again. A restart under the LaunchAgent cannot relaunch itself:
+ * app.relaunch()'s new process is in the job's process group and dies with it, and a clean exit (0) is never
+ * restarted (KeepAlive SuccessfulExit false). A non-zero exit is, at once (ThrottleInterval apart).
+ */
+export const SERVICE_RESTART_EXIT = 75
+
+/**
+ * Does this process run as the LaunchAgent of `userData`? launchd sets XPC_SERVICE_NAME to the job's label; plists
+ * written since also set HIVE_SERVICE_LABEL.
+ */
+export function runsAsService(env: Record<string, string | undefined>, userData: string): boolean {
+  const label = serviceLabel(userData)
+  return env.HIVE_SERVICE_LABEL === label || env.XPC_SERVICE_NAME === label
+}
+
 export function isHeadless(argv: readonly string[], env: Record<string, string | undefined>): boolean {
   return argv.includes(HEADLESS_FLAG) || env.PRINCIPIA_HEADLESS === '1'
 }
@@ -45,7 +61,7 @@ export function appEnv(env: Record<string, string | undefined>): Record<string, 
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue
-    if (k === 'ELECTRON_RUN_AS_NODE' || k.startsWith('PRINCIPIA_') || k === 'HIVE_SPAWN_ID') continue
+    if (k === 'ELECTRON_RUN_AS_NODE' || k.startsWith('PRINCIPIA_') || k === 'HIVE_SPAWN_ID' || k === 'HIVE_SERVICE_LABEL' || k === 'XPC_SERVICE_NAME') continue
     out[k] = v
   }
   return out
@@ -56,7 +72,9 @@ const xml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;'
 /** The LaunchAgent: started at login and when it crashes (not after a clean quit), its output in logs/serve.log. */
 export function renderPlist(o: { label: string; command: AppCommand; userData: string | null; logPath: string }): string {
   const args = [o.command.file, ...o.command.args].map((a) => `    <string>${xml(a)}</string>`).join('\n')
-  const env = o.userData ? `  <key>EnvironmentVariables</key>\n  <dict>\n    <key>HIVE_USER_DATA</key>\n    <string>${xml(o.userData)}</string>\n  </dict>\n` : ''
+  const vars: Array<[string, string]> = [['HIVE_SERVICE_LABEL', o.label]]
+  if (o.userData) vars.push(['HIVE_USER_DATA', o.userData])
+  const env = `  <key>EnvironmentVariables</key>\n  <dict>\n${vars.map(([k, v]) => `    <key>${k}</key>\n    <string>${xml(v)}</string>\n`).join('')}  </dict>\n`
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',

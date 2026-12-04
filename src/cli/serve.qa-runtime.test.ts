@@ -1,6 +1,6 @@
 /**
  * QA of the runtime phase, pass 2 (CLI-FIRST.md §13.3), found by driving the built app with the real `principia` CLI on
- * a temp HIVE_USER_DATA. Open bugs are `it.fails`: flip them to `it` when fixed.
+ * a temp HIVE_USER_DATA. The bug found here was `it.fails` and is fixed (install waits for launchd's teardown).
  */
 import { describe, expect, it } from 'vitest'
 import { runServe, type ServeIo } from './serve'
@@ -67,7 +67,7 @@ describe('QA runtime phase pass 2 (§13.3): serve service', () => {
   // Input/output error", exit 1, and `serve service status` → "installed" (not loaded), "does not answer". The
   // bootout stopped Principia and the immediate bootstrap raced launchd's asynchronous teardown: a reinstall (the
   // code says "a service installed before is replaced") leaves Principia down until someone installs again.
-  it.fails('installing again replaces the running service instead of failing and leaving Principia down', async () => {
+  it('installing again replaces the running service instead of failing and leaving Principia down', async () => {
     const l = launchd()
     expect(await runServe(['serve', 'service', 'install'], l.io)).toBe(0)
     expect(l.isLoaded()).toBe(true)

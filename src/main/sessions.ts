@@ -344,6 +344,10 @@ export class SessionManager {
   }
 
   create(req: CreateOptions): Session {
+    // two processes never resume the same agent conversation (a woken session and a retried task, CLI-FIRST.md §13.3)
+    const conv = req.resumeAgentSessionId ?? req.freshAgentSessionId ?? null
+    const holder = conv ? this.liveHolderOf(conv) : null
+    if (holder) throw new HiveError('conflict', `That conversation is already open in session ${holder}; stop it first.`)
     const profile = this.resolveProfile(req)
     const { cwd, repoId, repoName, companyId, workspace, chat } = this.resolveCompany(req, profile.adapter)
     const department = chat?.department ?? null
@@ -809,6 +813,18 @@ export class SessionManager {
     }
     const inWorkspace = !!dir && path.resolve(dir) === path.resolve(s.cwd)
     return inWorkspace || this.d.store.getRepoByPath(s.cwd) ? { chat: true } : {}
+  }
+
+  /** The live session that holds agent conversation `conv`, if any. */
+  liveHolderOf(conv: string): Id | null {
+    for (const id of this.live.keys()) {
+      try {
+        if (this.d.store.getSession(id)?.agentSessionId === conv) return id
+      } catch {
+        /* a row that cannot be read holds nothing */
+      }
+    }
+    return null
   }
 
   /** Exited -> new running session, same profile + cwd, resuming the agent conversation (SPEC A3). */

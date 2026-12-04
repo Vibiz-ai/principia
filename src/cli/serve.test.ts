@@ -91,6 +91,7 @@ describe('principia serve', () => {
     expect(text).toContain('<string>/tmp/qa-data/logs/serve.log</string>')
     expect(f.execs).toEqual([
       ['launchctl', 'bootout', `gui/501/${label}`],
+      ['launchctl', 'print', `gui/501/${label}`],
       ['launchctl', 'bootstrap', 'gui/501', plist]
     ])
     f.out.length = 0

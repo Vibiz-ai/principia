@@ -57,6 +57,18 @@ export function isLocalServe(args: readonly string[]): boolean {
   return rest.length === 0 || rest[0]!.startsWith('-') || rest[0] === 'service' || rest[0] === 'help'
 }
 
+/** How many times a failed bootstrap is tried again (launchd still tearing the old job down) */
+const BOOTSTRAP_RETRIES = 10
+
+/** Waits (up to ~15 s) until launchd no longer knows `target` (a bootout is asynchronous). */
+async function waitGone(io: ServeIo, target: string): Promise<void> {
+  for (let i = 0; i < 30; i++) {
+    const p = await io.exec('launchctl', ['print', target])
+    if (p.code !== 0) return
+    await io.sleep(500)
+  }
+}
+
 export async function runServe(args: readonly string[], io: ServeIo): Promise<number> {
   const json = args.includes('--json')
   const rest = args.slice(1).filter((a) => a !== '--json')
@@ -82,10 +94,18 @@ export async function runServe(args: readonly string[], io: ServeIo): Promise<nu
     if (verb === 'install') {
       io.fs.mkdir(path.dirname(plist))
       io.fs.mkdir(path.dirname(logPath))
+      // a service installed before is replaced (bootout fails harmlessly when there is none). bootout returns before
+      // launchd has torn the job down, and a bootstrap of the same label until then fails ("5: Input/output error"):
+      // wait until `print` no longer finds it, and retry the bootstrap while it still says so.
+      const out0 = await io.exec('launchctl', ['bootout', `${domain}/${label}`])
+      if (out0.code === 0) await waitGone(io, `${domain}/${label}`)
       io.fs.write(plist, renderPlist({ label, command: cmd, userData: ownData ? io.userData : null, logPath }))
-      // a service installed before is replaced (bootout fails harmlessly when there is none)
-      await io.exec('launchctl', ['bootout', `${domain}/${label}`])
-      const r = await io.exec('launchctl', ['bootstrap', domain, plist])
+      let r = await io.exec('launchctl', ['bootstrap', domain, plist])
+      for (let i = 0; r.code !== 0 && i < BOOTSTRAP_RETRIES; i++) {
+        await io.sleep(500)
+        await waitGone(io, `${domain}/${label}`)
+        r = await io.exec('launchctl', ['bootstrap', domain, plist])
+      }
       if (r.code !== 0) {
         io.err(`principia: launchctl could not start the service: ${(r.stderr || r.stdout).trim()}`)
         return EXIT.error

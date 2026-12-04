@@ -319,4 +319,12 @@ d('SessionManager', () => {
     await sleep(5)
     expect(calls).toEqual([`register ${s2.id} 4242`, `reap ${s2.id} 4242 pre=0`])
   })
+
+  it('CLI-FIRST.md §13.3: a conversation already live in one session is never resumed in a second process', () => {
+    const a = mgr.create({ adapter: 'claude', cols: 80, rows: 24, resumeAgentSessionId: 'conv-live' })
+    expect(mgr.liveHolderOf('conv-live')).toBe(a.id)
+    expect(() => mgr.create({ adapter: 'claude', cols: 80, rows: 24, resumeAgentSessionId: 'conv-live' })).toThrow(/already open/)
+    expect(() => mgr.create({ adapter: 'claude', cols: 80, rows: 24, freshAgentSessionId: 'conv-live' })).toThrow(/already open/)
+    expect(mgr.create({ adapter: 'claude', cols: 80, rows: 24, resumeAgentSessionId: 'conv-other' }).id).not.toBe(a.id)
+  })
 })

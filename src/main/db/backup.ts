@@ -62,6 +62,8 @@ export interface RestoreResult {
   error?: string
   /** finished request records (§6) carried from the replaced hive.db into the restored one */
   requestsCarried?: number
+  /** what the restored data may not bring back (revoked phones and tokens, decided approvals), see carrySecurity */
+  security?: SecurityCarried
 }
 
 export const backupsDir = (userData: string): string => path.join(userData, 'backups')
@@ -325,8 +327,155 @@ export function carryRequestRecords(file: string, rows: readonly RequestRecord[]
     })()
     return n
   } finally {
-    db.close()
+    checkpointClose(db)
   }
+}
+
+// ---------- what a restore never rolls back ----------
+
+/**
+ * What the data being replaced knows that the backup must not undo: phones and command tokens revoked (or removed)
+ * since, approvals decided since, and which keys exist. `null` sets = the replaced hive.db could not be read (then
+ * every phone and founder token of the restored data is signed out: safe over convenient).
+ */
+export interface SecurityState {
+  /** phone_devices ids still active (not revoked) now; null = unknown */
+  activePhones: Set<string> | null
+  /** cmd_tokens ids not revoked now; null = unknown */
+  activeTokens: Set<string> | null
+  /** cmd_approvals rows already decided now (status other than pending) */
+  decidedApprovals: Record<string, unknown>[]
+  /** the asks of those approvals as they are now */
+  asks: Map<string, string>
+  /** every cmd_approvals id now */
+  approvalIds: Set<string> | null
+  /** keys as `secret:NAME`, `company:<id>:NAME`, `connector:<c>:NAME` */
+  keys: Set<string> | null
+}
+
+export interface SecurityCarried {
+  phonesRevoked: number
+  tokensRevoked: number
+  approvalsClosed: number
+  /** keys the founder had removed since the backup and that are back in the restored data: remove them again if needed */
+  keysBack: string[]
+  /** the replaced data could not be read: every phone and founder token of the restored data was signed out */
+  unknownBefore?: boolean
+}
+
+const KEY_QUERIES: Array<[string, string]> = [
+  ['secrets', "SELECT 'secret:' || name AS k FROM secrets"],
+  ['company_secrets', "SELECT 'company:' || company_id || ':' || name AS k FROM company_secrets"],
+  ['connector_secrets', "SELECT 'connector:' || connector || ':' || name AS k FROM connector_secrets"]
+]
+
+const hasTable = (db: Database.Database, name: string): boolean => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)
+
+function keysOf(db: Database.Database): Set<string> {
+  const out = new Set<string>()
+  for (const [t, q] of KEY_QUERIES) if (hasTable(db, t)) for (const r of db.prepare(q).all() as { k: string }[]) out.add(r.k)
+  return out
+}
+
+/** Reads the security state of the hive.db about to be replaced. */
+export function readSecurityState(file: string): SecurityState {
+  const unknown: SecurityState = { activePhones: null, activeTokens: null, decidedApprovals: [], asks: new Map(), approvalIds: null, keys: null }
+  if (!fs.existsSync(file)) return unknown
+  let db: Database.Database | null = null
+  try {
+    db = new Database(file, { readonly: true, fileMustExist: true })
+    const ids = (t: string, where: string): Set<string> => new Set(hasTable(db!, t) ? (db!.prepare(`SELECT id FROM ${t} ${where}`).all() as { id: string }[]).map((r) => r.id) : [])
+    const decided = hasTable(db, 'cmd_approvals') ? (db.prepare("SELECT * FROM cmd_approvals WHERE status <> 'pending'").all() as Record<string, unknown>[]) : []
+    const asks = new Map<string, string>()
+    if (hasTable(db, 'asks')) {
+      const q = db.prepare('SELECT status FROM asks WHERE id = ?')
+      for (const a of decided) {
+        const id = typeof a.ask_id === 'string' ? a.ask_id : null
+        const row = id ? (q.get(id) as { status: string } | undefined) : undefined
+        if (id && row) asks.set(id, row.status)
+      }
+    }
+    return {
+      activePhones: ids('phone_devices', 'WHERE revoked_at IS NULL AND token_hash IS NOT NULL'),
+      activeTokens: ids('cmd_tokens', 'WHERE revoked_at IS NULL'),
+      decidedApprovals: decided,
+      asks,
+      approvalIds: ids('cmd_approvals', ''),
+      keys: keysOf(db)
+    }
+  } catch {
+    return unknown
+  } finally {
+    try {
+      db?.close()
+    } catch {
+      /* closed */
+    }
+  }
+}
+
+/**
+ * Applies the replaced data's security state to the (just restored) hive.db: a phone or token that is revoked now, or
+ * did not exist any more, is revoked in the restored data too; an approval decided now is decided there too (its card
+ * closed), and one that is pending only in the backup is expired, so approving a card again never runs its call a
+ * second time. Keys removed since are listed, not removed (a restore may be meant to bring one back).
+ */
+export function carrySecurity(file: string, before: SecurityState, now: Date = new Date()): SecurityCarried {
+  const at = now.toISOString()
+  const db = new Database(file, { fileMustExist: true })
+  try {
+    const out: SecurityCarried = { phonesRevoked: 0, tokensRevoked: 0, approvalsClosed: 0, keysBack: [] }
+    if (before.activePhones === null) out.unknownBefore = true
+    db.transaction(() => {
+      if (hasTable(db, 'phone_devices')) {
+        const rows = db.prepare('SELECT id FROM phone_devices WHERE revoked_at IS NULL OR token_hash IS NOT NULL').all() as { id: string }[]
+        const revoke = db.prepare('UPDATE phone_devices SET token_hash = NULL, prev_hash = NULL, prev_until = NULL, revoked_at = COALESCE(revoked_at, ?) WHERE id = ?')
+        for (const r of rows) if (!before.activePhones?.has(r.id)) out.phonesRevoked += revoke.run(at, r.id).changes
+      }
+      if (hasTable(db, 'cmd_tokens')) {
+        const rows = db.prepare('SELECT id, owner_id FROM cmd_tokens WHERE revoked_at IS NULL').all() as { id: string; owner_id: string | null }[]
+        const revoke = db.prepare('UPDATE cmd_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL')
+        for (const r of rows) if (!before.activeTokens?.has(r.id)) out.tokensRevoked += revoke.run(at, r.id).changes
+      }
+      if (hasTable(db, 'cmd_approvals')) {
+        const cols = new Set((db.prepare('PRAGMA table_info(cmd_approvals)').all() as { name: string }[]).map((c) => c.name))
+        const closeAsk = hasTable(db, 'asks') ? db.prepare("UPDATE asks SET status = ?, answered_at = COALESCE(answered_at, ?) WHERE id = ? AND status = 'open'") : null
+        for (const a of before.decidedApprovals) {
+          const keys = Object.keys(a).filter((k) => cols.has(k))
+          const was = db.prepare('SELECT status FROM cmd_approvals WHERE id = ?').get(a.id) as { status: string } | undefined
+          db.prepare(`INSERT OR REPLACE INTO cmd_approvals(${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => a[k]))
+          if (was?.status === 'pending') out.approvalsClosed++
+          const askId = typeof a.ask_id === 'string' ? a.ask_id : null
+          if (askId && closeAsk) {
+            const st = before.asks.get(askId)
+            closeAsk.run(st && st !== 'open' ? st : 'canceled', at, askId)
+          }
+        }
+        // pending in the backup, unknown now (pruned, or the data before could not be read): never runnable again
+        const pending = db.prepare("SELECT id, ask_id FROM cmd_approvals WHERE status = 'pending'").all() as { id: string; ask_id: string | null }[]
+        const decidedNow = new Set(before.decidedApprovals.map((a) => String(a.id)))
+        for (const p of pending) {
+          if (decidedNow.has(p.id) || before.approvalIds?.has(p.id)) continue
+          out.approvalsClosed += db.prepare("UPDATE cmd_approvals SET status = 'expired', decided_at = ?, decided_via = 'restore' WHERE id = ? AND status = 'pending'").run(at, p.id).changes
+          if (p.ask_id && closeAsk) closeAsk.run('canceled', at, p.ask_id)
+        }
+      }
+    })()
+    if (before.keys) out.keysBack = [...keysOf(db)].filter((k) => !before.keys!.has(k)).sort()
+    return out
+  } finally {
+    checkpointClose(db)
+  }
+}
+
+/** Everything written is in the main file before it is renamed into place (no -wal left behind). */
+function checkpointClose(db: Database.Database): void {
+  try {
+    db.pragma('wal_checkpoint(TRUNCATE)')
+  } catch {
+    /* not in WAL mode */
+  }
+  db.close()
 }
 
 function removeDbFiles(file: string): void {
@@ -368,23 +517,41 @@ export async function applyPendingRestore(userData: string, o: { now?: () => Dat
     }
     // the request records of the data being replaced (the restore's own among them) outlive the swap
     const carried = readRequestRecords(path.join(userData, 'hive.db'))
-    for (const f of b.files) {
-      const target = path.join(userData, f.name)
-      const tmp = `${target}.restore.tmp`
-      fs.copyFileSync(path.join(src, f.name), tmp)
-      fs.chmodSync(tmp, 0o600)
-      removeDbFiles(target)
-      fs.renameSync(tmp, target)
-    }
+    // and what it revoked or decided since the backup (a revoked phone must not act as the founder again)
+    const security = readSecurityState(path.join(userData, 'hive.db'))
+    // copied next to their targets first; the carries go into the copy, so a failure leaves the data as it was
+    const tmps = b.files.map((f) => ({ target: path.join(userData, f.name), tmp: path.join(userData, `${f.name}.restore.tmp`), name: f.name }))
     let requestsCarried = 0
-    if (b.files.some((f) => f.name === 'hive.db')) {
-      try {
-        requestsCarried = carryRequestRecords(path.join(userData, 'hive.db'), carried)
-      } catch (e) {
-        o.log?.error('backup: request records were not carried into the restored data', { e: e instanceof Error ? e.message : String(e) })
+    let carriedSecurity: SecurityCarried | undefined
+    try {
+      for (const t of tmps) {
+        fs.copyFileSync(path.join(src, t.name), t.tmp)
+        fs.chmodSync(t.tmp, 0o600)
       }
+      const hive = tmps.find((t) => t.name === 'hive.db')
+      if (hive) {
+        try {
+          requestsCarried = carryRequestRecords(hive.tmp, carried)
+        } catch (e) {
+          o.log?.error('backup: request records were not carried into the restored data', { e: e instanceof Error ? e.message : String(e) })
+        }
+        try {
+          carriedSecurity = carrySecurity(hive.tmp, security, now())
+        } catch (e) {
+          // the restored data could bring back a revoked phone or a decided approval: do not swap it in
+          throw new Error(`Revocations and decided approvals could not be carried into the restored data: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
+        }
+        for (const f of [`${hive.tmp}-wal`, `${hive.tmp}-shm`, `${hive.tmp}-journal`]) fs.rmSync(f, { force: true })
+      }
+    } catch (e) {
+      for (const t of tmps) removeDbFiles(t.tmp)
+      throw e
     }
-    return done({ id: m.id, ok: true, at: now().toISOString(), previous, requestsCarried })
+    for (const t of tmps) {
+      removeDbFiles(t.target)
+      fs.renameSync(t.tmp, t.target)
+    }
+    return done({ id: m.id, ok: true, at: now().toISOString(), previous, requestsCarried, ...(carriedSecurity ? { security: carriedSecurity } : {}) })
   } catch (e) {
     return done({ id: m.id, ok: false, at: now().toISOString(), previous, error: e instanceof Error ? e.message : String(e) })
   }

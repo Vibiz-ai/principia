@@ -450,6 +450,18 @@ export class CommandLayer {
     const spec = byPath(a.command)
     const meta: CallMeta = { command: a.command, requestId: a.requestId, caller: callerLabel(a.caller), schema: COMMAND_SCHEMA_STRING }
     if (!spec) return fail('unknown_command', `Unknown command: ${a.command}`, meta)
+    // a call whose request already finished never runs again (an approval reopened by a restore, §13.3): replay it
+    const rec = (() => {
+      try {
+        return this.d.requests.get(a.principal, a.requestId)
+      } catch {
+        return null
+      }
+    })()
+    if (rec && rec.status !== 'waiting' && rec.status !== 'running') {
+      if (rec.outcome && (rec.status === 'done' || rec.status === 'failed')) return rec.outcome
+      return fail('conflict', `This call already ended (${rec.status}); it does not run again.`, meta)
+    }
     if (a.kind === 'money' && a.companyId) this.d.limits.grantMore(a.companyId)
     const channel = channelOf(spec)
     // the asker's own depth, owner and token: approving never resets the depth limit (§8.2)

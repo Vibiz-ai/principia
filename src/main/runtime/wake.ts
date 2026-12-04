@@ -20,6 +20,8 @@ export const WAKE_MAX_AGE_MS = 24 * 3600_000
 /** at most this many come back after one start */
 export const WAKE_MAX = 20
 const PAUSE_KEY = 'wake_paused'
+/** why task work is not brought back by the queue (its task is parked as interrupted; Retry resumes it once) */
+export const TASK_NOTE = 'task work comes back through its task (Retry), not here'
 
 export type InterruptReason = 'quit' | 'crash'
 export type WakeState = 'pending' | 'resumed' | 'skipped' | 'failed'
@@ -34,6 +36,8 @@ export interface WakeCandidate {
   reason: InterruptReason
   /** the founder had it open on screen when Principia quit */
   open: boolean
+  /** task work (sessions.task_id): it comes back through its task's Retry, never through the queue */
+  taskId?: Id | null
 }
 
 export interface WakeEvent {
@@ -70,13 +74,14 @@ interface Row {
   interrupted_at: string
   interrupted_reason: string
   interrupted_open: number | null
+  task_id?: string | null
 }
 
 /** Sessions waiting to come back, interrupted since `since`. */
 export function pendingWake(db: DB, since: string): WakeCandidate[] {
   const rows = db
     .prepare(
-      `SELECT id, title, company_id, adapter, started_at, interrupted_at, interrupted_reason, interrupted_open
+      `SELECT id, title, company_id, adapter, started_at, interrupted_at, interrupted_reason, interrupted_open, task_id
        FROM sessions WHERE wake_state = 'pending' AND status = 'exited' AND interrupted_at >= ?`
     )
     .all(since) as Row[]
@@ -88,7 +93,8 @@ export function pendingWake(db: DB, since: string): WakeCandidate[] {
     startedAt: r.started_at,
     interruptedAt: r.interrupted_at,
     reason: r.interrupted_reason === 'quit' ? 'quit' : 'crash',
-    open: r.interrupted_open === 1
+    open: r.interrupted_open === 1,
+    taskId: r.task_id ?? null
   }))
 }
 
@@ -110,8 +116,9 @@ export function supersedeWake(db: DB, id: Id, by: Id | null): number {
  * never resume the same one). null = go ahead; otherwise why not.
  */
 export function wakeBlocked(db: DB, id: Id): string | null {
-  const r = db.prepare('SELECT status, wake_state, agent_session_id FROM sessions WHERE id = ?').get(id) as { status: string; wake_state: string | null; agent_session_id: string | null } | undefined
+  const r = db.prepare('SELECT status, wake_state, agent_session_id, task_id FROM sessions WHERE id = ?').get(id) as { status: string; wake_state: string | null; agent_session_id: string | null; task_id: string | null } | undefined
   if (!r) return 'it was removed'
+  if (r.task_id) return TASK_NOTE
   if (r.wake_state !== 'pending') return 'it was already brought back'
   if (r.status !== 'exited') return 'it is running'
   if (r.agent_session_id) {
@@ -193,9 +200,11 @@ export class WakeQueue {
     this.started = true
     const since = new Date(this.now() - WAKE_MAX_AGE_MS).toISOString()
     const all = pendingWake(this.d.db, since)
-    const order = wakeOrder(all, this.d.generalId)
+    // task work is left to its task: the wake queue restarting it would orphan the task's run and let a Retry resume
+    // the same conversation in a second process
+    const order = wakeOrder(all.filter((c) => !c.taskId), this.d.generalId)
     const kept = new Set(order.map((c) => c.id))
-    for (const c of all) if (!kept.has(c.id)) this.record(c.id, 'skipped', { note: `more than ${WAKE_MAX} sessions were interrupted` })
+    for (const c of all) if (!kept.has(c.id)) this.record(c.id, 'skipped', { note: c.taskId ? TASK_NOTE : `more than ${WAKE_MAX} sessions were interrupted` })
     this.queue = order
     if (this.queue.length) this.d.log?.info('wake: sessions to bring back', { count: this.queue.length, paused: this.paused() })
     this.schedule(0)

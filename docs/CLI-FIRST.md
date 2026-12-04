@@ -1055,7 +1055,11 @@ Built (commits on `feat/cli-first`, command schema **1.2**):
     so it is listed, verified and restorable like any other: a restore can be undone with `backup restore <that id>`.
   - Restore: `backup restore <id> --yes` (X delete; the founder's CLI needs `--yes`, an agent can never reach it) checks
     the backup, writes `<userData>/run/restore.json`, answers, and restarts the app 0.6 s later (`app.relaunch()`, same
-    argv, so a headless instance comes back headless). At start, before any database is opened (`index.ts`),
+    argv, so a headless instance comes back headless). Under the LaunchAgent (`XPC_SERVICE_NAME` or the plist's
+    `HIVE_SERVICE_LABEL` is this data folder's label) it does not relaunch itself: a relaunched process is in the job's
+    process group and dies with it, and a clean exit is never restarted (KeepAlive SuccessfulExit false). It closes
+    hive.db and exits 75 instead, and launchd starts it again at once (QA run: back and answering 5 s later, restore
+    applied). At start, before any database is opened (`index.ts`),
     `applyPendingRestore` keeps what is there as a pre-restore backup, swaps the files (removing stale `-wal`/`-shm`),
     removes the marker whatever happens (a restore that cannot be done never loops the app) and writes
     `run/restore-result.json`, shown by `backup list`. Sessions that were "running" inside the restored backup are not
@@ -1066,6 +1070,16 @@ Built (commits on `feat/cli-first`, command schema **1.2**):
     --retry-request <rid>` after the restart replays the first answer (`meta.replayed`) instead of restoring, restarting
     and rolling back a second time, and any call made after the backup was taken still never runs twice.
     `restore-result.json` says how many (`requestsCarried`).
+  - The restore never rolls back **what was revoked or decided** (`carrySecurity`): a phone (`phone_devices`) or command
+    token (`cmd_tokens`) that is revoked now, or no longer exists, is revoked in the restored data too (a lost phone
+    the founder revoked can never act as the founder again after a restore); an approval decided since the backup is
+    written back as decided (its Ask card closed), and one pending only in the backup is expired. Keys removed since
+    (`secrets`, `company_secrets`, `connector_secrets`) are **not** removed again (a restore may be meant to bring one
+    back): they are listed in `restore-result.json` `security.keysBack`, and the restore's reply says so. When the data
+    being replaced cannot be read, every phone and token of the restored data is signed out. Both carries go into the
+    copy before it is swapped in, so a carry that fails leaves the data as it was. As a second guard, approving a card
+    whose request record already finished replays that outcome instead of running the call again
+    (`Dispatcher.runApproved`).
   - `backup verify <id>` of a backup that fails its check is an error (`conflict`, exit 1) naming each file's problem,
     so `backup verify <id> && …` stops there.
 - **Sessions come back** (`src/main/runtime/wake.ts`, columns `sessions.interrupted_at|interrupted_reason|
@@ -1077,7 +1091,10 @@ Built (commits on `feat/cli-first`, command schema **1.2**):
   removed and the window swaps the new session into its place (`session:updated` with `resumedFrom`, never stored).
   Just before each restart the queue reads the row again and skips it (state shown in `serve restore status`, row
   left as it is) when it was removed, is no longer pending, is running, or when a live session already holds its agent
-  conversation: two processes never resume the same Claude/Codex conversation. `sessions:restart` and
+  conversation: two processes never resume the same Claude/Codex conversation (and `SessionManager.create` refuses,
+  `conflict`, to resume or start a conversation a live session already holds). **Task work** (`sessions.task_id`) is
+  not brought back by the queue: its task is parked as interrupted and the founder's Retry resumes its conversation
+  once, through the task (the queue would orphan the task's run). `sessions:restart` and
   `sessions:handoff` (the window, the phone, `principia chat restart|handoff`) mark a waiting row `skipped` ("restarted
   by hand", `resumed_as` = the new session) so the queue leaves it alone.
   `serve restore pause` holds across restarts (meta `wake_paused`) until `resume`. Settings `resumeSessions` (default
@@ -1088,7 +1105,9 @@ Built (commits on `feat/cli-first`, command schema **1.2**):
   back). `principia serve` runs it in the terminal; `--detach` starts it in the background (output in
   `<userData>/logs/serve.log`) and returns once it answers. `serve service install|status|uninstall` writes
   `~/Library/LaunchAgents/ai.vibiz.principia.<sha256(userData)[0..8]>.plist` (RunAtLoad, KeepAlive on a crash only,
-  `HIVE_USER_DATA` only when set), then `launchctl bootout` + `bootstrap gui/<uid>`; `status` reads `launchctl print`
+  `HIVE_SERVICE_LABEL`, `HIVE_USER_DATA` only when set), then `launchctl bootout`, waits until `launchctl print` no
+  longer finds the old job (bootout is asynchronous; a bootstrap before that fails with "5: Input/output error"), and
+  `bootstrap gui/<uid>` (retried while launchd is still tearing down), so installing again replaces a running service; `status` reads `launchctl print`
   and pings the socket; `uninstall` boots it out and removes the plist.
   - **serve.log stays bounded.** Headless, log lines go to `main.log` only (rotated at 10 MB at each start), not to
     stdout/stderr, which are `serve.log` under both `--detach` and the LaunchAgent. `serve.log` (now only what Electron
@@ -1139,7 +1158,11 @@ Not built in this phase (remaining, exactly):
 4. **The Mac comparing the cloud runtime's `schemaVersion`**: the runtime has it (`CloudRuntime.schemaVersion`), but the
    control plane's workspace summary does not send it and the Mac does not read the summary in main yet.
 5. **The VM running `principia serve`** behind `serveOnVm`: only the setting exists (off).
-6. Not verified: the packaged build (`Contents/Resources/bin/principia serve`, a LaunchAgent pointing at
+6. **`app update restart` under the LaunchAgent**: Squirrel.Mac's ShipIt relaunches the updated app itself, outside
+   the launchd job and without `--headless`, so after an update the app runs with its window and is not supervised by
+   launchd until the next login (or `serve service install`). Not changed: dev builds cannot update, so it cannot be
+   run here; doing it needs the updater to install without relaunching and a `launchctl kickstart` once ShipIt is done.
+7. Not verified: the packaged build (`Contents/Resources/bin/principia serve`, a LaunchAgent pointing at
    `/Applications/Principia.app`); only the dev build was run. The window shown by opening the app while headless
    runs was not seen on screen (screen capture shows no app windows in this environment); the code path is the
    existing `second-instance` → `windows.show()`.

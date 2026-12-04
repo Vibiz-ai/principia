@@ -50,6 +50,21 @@ d('ask-first approvals (§5)', () => {
     expect(audit.find((e) => e.outcome === 'ok')!.callerId).toBe('agent:co_acme/s_agenta')
   })
 
+  it('an approval reopened by a restore (§13.3) replays the finished request instead of running the call again', async () => {
+    const f = makeFixture()
+    let runs = 0
+    f.handlers.set('taskWork:remove', () => ++runs)
+    const r = await f.layer.call({ v: 1, command: AGENT_DELETE, args: { id: 'task_other' }, requestId: 'req_delete_restore' }, as(AGENT_A))
+    const id = r.ok && r.status === 'waiting_for_you' ? r.approval.id : ''
+    await f.approvals.decide(id, 'approve', 'ui')
+    expect(runs).toBe(1)
+    // the restored backup had it pending; the carried request record says it is done
+    f.db.prepare("UPDATE cmd_approvals SET status = 'pending', decided_at = NULL, outcome_json = NULL WHERE id = ?").run(id)
+    const again = await f.approvals.decide(id, 'approve', 'ui')
+    expect(runs).toBe(1)
+    expect(again.status).toBe('approved')
+  })
+
   it('denying runs nothing and the caller hears "denied"', async () => {
     const f = makeFixture()
     const r = await f.layer.call({ v: 1, command: AGENT_DELETE, args: { id: 'task_other' }, requestId: 'req_delete_3' }, as(AGENT_A))

@@ -21,6 +21,7 @@ import {
   type BackupEntry,
   type RestoreResult
 } from '../db/backup'
+import { runsAsService, SERVICE_RESTART_EXIT } from './serve'
 import { dropPendingWake, markInterruptedAtQuit, WakeQueue, type WakeStatus } from './wake'
 import type { RuntimeHost } from '../commands/composite/runtime'
 
@@ -35,6 +36,19 @@ export interface RuntimeWiring {
 
 /** How long after replying to `backup restore` the app restarts (the reply must reach the CLI first). */
 const RESTART_AFTER_MS = 600
+
+/** The final step of a quit that launchd should follow with a fresh start: close hive.db, then exit non-zero. */
+export function serviceRestart(h: Pick<Hive, 'db'>, exit: (code: number) => void = (c) => app.exit(c)): () => void {
+  return () => {
+    log.info('restarting through launchd', { code: SERVICE_RESTART_EXIT })
+    try {
+      h.db.close()
+    } catch {
+      /* already closed */
+    }
+    exit(SERVICE_RESTART_EXIT)
+  }
+}
 
 export function wireRuntime(h: Hive, o: { headless: boolean; restored: RestoreResult | null; startedAt: number }): RuntimeWiring {
   const userData = h.paths.userData
@@ -86,10 +100,14 @@ export function wireRuntime(h: Hive, o: { headless: boolean; restored: RestoreRe
         restartTimer = setTimeout(() => {
           log.info('backup: restarting to restore', { id })
           h.forceQuit = true
-          app.relaunch()
-          void h.requestQuit().catch((e: unknown) => log.error('restore: quit failed', { e: String(e) }))
+          // under the LaunchAgent a relaunched process dies with the job and exit 0 is never restarted: exit non-zero
+          // and launchd starts Principia again (it applies the restore before opening anything)
+          const service = runsAsService(process.env, userData)
+          if (!service) app.relaunch()
+          const finish = service ? serviceRestart(h) : undefined
+          void h.requestQuit(finish).catch((e: unknown) => log.error('restore: quit failed', { e: String(e) }))
         }, RESTART_AFTER_MS)
-        return { restoring: marker.id, requestedAt: marker.requestedAt, restartsInMs: RESTART_AFTER_MS, note: 'Principia restarts now; what is there now is kept as a pre-restore backup.' }
+        return { restoring: marker.id, requestedAt: marker.requestedAt, restartsInMs: RESTART_AFTER_MS, note: 'Principia restarts now; what is there now is kept as a pre-restore backup. Phones and tokens revoked since the backup stay revoked and approvals decided since stay decided; keys removed since come back (`principia backup list` shows them under lastRestore.security.keysBack).' }
       },
       cancelRestore: () => {
         if (restartTimer) clearTimeout(restartTimer)
