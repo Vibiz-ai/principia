@@ -14,6 +14,7 @@ import { HiveError } from '../../shared/errors'
 import type { PtyLike, PtySpawn } from '../sessions'
 import { ChatSession, replayItems, type ChatAskBridge } from './chatSession'
 import { CodexChatSession } from './codexSession'
+import { HostedMcp, hostedServers } from './hostedMcp'
 import { defaultChildSpawn, type ChildSpawn } from './streamProc'
 import { versionAtLeast } from './chatArgs'
 
@@ -184,6 +185,15 @@ export class ChatHub {
       killGroup: this.d.killGroup,
       registerPid: (pid) => this.d.registerPid?.(id, pid),
       cloud,
+      // docs/CLOUD-CHATS.md "Principia's tools": the servers a local chat would spawn (its --mcp-config) run here instead
+      ...(cloud
+        ? {
+            hostedMcp: () => {
+              const { servers, allowed } = hostedServers(args)
+              return Object.keys(servers).length ? new HostedMcp({ servers, allowed, env: opts.env, log: this.d.log }) : null
+            }
+          }
+        : {}),
       emit: (ops) => this.queueOps(id, ops),
       asks: {
         open: (e) => this.d.asks?.(id)?.open(e),

@@ -268,7 +268,7 @@ function CapTile({ companyId, cap, monthUsd, personal, open }: { companyId: stri
       )}
       <div className="spend5-tile__d">
         {personal ? (
-          'Personal has no cap.'
+          'General has no cap.'
         ) : cap ? (
           <>
             {line.pct}% used · agents pause at the cap ·{' '}

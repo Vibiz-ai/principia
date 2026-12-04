@@ -71,4 +71,29 @@ describe('the main chat', () => {
     await h.hq.call('hq_start_chat', { company: 'Oddsfile', prompt: 'Fix' }, signal())
     expect(await h.hq.call('hq_chat_result', { session_id: 's_1' }, signal())).toMatchObject({ status: 'needs_you', answer: null })
   })
+  it('overview tells the main chat what each business is, who works there and its projects', () => {
+    const repos = [{ id: 'r1', name: 'oddsfile-web', companyId: 'co_a', exists: true }, { id: 'r2', name: 'gone', companyId: 'co_a', exists: false }] as never
+    const h = hq({
+      companies: () => [co('co_a', 'Oddsfile', { mission: 'Sports odds   comparison for Spain' }), co('co_b', 'Oddly Good')],
+      agents: () => [{ ...agent('agt_a', 'SEO Writer', 'co_a'), data: { persona: { name: 'Julia' } } } as unknown as CompanyAgent, { ...agent('agt_x', 'Old', 'co_a'), archivedAt: T } as unknown as CompanyAgent],
+      repos: () => repos
+    })
+    const out = h.hq.overview() as { companies: Record<string, unknown>[] }
+    expect(out.companies[0]).toMatchObject({ about: 'Sports odds comparison for Spain', agents: [{ name: 'Julia', role: 'SEO Writer' }], projects: ['oddsfile-web'] })
+    expect(out.companies[1]).toMatchObject({ agents: [], projects: [] })
+    expect(out.companies[1]!.about).toBeUndefined()
+  })
+  it('routes to the agent whose role fits, or a Claude chat in the named project, in the cloud when asked', async () => {
+    const h = hq({
+      agents: () => [{ ...agent('agt_a', 'SEO Writer', 'co_a'), data: { persona: { name: 'Julia' } } } as unknown as CompanyAgent, agent('agt_c', 'Support Lead', 'co_a')],
+      repos: () => [{ id: 'r1', name: 'oddsfile-web', companyId: 'co_a', exists: true }, { id: 'r9', name: 'oddsfile-web', companyId: 'co_b', exists: true }] as never,
+      startChat: (c, p, t, o) => (h.calls.push(['chat', c, o]), { id: 's_1' })
+    })
+    expect(await h.hq.call('hq_start_chat', { company: 'Oddsfile', prompt: 'Audit SEO', agent: 'seo' }, signal())).toMatchObject({ agent: 'Julia' })
+    expect(h.calls[0]).toEqual(['agent', 'agt_a', 'Audit SEO'])
+    expect(await h.hq.call('hq_start_chat', { company: 'Oddsfile', prompt: 'Fix it', project: 'oddsfile-web', in_cloud: true }, signal())).toMatchObject({ project: 'oddsfile-web', where: 'cloud' })
+    expect(h.calls[1]).toEqual(['chat', 'co_a', { repoId: 'r1', cloud: true }])
+    await expect(h.hq.call('hq_start_chat', { company: 'Oddsfile', prompt: 'x', project: 'nope' }, signal())).rejects.toThrow('no project')
+    await expect(h.hq.call('hq_start_chat', { company: 'Oddsfile', prompt: 'x', agent: 'e' }, signal())).rejects.toThrow('name one')
+  })
 })

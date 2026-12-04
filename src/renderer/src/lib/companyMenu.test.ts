@@ -42,7 +42,7 @@ describe('counts that must agree', () => {
   it('Team in All companies counts companies like the header (Personal is not one)', () => {
     const seats = [{ companyId: 'co_nw' }, { companyId: 'co_la' }]
     expect(teamMeta(seats, companies, true)).toBe('2 agents · 2 companies')
-    expect(teamMeta([...seats, { companyId: 'co_personal' }], companies, true)).toBe('3 agents · 2 companies and Personal')
+    expect(teamMeta([...seats, { companyId: 'co_personal' }], companies, true)).toBe('3 agents · 2 companies and General')
     expect(teamMeta(seats.slice(0, 1), [nw], false)).toBe('1 agent')
   })
   it('the Home badge adds board tasks waiting on you, without counting a live ask twice', () => {

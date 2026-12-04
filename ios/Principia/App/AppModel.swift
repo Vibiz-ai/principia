@@ -539,14 +539,21 @@ final class AppModel {
         if chatPath.last != ref { chatPath = [ref] }
     }
 
-    /// New chat (Chats' compose button): with the agent when one is picked, else Claude directly; then it opens.
-    func newChat(_ text: String, agentId: String?, cloud: Bool = false) async -> Bool {
+    /// General, the founder's own space above every business: its chat is the main chat, which picks the business and
+    /// the agent and starts the work there (the Mac's CHAT-UI.md §11). Nil on a Mac too old to say.
+    var generalId: String? { me?.companies.first(where: { $0.personal })?.id }
+
+    /// New chat (Chats' compose button): to General (it routes the work), else in this business with the agent when
+    /// one is picked, else Claude directly; then it opens.
+    func newChat(_ text: String, agentId: String?, cloud: Bool = false, general: Bool = false) async -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, let co = companyId else { return false }
+        guard !t.isEmpty, let co = general ? (generalId ?? companyId) : companyId else { return false }
         var ok = false
         await run("newChat") {
-            let sid = try await self.api.newChat(co, text: t, agentId: agentId, cloud: cloud)
+            let sid = try await self.api.newChat(co, text: t, agentId: general ? nil : agentId, cloud: cloud)
             ok = true
+            // the main chat lives in General: go there to show it
+            if general && self.companyId != co { self.selectCompany(co) }
             guard self.companyId == co else { return }
             self.openChat(PhoneChatRef(kind: .session, id: sid))
             await self.refresh([.chats])

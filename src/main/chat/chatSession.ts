@@ -76,6 +76,11 @@ export interface ChatSessionDeps {
    * shown while it starts.
    */
   cloud?: boolean
+  /**
+   * docs/CLOUD-CHATS.md "Principia's tools": the MCP servers this Mac hosts for a cloud chat (hostedMcp.ts), made fresh
+   * for each process. Null = none.
+   */
+  hostedMcp?: () => HostedTools | null
   idleMs?: number
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => unknown
@@ -83,6 +88,14 @@ export interface ChatSessionDeps {
 }
 
 type ExitCb = (e: { exitCode: number; signal?: number }) => void
+
+/** What ChatSession needs of hostedMcp.ts's HostedMcp. */
+export interface HostedTools {
+  names(): string[]
+  allows(tool: string): boolean
+  message(server: string, msg: unknown): Promise<unknown>
+  close(): void
+}
 
 export class ChatSession implements PtyLike {
   /** SessionManager kills it through kill(), never by signalling a (possibly stale) pid group */
@@ -97,6 +110,8 @@ export class ChatSession implements PtyLike {
   private images = new Map<string, ChatImage[]>()
   private reducer: ChatReducer
   private proc: StreamProc | null = null
+  /** the current cloud process's hosted Principia tools */
+  private hosted: HostedTools | null = null
   private ready = false
   private term: PtyLike | null = null
   private lastPid = 0
@@ -325,7 +340,17 @@ export class ChatSession implements PtyLike {
     this.proc = proc
     this.lastPid = proc.pid || this.lastPid
     if (proc.pid) this.d.registerPid?.(proc.pid)
-    void proc.request('initialize', {}, this.d.cloud ? 10 * 60_000 : 60_000).then(
+    this.hosted?.close()
+    this.hosted = null
+    if (this.d.cloud) {
+      try {
+        this.hosted = this.d.hostedMcp?.() ?? null
+      } catch (e) {
+        this.d.log?.warn('chat: hosted tools unavailable', { error: String(e) })
+      }
+    }
+    const servers = this.hosted?.names() ?? []
+    void proc.request('initialize', servers.length ? { sdkMcpServers: servers } : {}, this.d.cloud ? 10 * 60_000 : 60_000).then(
       (r) => this.onInitialized(proc, r),
       (e) => {
         if (this.proc !== proc || proc.exited) return
@@ -400,12 +425,34 @@ export class ChatSession implements PtyLike {
       const req = (o.request ?? {}) as Record<string, unknown>
       const rid = typeof o.request_id === 'string' ? o.request_id : null
       if (!rid) return
+      if (req.subtype === 'mcp_message') {
+        const hosted = this.hosted
+        const server = typeof req.server_name === 'string' ? req.server_name : ''
+        if (!hosted) {
+          proc.respondError(rid, `Unknown MCP server: ${server}`)
+          return
+        }
+        hosted.message(server, req.message).then(
+          (r) => {
+            if (!proc.exited) proc.respond(rid, { mcp_response: r })
+          },
+          (e) => {
+            if (!proc.exited) proc.respondError(rid, e instanceof Error ? e.message : String(e))
+          }
+        )
+        return
+      }
       if (req.subtype !== 'can_use_tool') {
         proc.respondError(rid, 'unsupported in Principia')
         return
       }
-      this.emit(this.reducer.line(o))
       const toolName = typeof req.tool_name === 'string' ? req.tool_name : 'tool'
+      // a hosted tool a local chat runs without asking (its --allowedTools) runs without asking in the cloud too
+      if (this.hosted?.allows(toolName)) {
+        proc.respond(rid, { behavior: 'allow', updatedInput: (req.input ?? {}) as Record<string, unknown> })
+        return
+      }
+      this.emit(this.reducer.line(o))
       const perm = this.reducer.model.items.find((i) => i.kind === 'permission' && i.requestId === rid)
       this.d.asks?.open({
         requestId: rid,
@@ -503,6 +550,8 @@ export class ChatSession implements PtyLike {
   private onProcExit(proc: StreamProc, code: number | null, signal: NodeJS.Signals | null): void {
     if (this.proc !== proc) return
     this.proc = null
+    this.hosted?.close()
+    this.hosted = null
     this.ready = false
     this.clearIdle()
     if (this.ended) {

@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { PERSONAL_COMPANY_ID, PERSONAL_SLUG, PROFILE_FIELDS, type CompanyAccounts, type CompanyPassport } from '../../shared/company'
+import { PERSONAL_COMPANY_ID, PERSONAL_NAME, PERSONAL_SLUG, PROFILE_FIELDS, type CompanyAccounts, type CompanyPassport } from '../../shared/company'
 import type { PassportDepartment } from '../../shared/passport'
 import type { Repo } from '../../shared/types'
 import { HiveError } from '../../shared/errors'
@@ -105,7 +105,7 @@ export class CompanyScope {
     const personal = r.id === PERSONAL_COMPANY_ID || r.system === 'personal'
     const text = (k: string) => typeof data[k] === 'string' ? data[k] as string : ''
     return {
-      id: r.id, name: text('name') || (personal ? 'Personal' : r.id),
+      id: r.id, name: text('name') || (personal ? PERSONAL_NAME : r.id),
       mission: text('mission'), brandVoice: text('brandVoice'), audience: text('audience'), products: text('products'), goals: text('goals'), context: text('context'), constraints: text('constraints'),
       repoIds, createdAt: text('createdAt'), updatedAt: text('updatedAt'),
       // a slug that is not folder-safe (hand-edited row) falls back to the id, so it can never escape companiesRoot

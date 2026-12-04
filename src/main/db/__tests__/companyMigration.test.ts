@@ -168,7 +168,7 @@ d('company migration (COMPANY.md §9)', () => {
       ])
       for (const c of cos) expect(c.color).toMatch(/^var\(--/)
       const personal = JSON.parse((db.prepare('SELECT data FROM company_passports WHERE id = ?').get(P) as { data: string }).data)
-      expect(personal).toMatchObject({ id: P, name: 'Personal', repoIds: [] })
+      expect(personal).toMatchObject({ id: P, name: 'General', repoIds: [] })
 
       // repo order split per company; legacy key kept for older builds
       const meta = (k: string) => (db.prepare('SELECT value FROM meta WHERE key = ?').get(k) as { value: string } | undefined)?.value
@@ -408,5 +408,25 @@ live('live hive.db copy', () => {
     } finally {
       if (db.open) db.close()
     }
+  })
+})
+
+describe('Personal became General (2026-12-04)', () => {
+  it('renames the name it was born with once, and keeps a name the founder chose', async () => {
+    const { openDatabase: openDb } = await import('../index')
+    const { ensureCompanyRows, PERSONAL_COMPANY_ID: P } = await import('../companyMigration')
+    const fs = await import('node:fs')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'general-'))
+    const db = openDb(path.join(dir, 'hive.db'))
+    const name = (): string => (JSON.parse((db.prepare('SELECT data FROM company_passports WHERE id = ?').get(P) as { data: string }).data) as { name: string }).name
+    ensureCompanyRows(db)
+    db.prepare("UPDATE company_passports SET data = json_set(data, '$.name', ?) WHERE id = ?").run('Personal', P)
+    ensureCompanyRows(db)
+    expect(name()).toBe('General')
+    db.prepare("UPDATE company_passports SET data = json_set(data, '$.name', ?) WHERE id = ?").run('Lautaro HQ', P)
+    expect(ensureCompanyRows(db)).toBe(0)
+    expect(name()).toBe('Lautaro HQ')
   })
 })

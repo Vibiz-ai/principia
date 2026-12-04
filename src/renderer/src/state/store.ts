@@ -19,7 +19,7 @@ import type {
 import type { MemoryOverview } from '@shared/memory'
 import type { BoardSettings, CompanyAgent, CompanyLogo, CompanyOverview, LogoPick, CompanyPassport, CompanyTask, CompanyUpdateInput, Department, DepartmentPresetKey } from '@shared/company'
 import { willStartLine } from '@shared/autopilotState'
-import { DEPARTMENT_PRESETS, PERSONAL_COMPANY_ID, coolAccent, departmentsEnabled } from '@shared/company'
+import { DEPARTMENT_PRESETS, PERSONAL_COMPANY_ID, PERSONAL_NAME, coolAccent, departmentsEnabled } from '@shared/company'
 import type { CompanyProposal } from '@shared/chatCompany'
 import { suggestionCounts } from '@shared/orchestrator'
 import type { AgentNode as LiveAgent, Ask } from '@shared/live'
@@ -1236,7 +1236,7 @@ export function companyById(id: Id | null | undefined, s: State = state): Compan
 }
 export function companyName(id: Id | null | undefined, s: State = state): string {
   const c = companyById(id || PERSONAL_COMPANY_ID, s)
-  return c ? companyLabel(c) : 'Personal'
+  return c ? companyLabel(c) : PERSONAL_NAME
 }
 
 export async function refreshCompanies(): Promise<CompanyPassport[]> {

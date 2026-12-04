@@ -5,7 +5,7 @@
  */
 import { app } from 'electron'
 import path from 'node:path'
-import { PERSONAL_COMPANY_ID } from '../../shared/company'
+import { PERSONAL_COMPANY_ID, PERSONAL_NAME } from '../../shared/company'
 import type { Hive } from '../hive'
 import { emit, handle } from '../ipc'
 import { log } from '../log'
@@ -20,9 +20,9 @@ import { gitRunner } from '../worktrees'
 export function registerUsageHandlers(h: Hive): void {
   const companyName = (id: string): string => {
     try {
-      return h.company.listPassports({ includeArchived: true }).find((c) => c.id === id)?.name ?? (id === PERSONAL_COMPANY_ID ? 'Personal' : 'Archived company')
+      return h.company.listPassports({ includeArchived: true }).find((c) => c.id === id)?.name ?? (id === PERSONAL_COMPANY_ID ? PERSONAL_NAME : 'Archived company')
     } catch {
-      return id === PERSONAL_COMPANY_ID ? 'Personal' : id
+      return id === PERSONAL_COMPANY_ID ? PERSONAL_NAME : id
     }
   }
   let disk: DiskUsageService | null = null

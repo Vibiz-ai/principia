@@ -435,7 +435,7 @@ function CompanySettings({ company: c, importButton, part }: { company: CompanyP
             </div>
             <p className="passport-section-description">
               {personal
-                ? 'Repositories no company owns. Sessions and runs in them use Personal’s keys and Knowledge.'
+                ? 'Repositories no company owns. Sessions and runs in them use General’s keys and Knowledge.'
                 : 'Each repository belongs to one company, so agents never mix businesses. Moving one changes future runs and sessions only.'}
             </p>
             <div className="company-checklist cs-repos">
@@ -519,7 +519,7 @@ function CompanySettings({ company: c, importButton, part }: { company: CompanyP
               </div>
               <p className="passport-section-description">
                 {personal
-                  ? 'Personal holds what no company owns, so it can’t be archived.'
+                  ? 'General holds what no company owns, so it can’t be archived.'
                   : `Archiving takes ${c.name} off the rail and the sidebar. Nothing is deleted: its repositories, chats, runs, keys and knowledge stay, and you can bring it back from Settings › Storage › Archived companies.`}
               </p>
               {!personal && (

@@ -41,6 +41,25 @@ control plane (src/cloud/control/chats.ts) ──▶ runtime.chats (src/cloud/ag
   that nobody follows after 20.
 - **The process has no local pid** (0); `killGroup` refuses pid ≤ 0, and the chat signals it over the socket.
 
+## Principia's tools
+
+A chat on the Mac gets Principia's own MCP servers (`hive`: the main chat's `hq_*` tools, workflows, the company tools;
+memory; connections) through `--mcp-config` files its CLI spawns. Those servers, and the Principia they talk to, are on
+the Mac, so a cloud chat gets them from the Mac (`src/main/chat/hostedMcp.ts`):
+
+```
+cloud: claude -p ──control_request mcp_message──▶ socket ▶ Mac ChatSession ──stdin──▶ the same stdio server (mcp-hive.js …)
+                ◀──control_response mcp_response──        ◀───────────────── stdout ──
+```
+
+- `initialize` names them (`sdkMcpServers`), read from the argv the local chat would have used; nothing new runs on the
+  cloud and the logic has one copy.
+- Tools a local chat runs without asking (its `--allowedTools`) run without asking here too; the rest ask as usual.
+- The servers start on their first message and stop with the chat process. With the Mac asleep the chat keeps working;
+  only these tools wait for it (a call answers with an error after an hour).
+- So the General main chat in the cloud starts agents and chats in any business, and creates businesses, the same as on
+  the Mac (CHAT-UI.md §11).
+
 ## Not yet
 
 - Codex chats (Claude only for now).
