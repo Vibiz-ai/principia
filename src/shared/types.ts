@@ -822,6 +822,10 @@ export type HiveErrorCode =
   /** CLI-FIRST.md §5: the founder said no, or nobody answered in time (CLI exit 8) */
   | 'approval_denied'
   | 'approval_expired'
+  /** CLI-FIRST.md §12.5: `artifact share` needs this Mac linked to a cloud */
+  | 'cloud_not_linked'
+  /** CLI-FIRST.md §12.5: `sim …` needs Xcode (xcrun simctl) */
+  | 'xcode_missing'
 export interface HiveErrorShape {
   code: HiveErrorCode
   message: string
