@@ -27,7 +27,17 @@ export function socketPathFor(userData: string, tmp = os.tmpdir()): string {
 export interface ConnStream {
   write(line: unknown): void
   onClose(fn: () => void): void
+  /** ends the stream from the server: one last `{ event: 'stream:closed', reason }` line, then the connection goes */
+  close(reason: string): void
 }
+
+/**
+ * §9: a stream's backlog. A client that stops reading (`principia watch | sleep 9999`, a suspended process) never grows
+ * the main process past this: past it the stream is closed and the client told why.
+ */
+export const STREAM_MAX_BUFFERED = 1024 * 1024
+/** lines a stream may hold before its call's own reply is out */
+export const STREAM_MAX_HELD = 1000
 export type Handle = (env: CallEnvelope, peerPid: number | null | undefined, stream: ConnStream) => Promise<CallResult>
 
 export interface CommandSocket {
@@ -78,16 +88,9 @@ export async function startCommandSocket(o: { path: string; handle: Handle; peer
     // §9: a streaming call (watch) writes more lines after its reply; until the reply is out they wait
     const closers: (() => void)[] = []
     let replied = false
+    let ended = false
     const held: unknown[] = []
-    const stream: ConnStream = {
-      write: (line) => {
-        if (sock.destroyed) return
-        if (!replied) held.push(line)
-        else reply(line)
-      },
-      onClose: (fn) => void closers.push(fn)
-    }
-    sock.on('close', () => {
+    const runClosers = (): void => {
       for (const f of closers.splice(0)) {
         try {
           f()
@@ -95,6 +98,35 @@ export async function startCommandSocket(o: { path: string; handle: Handle; peer
           /* closing */
         }
       }
+    }
+    const stream: ConnStream = {
+      write: (line) => {
+        if (sock.destroyed || ended) return
+        if (!replied) {
+          if (held.length >= STREAM_MAX_HELD) return stream.close('slow_reader')
+          held.push(line)
+          return
+        }
+        if (sock.writableLength > STREAM_MAX_BUFFERED) return stream.close('slow_reader')
+        reply(line)
+      },
+      onClose: (fn) => void closers.push(fn),
+      close: (reason) => {
+        if (ended) return
+        ended = true
+        held.length = 0
+        // the subscription ends now, whatever the client does with the last line
+        runClosers()
+        if (sock.destroyed) return
+        sock.write(`${JSON.stringify({ at: new Date().toISOString(), event: 'stream:closed', companyId: null, payload: { reason } })}\n`)
+        sock.end()
+        // a reader that never drains is let go, so its backlog is freed
+        const t = setTimeout(() => sock.destroy(), 5000)
+        t.unref?.()
+      }
+    }
+    sock.on('close', () => {
+      runClosers()
     })
     sock.setEncoding('utf8')
     sock.on('data', (chunk: string) => {

@@ -984,8 +984,19 @@ Acceptance:
   filed; a started one returns the worktree, session and run ids and the next command.
 - **Waits end with their caller**: `wait` and `chat result` stop when the socket client goes (or the MCP call is
   canceled). The socket answers a client that half-closes after its request.
-- **Founder token**: the CLI outside every session reads `<userData>/cli/founder.token` if present; `principia login`
-  (pairing, §12.4) is not built yet.
+- **Founder token**: the CLI outside every session reads `<userData>/cli/founder.token` if present and reaches the app
+  at its default socket (`socketPathFor(<userData>)`, `HIVE_USER_DATA` for a test instance), so the packaged
+  `Contents/Resources/bin/principia` works from the founder's own terminal once a token is there. Inside a session only
+  the env's socket is used. `principia login` (pairing, §12.4) is not built yet.
+- **Fixer pass (QA 2).** `worktree create` without `--profile-id` starts the default Claude Code profile (else Codex).
+  `terminal send` is not `generalAny`: typing into a shell runs commands, so General reaches other businesses through
+  `chat send` / `agent ask`. `chat restart|retry|handoff` are `startsAgent` (concurrency and spend apply). Work General
+  starts is depth 0 (its child token depth 1), like the founder's. `request_conflict`, `rate_limited` (one row a second
+  per caller) and a bad request id are audited. Codex never gets a secret in argv: every codex attacher
+  (`engine/codexEnv.ts`) passes secret-looking variables by name (`mcp_servers.<name>.env_vars`) with the values in
+  the spawn env; plain settings stay `-c …env.X`. `watch`: at most 4 streams per token, a stream whose client's
+  backlog passes 1 MiB (or 1000 lines before its reply) is closed with a last `stream:closed` line (`slow_reader`), and
+  an open stream re-checks its token every 15 s (`token_ended`).
 - **QA run** (built app, temp `HIVE_USER_DATA`, two shell sessions): `which principia` was the launcher; agent-context
   for an agent and for General; `task create` + `--retry-request` replayed with one task; `request show` done; another
   business by id and by name exit 1; `keys set` exit 5; `task work remove` exit 3 with the card on the Mac; `wait`

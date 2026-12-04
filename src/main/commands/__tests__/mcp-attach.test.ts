@@ -70,3 +70,39 @@ describe('a cloud chat\'s hosted principia mcp is that chat\'s (peer check)', ()
     hub.close()
   })
 })
+
+describe('§3.2: a session token is never in a codex argv', () => {
+  it('every codex attacher passes secrets by name (env_vars) and keeps their values in the attachment env', async () => {
+    const { codexMcpAttach, codexSessionMcpAttach, codexToolsAttach } = await import('../../engine/memory')
+    const { attachGateway } = await import('../../gateway/attach')
+    setPrincipiaCli({ execPath: '/App/Principia', script: '/App/cli.js' })
+    const secret = { ...TAG, PRINCIPIA_TOKEN: 'pct_SECRET' }
+    const server = principiaMcpServer(secret)!
+    const hive = { name: 'hive' as const, command: 'node', args: ['hive.js'], env: { ...secret, PRINCIPIA_FORUM_TOKEN: 'pft_other', HIVE_TOOLSETS: 'work' } }
+    const session = codexSessionMcpAttach([{ server: hive, toolNames: ['hive_x'] }])
+    const atts = [
+      attachForum('codex', server, principiaToolNames('all'), null, '/x.json')!,
+      attachForum('codex', server, principiaToolNames('all'), session, '/x.json')!,
+      codexMcpAttach({ server: hive, toolNames: ['m'] } as never),
+      codexToolsAttach(hive, ['t'], null),
+      attachGateway('codex', { name: 'principia', command: 'node', args: ['g.js'], env: { ELECTRON_RUN_AS_NODE: '1', PRINCIPIA_TOKEN: 'pct_SECRET' } }, null, '/d')!
+    ]
+    for (const att of atts) {
+      expect(att.args.join(' ')).not.toContain('pct_SECRET')
+      expect(att.args.join(' ')).not.toContain('pft_other')
+      expect(att.env.PRINCIPIA_TOKEN).toBe('pct_SECRET')
+    }
+    const both = atts[1]!.args
+    expect(both).toContain('mcp_servers.principia.env_vars=["PRINCIPIA_TOKEN"]')
+    // plain settings stay overrides, so they never land in the agent's own shells
+    expect(both).toContain('mcp_servers.principia.env.ELECTRON_RUN_AS_NODE="1"')
+    expect(atts[1]!.env.ELECTRON_RUN_AS_NODE).toBeUndefined()
+    expect(atts[1]!.env.PRINCIPIA_FORUM_TOKEN).toBe('pft_other')
+  })
+
+  it('two servers that need one name with different values are refused, never mixed', async () => {
+    const { codexServerEnv } = await import('../../engine/codexEnv')
+    expect(() => codexServerEnv('k', 'b', { PRINCIPIA_TOKEN: 'pct_b' }, { PRINCIPIA_TOKEN: 'pct_a' })).toThrow(/differs/)
+    expect(codexServerEnv('k', 'b', { HIVE_LINE_KEY: 'x', PRINCIPIA_PASSPORT: 'p' }).args).toEqual(['-c', 'k.env.PRINCIPIA_PASSPORT="p"', '-c', 'k.env_vars=["HIVE_LINE_KEY"]'])
+  })
+})

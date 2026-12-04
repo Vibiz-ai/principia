@@ -9,6 +9,7 @@ import type { McpServerSpec, MemoryGrant } from '../../shared/engine'
 import type { MemoryMode, MemoryTransport } from '../../shared/memory'
 import { MEMORY_MODES, MEMORY_SERVER_NAME } from '../../shared/memory'
 import type { AdapterId, WorkflowNode } from '../../shared/types'
+import { codexServerEnv } from './codexEnv'
 
 /**
  * MCP attach verified on an installed CLI. Unverified adapters fall back to the brief-only 'inject' transport
@@ -124,10 +125,11 @@ export function codexMcpAttach(grant: MemoryGrant): McpAttachment {
   const k = `mcp_servers.${MEMORY_SERVER_NAME}`
   const s = grant.server
   const args = ['-c', `${k}.command=${toml(s.command)}`, '-c', `${k}.args=${tomlArr(s.args)}`]
-  for (const [name, value] of Object.entries(s.env)) args.push('-c', `${k}.env.${name}=${toml(value)}`)
+  const e = codexServerEnv(k, s.name, s.env)
+  args.push(...e.args)
   args.push('-c', `${k}.enabled_tools=${tomlArr(grant.toolNames)}`)
   args.push('-c', `${k}.default_tools_approval_mode="approve"`)
-  return { args, env: {}, files: [] }
+  return { args, env: e.env, files: [] }
 }
 
 /**
@@ -137,24 +139,28 @@ export function codexMcpAttach(grant: MemoryGrant): McpAttachment {
  */
 export function codexSessionMcpAttach(servers: { server: McpServerSpec; toolNames: readonly string[]; toolTimeoutSec?: number }[]): McpAttachment {
   const args: string[] = []
+  let env: Record<string, string> = {}
   for (const { server: s, toolNames, toolTimeoutSec } of servers) {
     if (!toolNames.length) continue
     const k = `mcp_servers.${s.name}`
     args.push('-c', `${k}.command=${toml(s.command)}`, '-c', `${k}.args=${tomlArr(s.args)}`)
-    for (const [name, value] of Object.entries(s.env)) args.push('-c', `${k}.env.${name}=${toml(value)}`)
+    const e = codexServerEnv(k, s.name, s.env, env)
+    env = e.env
+    args.push(...e.args)
     args.push('-c', `${k}.enabled_tools=${tomlArr([...toolNames])}`, '-c', `${k}.default_tools_approval_mode="approve"`)
     if (toolTimeoutSec) args.push('-c', `${k}.tool_timeout_sec=${Math.floor(toolTimeoutSec)}`)
   }
-  return { args, env: {}, files: [] }
+  return { args, env, files: [] }
 }
 
 /** Per-run built-in tools for Codex. Approval remains with the CLI and the main-process tool policy. */
 export function codexToolsAttach(server: McpServerSpec, toolNames: readonly string[], previous: McpAttachment | null = null): McpAttachment {
   const k = `mcp_servers.${server.name}`
   const args = ['-c', `${k}.command=${toml(server.command)}`, '-c', `${k}.args=${tomlArr(server.args)}`]
-  for (const [name, value] of Object.entries(server.env)) args.push('-c', `${k}.env.${name}=${toml(value)}`)
+  const e = codexServerEnv(k, server.name, server.env, previous?.env ?? {})
+  args.push(...e.args)
   args.push('-c', `${k}.enabled_tools=${tomlArr([...toolNames])}`)
-  return { args: [...(previous?.args ?? []), ...args], env: previous?.env ?? {}, files: previous?.files ?? [] }
+  return { args: [...(previous?.args ?? []), ...args], env: e.env, files: previous?.files ?? [] }
 }
 
 /** gemini: a per-grant system settings file holding only hivemem. Unverified (merge semantics). */

@@ -84,6 +84,10 @@ export const TERMINAL_DEFAULT_LINES = 200
 const TERMINAL_BYTES = 2 * 1024 * 1024
 /** §9: one watch line's payload */
 export const WATCH_PAYLOAD_MAX = 16 * 1024
+/** §9: open watch streams per token (per caller without one) */
+export const WATCH_MAX_PER_TOKEN = 4
+/** §9: how often an open watch re-checks that its token still lives */
+export const WATCH_TOKEN_CHECK_MS = 15_000
 
 const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]|\r(?!\n)/g
 export const stripAnsi = (s: string): string => s.replace(ANSI, '')
@@ -172,6 +176,8 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
   }
   const gone = (signal?: AbortSignal): HiveError => new HiveError('canceled', signal?.reason instanceof Error ? signal.reason.message : 'The caller went away; stopped waiting')
   const invoke = (ctx: CompositeCtx, channel: string, req: unknown): Promise<unknown> => ctx.layer.d.invoke(channel as never, req)
+  /** open watch streams by token id (or caller label) */
+  const watchers = new Map<string, number>()
 
   const hq = (): NonNullable<CliHost['hq']> => {
     if (!host.hq) throw missing('General')
@@ -288,6 +294,21 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
       const scopeHost = ctx.layer.d.scopeHost
       const caller = ctx.caller
       const stream = ctx.stream
+      const key = ctx.token?.id ?? callerLabel(caller)
+      const open = watchers.get(key) ?? 0
+      if (open >= WATCH_MAX_PER_TOKEN) throw new HiveError('limit_reached', `At most ${WATCH_MAX_PER_TOKEN} watch streams at once; stop one first`)
+      watchers.set(key, open + 1)
+      let ended = false
+      let timer: ReturnType<typeof setInterval> | null = null
+      const end = (): void => {
+        if (ended) return
+        ended = true
+        off()
+        if (timer) clearInterval(timer)
+        const n = (watchers.get(key) ?? 1) - 1
+        if (n > 0) watchers.set(key, n)
+        else watchers.delete(key)
+      }
       const off = host.onEvent((event, payload) => {
         try {
           if (want && !want.includes(event)) return
@@ -302,7 +323,17 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
           /* one bad event never ends the stream */
         }
       })
-      stream.onClose(off)
+      stream.onClose(end)
+      // a revoked or expired token ends its streams too (it was checked once, when the stream began)
+      const tokenId = ctx.token?.id
+      if (tokenId) {
+        timer = setInterval(() => {
+          if (ctx.layer.d.tokens.isLive(tokenId)) return
+          if (stream.close) stream.close('token_ended')
+          else end()
+        }, WATCH_TOKEN_CHECK_MS)
+        timer.unref?.()
+      }
       return { watching: true, events: want ?? 'all', companyId: only ?? null }
     },
     wait: async (args, ctx) => {
@@ -388,7 +419,9 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
       })) as CompanyTask
       let work: { task: CompanyTask & { runId?: string | null }; queued: boolean; message: string }
       try {
-        work = (await invoke(ctx, 'taskWork:start', { id: task.id, ...(str(args.profileId) ? { profileId: str(args.profileId) } : {}) })) as typeof work
+        // no --profile-id: the default coding agent (Claude Code, else Codex), so the one-line form works in a fresh business
+        const profileId = str(args.profileId) ?? (await defaultCodingProfile(ctx))
+        work = (await invoke(ctx, 'taskWork:start', { id: task.id, ...(profileId ? { profileId } : {}) })) as typeof work
       } catch (e) {
         // nothing half done: the task this call filed is canceled, so a retry never leaves a second one open
         try {
@@ -490,6 +523,23 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
       if (name !== SKILL_NAME) throw new HiveError('not_found', `No skill called ${name}`)
       return { name, version: COMMAND_SCHEMA_STRING, text: renderSkill() }
     }
+  }
+
+  /** The profile `worktree create` starts when none is named: the default claude profile, else codex (never a shell). */
+  async function defaultCodingProfile(ctx: CompositeCtx): Promise<string | null> {
+    let all: { id: string; adapter: string; isDefault?: boolean }[]
+    try {
+      all = (await invoke(ctx, 'profiles:list', {})) as typeof all
+    } catch {
+      return null
+    }
+    if (!Array.isArray(all)) return null
+    for (const adapter of ['claude', 'codex']) {
+      const of = all.filter((p) => p.adapter === adapter)
+      const pick = of.find((p) => p.isDefault) ?? of[0]
+      if (pick) return pick.id
+    }
+    return null
   }
 
   async function worktreeOf(ctx: CompositeCtx, id: string): Promise<RunWorktree> {

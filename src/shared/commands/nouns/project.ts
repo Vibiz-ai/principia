@@ -39,7 +39,7 @@ export const WORKTREE = [
       { name: 'from', type: 'string', description: 'A GitHub issue or pull request URL: the work is that issue or PR' },
       { name: 'title', type: 'string', description: 'What the work is called (default: the issue or PR title)' },
       { name: 'prompt', type: 'string', description: 'What to do (default: the issue or PR text)' },
-      { name: 'profileId', type: 'string', description: 'The agent profile that works on it (default: the business\'s)' }
+      { name: 'profileId', type: 'string', description: 'The agent profile that works on it (default: the default Claude Code profile, else Codex)' }
     ],
     examples: ['principia worktree create acme-web --from https://github.com/acme/web/issues/12', 'principia worktree create acme-web --title "Dark mode" --prompt "Add a dark mode toggle"']
   }),
@@ -78,9 +78,10 @@ export const TERMINAL = [
     generalAny: true,
     flags: [{ name: 'id', type: 'string', required: true, description: 'The terminal (session id)' }]
   }),
+  // not generalAny: typing into a shell runs commands. General reaches other businesses' agents with chat send / agent
+  // ask; a raw terminal is its own caller's (or the founder's) to type into
   cmd('terminal send', '@terminal.send', 'A', 'M', 'W', 'Type text into a terminal (--enter presses Return; --interrupt sends Ctrl-C first)', {
     positional: ['id', 'text'],
-    generalAny: true,
     flags: [
       { name: 'id', type: 'string', required: true, description: 'The terminal (session id)' },
       { name: 'text', type: 'string', description: 'What to type' },

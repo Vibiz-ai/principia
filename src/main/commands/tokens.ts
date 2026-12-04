@@ -160,6 +160,12 @@ export class Tokens {
     return { id: r.id, ownerId: r.owner_id, caller, depth: r.depth, parentId: r.parent_id, personId: r.person_id, expiresAt: r.expires_at }
   }
 
+  /** Is this token still good (not revoked, not expired)? For long-lived calls (watch) that checked it once at the start. */
+  isLive(id: string): boolean {
+    const r = this.row(id)
+    return !!r && !r.revoked_at && Date.parse(r.expires_at) > this.now()
+  }
+
   /** The owner ended (session exit/kill/remove, step end, run cancel): its tokens die. */
   revokeOwner(ownerId: string): number {
     this.live.delete(ownerId)

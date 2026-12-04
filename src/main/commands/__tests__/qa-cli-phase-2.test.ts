@@ -18,7 +18,7 @@ d('§11 / §13.2.1: General creates a worktree with an agent without naming a pr
   // spec's own example form) -> bad_request "Assign an agent first" (exit 2), and the task it filed (AC-1) was canceled.
   // Only `--profile-id prof_…` (an id General has to look up with `project profile list`) made it work. taskWork:start
   // refuses a task with no profileId, agentId or assigneeProfileId, and worktree create passes none by default.
-  it.fails('`worktree create <project> --title … --prompt …` starts an agent with the default profile', async () => {
+  it('`worktree create <project> --title … --prompt …` starts an agent with the default profile', async () => {
     let assigned: string | null = null
     const f = makeFixture({
       cli: {},

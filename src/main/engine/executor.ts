@@ -1065,7 +1065,9 @@ export class Execution {
       if (money) for (const k of Object.keys(env)) if (ADS_KEY_NAME.test(k)) delete env[k]
       // ORCHESTRATOR.md §1.2: the step's report file, for agents that write files more reliably than they format
       if (principia.reportPath) env[RUN_REPORT_ENV] = principia.reportPath
-      if (mem?.attachment) Object.assign(env, mem.attachment.env)
+      // the MCP attachment's env (codex reads its servers' secrets from here by name, never from argv)
+      const attEnv = (slackMcp ?? mem?.attachment)?.env
+      if (attEnv) Object.assign(env, attEnv)
       // FORUM.md §4.1: PRINCIPIA_FORUM_* and the `forum` CLI on PATH, for any harness
       if (forum) {
         Object.assign(env, forum.env)

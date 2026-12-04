@@ -11,10 +11,16 @@ import { serveStdio } from '../main/memory/server/jsonrpc'
 import { callOnce, callStream } from './client'
 import { loadTools, mcpHandlers } from './mcp'
 import { run } from './run'
+import { socketPathFor } from '../main/commands/socket'
+
+/** The app's data folder: HIVE_USER_DATA (a test or dev instance), else the installed app's. */
+function userDataOf(env: NodeJS.ProcessEnv): string {
+  return path.resolve(env.HIVE_USER_DATA?.trim() || path.join(os.homedir(), 'Library', 'Application Support', 'Hive'))
+}
 
 function founderToken(env: NodeJS.ProcessEnv): string | null {
   // §12.4 pairing writes it; the business phase builds `principia login`. Read only, never inside a session.
-  const userData = env.HIVE_USER_DATA?.trim() || path.join(os.homedir(), 'Library', 'Application Support', 'Hive')
+  const userData = userDataOf(env)
   try {
     const t = fs.readFileSync(path.join(userData, 'cli', 'founder.token'), 'utf8').trim()
     return t || null
@@ -45,6 +51,7 @@ async function main(): Promise<void> {
       return s.done
     },
     founderToken: () => founderToken(env),
+    defaultSocket: () => socketPathFor(userDataOf(env)),
     mcp: async (socket, token) => {
       // stdout is JSON-RPC only from here
       console.log = console.info = console.debug = (...a: unknown[]) => process.stderr.write(a.map(String).join(' ') + '\n')

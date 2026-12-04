@@ -74,6 +74,18 @@ describe('principia CLI', () => {
     expect(await run(['task', 'list'], io(cases[1]![0], {}).io)).toBe(EXIT.unreachable)
   })
 
+  it('outside a session it reaches the app at its default socket with the founder\'s token; inside, only the env\'s', async () => {
+    const t = io({ ok: true, result: [], meta }, {})
+    t.io.defaultSocket = () => '/ud/run/principia.sock'
+    expect(await run(['task', 'list'], t.io)).toBe(EXIT.ok)
+    expect(t.sent[0]).toMatchObject({ socket: '/ud/run/principia.sock', env: { token: 'pct_founder' } })
+    // a session without its socket never falls back to the founder's app socket
+    const inside = io({ ok: true, result: [], meta }, { HIVE_SPAWN_ID: 's_1', PRINCIPIA_TOKEN: 'pct_abc' })
+    inside.io.defaultSocket = () => '/ud/run/principia.sock'
+    expect(await run(['task', 'list'], inside.io)).toBe(EXIT.unreachable)
+    expect(inside.sent).toEqual([])
+  })
+
   it('refuses a session of another major schema (exit 4) and warns on a minor one', async () => {
     const major = io({ ok: true, result: null, meta }, { PRINCIPIA_SOCKET: '/s', PRINCIPIA_SCHEMA: `${COMMAND_SCHEMA.major + 1}.0` })
     expect(await run(['status'], major.io)).toBe(EXIT.version)

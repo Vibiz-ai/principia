@@ -21,6 +21,8 @@ export interface CliIo {
   stream(socket: string, env: CallEnvelope, onReply: (r: CallResult) => void, onLine: (l: unknown) => void): Promise<void>
   /** the founder's paired token, when this terminal is not inside a Principia session (§12.4) */
   founderToken?(): string | null
+  /** the app's own socket (<userData>/run/principia.sock), for a terminal outside every Principia session */
+  defaultSocket?(): string | null
   /** `principia mcp` */
   mcp?(socket: string, token: string | null): Promise<number>
 }
@@ -178,8 +180,9 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
   }
   if (appSchema && appSchema.minor !== COMMAND_SCHEMA.minor) io.err(`principia: warning: CLI commands ${COMMAND_SCHEMA_STRING}, session ${io.env.PRINCIPIA_SCHEMA}; some commands may differ.`)
 
-  const socket = socketOf(io.env)
   const inside = !!io.env.HIVE_SPAWN_ID
+  // a session's env names its socket; the founder's own terminal reaches the app at its default one (§12.4)
+  const socket = socketOf(io.env) ?? (!inside ? (io.defaultSocket?.() ?? null) : null)
   // §12.4: the founder's paired token only outside every Principia session
   const token = io.env.PRINCIPIA_TOKEN?.trim() || (!inside ? (io.founderToken?.() ?? null) : null)
 

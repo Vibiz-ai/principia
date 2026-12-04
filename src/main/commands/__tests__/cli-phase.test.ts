@@ -309,6 +309,14 @@ d('terminals (§13.2 acceptance 6)', () => {
     expect(code(await f.layer.call({ v: 1, command: ['terminal', 'send'], args: { id: 's_agentb', text: 'ls' } }, as(AGENT_A)))).toBe('not_found')
   })
 
+  it('General never types into another business\'s terminal (it uses chat send / agent ask there)', async () => {
+    const host = fakeHost()
+    const f = makeFixture({ cli: host })
+    const r = await f.layer.call({ v: 1, command: ['terminal', 'send'], args: { id: 's_agenta', text: 'rm -rf ~', enter: true } }, as(GENERAL))
+    expect(r.ok).toBe(false)
+    expect(host.written).toEqual([])
+  })
+
   it('pages lines from the end (pure)', () => {
     expect(terminalPage('a\nb\nc\nd\n', 2, undefined)).toEqual({ lines: ['c', 'd'], nextCursor: 'tl_2', totalLines: 4 })
     expect(terminalPage('a\nb\nc\nd\n', 2, 'tl_2')).toEqual({ lines: ['a', 'b'], nextCursor: null, totalLines: 4 })

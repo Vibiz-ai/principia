@@ -34,6 +34,8 @@ import { PERSONAL_COMPANY_ID } from '../../shared/company'
 export interface StreamSink {
   write(line: unknown): void
   onClose(fn: () => void): void
+  /** ends the stream from this side (a slow reader, a revoked token): a last line says why, then the client is let go */
+  close?(reason: string): void
 }
 
 export type Transport =
@@ -158,6 +160,8 @@ interface Resolved {
 export class CommandLayer {
   /** §2 step 6: per token, 30 calls/s burst and 600/min */
   private burst = new KeyedRateLimit(30, 1000)
+  /** when each caller's last rate_limited refusal was audited */
+  private rateAudited = new Map<string, number>()
   private minute = new KeyedRateLimit(600, 60_000)
   private readonly now: () => number
 
@@ -244,6 +248,9 @@ export class CommandLayer {
       return fail(err.code, err.message, meta)
     }
     meta.caller = callerLabel(who.caller)
+    // §8.2: work General starts is depth 0 like the founder's (its token depth 1), so General's own token depth (1) is
+    // not one level more: the chats it routes get the same depth budget as ones the founder starts
+    if (who.caller.kind === 'general') who = { ...who, depth: Math.max(0, who.depth - 1) }
 
     // 3. command + audience
     let spec = this.specOf(env.command)
@@ -322,6 +329,13 @@ export class CommandLayer {
     // burst, never the per-minute cap
     const introspect = spec.path[0] === 'agent-context'
     if (who.token && ((!introspect && !this.burst.take(rateKey)) || !this.minute.take(rateKey))) {
+      // one audit row per caller a second at most: a flood of refused calls never floods the audit
+      const last = this.rateAudited.get(rateKey) ?? 0
+      if (t0 - last >= 1000) {
+        this.rateAudited.set(rateKey, t0)
+        if (this.rateAudited.size > 1000) this.rateAudited.delete(this.rateAudited.keys().next().value as string)
+        this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'error', errorCode: 'rate_limited', t0, companyId: decision.companyId })
+      }
       return fail('rate_limited', 'Too many calls; slow down (30 a second, 600 a minute)', meta)
     }
 
@@ -330,7 +344,10 @@ export class CommandLayer {
     let requestId: string | null = null
     if (spec.risk !== 'read') {
       requestId = env.requestId ?? newRequestId()
-      if (!REQUEST_ID_RE.test(requestId)) return fail('bad_request', 'A request id is 8 to 64 letters, digits, - or _', meta)
+      if (!REQUEST_ID_RE.test(requestId)) {
+        this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'error', errorCode: 'bad_request', t0, companyId: decision.companyId })
+        return fail('bad_request', 'A request id is 8 to 64 letters, digits, - or _', meta)
+      }
       meta.requestId = requestId
       const hash = argsHash(meta.command, req)
       try {
@@ -344,6 +361,7 @@ export class CommandLayer {
         }
       } catch (e) {
         const err = HiveError.from(e)
+        this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'error', errorCode: err.code, t0, requestId, companyId: decision.companyId })
         return fail(err.code, err.message, meta)
       }
     }
