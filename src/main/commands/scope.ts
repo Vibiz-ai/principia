@@ -58,6 +58,9 @@ export function idsOf(req: unknown, idKinds?: Readonly<Record<string, string>>):
       const named = depth === 0 ? idKinds?.[k] : undefined
       if (named && KINDS.has(named)) {
         for (const x of Array.isArray(v) ? v : [v]) if (typeof x === 'string' && x) out.push({ key: k, kind: named as EntityKind, id: x })
+      } else if (named) {
+        // a key the spec names as no entity (`{ id: 'request' }`: a request id, whose r_… is not a run): never resolved
+        continue
       } else if (ID_KEY(k) && !(k === 'id' && inArray)) {
         for (const x of Array.isArray(v) ? v : [v]) {
           if (typeof x !== 'string') continue

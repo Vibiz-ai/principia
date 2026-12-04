@@ -41,13 +41,14 @@ describe('principia CLI', () => {
 
   it('a write gets a request id before it leaves, so a lost answer can be retried safely', async () => {
     const t = io(new Error('connect ENOENT'))
-    expect(await run(['task', 'comment', '--id', 'task_1', '--text', 'hi'], t.io)).toBe(EXIT.unreachable)
-    const id = t.sent[0]!.env.requestId!
+    expect(await run(['task', 'comment', 'task_1', 'hi'], t.io)).toBe(EXIT.unreachable)
+    const id = t.sent.find((x) => (x.env.command as string[])[0] === 'task')!.env.requestId!
     expect(id).toMatch(/^r_/)
     expect(t.err.join('\n')).toContain(`--retry-request ${id}`)
     const again = io({ ok: true, result: null, meta: { ...meta, replayed: true } })
-    await run(['task', 'comment', '--id', 'task_1', '--text', 'hi', '--retry-request', id], again.io)
+    await run(['task', 'comment', 'task_1', 'hi', '--retry-request', id], again.io)
     expect(again.sent[0]!.env.requestId).toBe(id)
+    expect(again.sent[0]!.env.args).toEqual({ id: 'task_1', message: 'hi' })
   })
 
   it('--json prints the whole envelope', async () => {
@@ -123,5 +124,39 @@ describe('principia CLI', () => {
     expect(humanResult({ id: 's_1', lines: ['a', 'b'], nextCursor: null })).toBe('a\nb')
     expect(humanResult({ name: 'principia', version: '1.1', text: '# skill' })).toBe('# skill')
     expect(humanResult([])).toBe('(none)')
+  })
+
+  it('the word help as an argument is the argument, not a help request', async () => {
+    const t = io({ ok: true, result: { sent: true }, meta })
+    expect(await run(['chat', 'send', 's_x', 'help'], t.io)).toBe(EXIT.ok)
+    expect(t.sent[0]!.env).toMatchObject({ command: ['chat', 'send'], args: { id: 's_x', text: 'help' } })
+    const c = io({ ok: true, result: { id: 'task_1' }, meta })
+    await run(['task', 'create', 'help'], c.io)
+    expect(c.sent.find((x) => (x.env.command as string[])[0] === 'task')!.env.args).toMatchObject({ title: 'help' })
+    // help is still asked for with --help, -h, `principia help …` and `principia <noun> help`
+    for (const argv of [['chat', 'send', '--help'], ['help', 'chat', 'send'], ['task', 'help'], ['chat', 'send', 's_x', '-h']]) {
+      const h = io(new Error('offline'), {})
+      expect(await run(argv, h.io), argv.join(' ')).toBe(EXIT.ok)
+      expect(h.sent.filter((x) => (x.env.command as string[])[0] !== 'agent-context')).toEqual([])
+    }
+  })
+
+  it('a channel command\'s switch never takes the next word: its flag types come from agent-context', async () => {
+    const t = io((e) => {
+      if ((e.command as string[])[0] === 'agent-context') return { ok: true, result: { commands: [{ flags: [{ name: 'cloud', type: 'boolean' }, { name: 'initialPrompt', type: 'string' }] }] }, meta }
+      return { ok: true, result: { id: 's_new' }, meta }
+    })
+    expect(await run(['chat', 'start', '--cloud', 'Draft the post', '--business', 'Acme'], t.io)).toBe(EXIT.ok)
+    const sent = t.sent.find((x) => (x.env.command as string[])[0] === 'chat')!.env
+    expect(sent.args).toMatchObject({ cloud: true, prompt: 'Draft the post', companyId: 'Acme' })
+  })
+
+  it('project add takes folders as positionals (a list), and --limit must be a number', async () => {
+    const t = io({ ok: true, result: [], meta })
+    await run(['project', 'add', '/a/one', '/b/two', '--business', 'Acme'], t.io)
+    expect(t.sent.find((x) => (x.env.command as string[])[0] === 'project')!.env.args).toEqual({ paths: ['/a/one', '/b/two'], companyId: 'Acme' })
+    const l = io({ ok: true, result: [], meta })
+    expect(await run(['task', 'list', '--limit', 'abc'], l.io)).toBe(EXIT.usage)
+    expect(l.sent).toEqual([])
   })
 })

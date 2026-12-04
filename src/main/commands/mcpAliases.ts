@@ -6,10 +6,11 @@ import type { Id } from '../../shared/types'
 import { aliasOutcome, MCP_ALIASES } from '../../shared/commands/mcp'
 import type { CommandLayer } from './dispatch'
 
-export async function callHqAlias(layer: CommandLayer, sessionId: Id, tool: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+export async function callHqAlias(layer: CommandLayer, sessionId: Id, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const alias = MCP_ALIASES[tool]
   if (!alias) throw new Error(`Unknown tool: ${tool}`)
-  const r = await layer.call({ v: 1, command: alias.command.split(' '), args: alias.args(args) }, { kind: 'caller', caller: { kind: 'general', sessionId, personId: 'founder' }, ownerId: sessionId })
+  // the broker's signal: an interrupted General chat stops a hq_chat_result wait at once (as Hq.result did)
+  const r = await layer.call({ v: 1, command: alias.command.split(' '), args: alias.args(args) }, { kind: 'caller', caller: { kind: 'general', sessionId, personId: 'founder' }, ownerId: sessionId, ...(signal ? { signal } : {}) })
   const o = aliasOutcome(alias, r)
   if (!o.ok) throw new Error(o.message)
   return (o.value && typeof o.value === 'object' && !Array.isArray(o.value) ? o.value : { value: o.value }) as Record<string, unknown>

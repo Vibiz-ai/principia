@@ -165,7 +165,8 @@ d('General (the hq_* tools are registry commands now)', () => {
     })
     const started = await callHqAlias(f.layer, 's_general', 'hq_start_chat', { company: 'Acme', prompt: 'Write the newsletter', agent: 'Writer' })
     expect(started).toEqual({ session_id: 's_new', company: 'Acme', status: 'working' })
-    expect(calls[0]).toEqual({ tool: 'hq_start_chat', args: { company: 'Acme', prompt: 'Write the newsletter', agent: 'Writer', project: undefined, in_cloud: false } })
+    // the business name was resolved (and scope-checked) by dispatch: Hq gets its id
+    expect(calls[0]).toEqual({ tool: 'hq_start_chat', args: { company: CO_A, prompt: 'Write the newsletter', agent: 'Writer', project: undefined, in_cloud: false } })
     const made = await callHqAlias(f.layer, 's_general', 'hq_create_company', { name: 'Gamma', brief: 'A bakery in Lisbon for tourists' })
     expect(made).toEqual({ created: 'Gamma' })
     const res = await callHqAlias(f.layer, 's_general', 'hq_chat_result', { session_id: 's_agentb' })

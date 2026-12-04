@@ -25,6 +25,9 @@ import { Limits } from './limits'
 import { Tokens, type TokenInfo } from './tokens'
 import { AGENT_MAX_BYTES, bound, cursorAfterBound, decodeCursor, FOUNDER_MAX_BYTES, limitOf, page } from './paging'
 import { UNDO } from './undo'
+import type { FieldKind } from './schemaShape'
+import type { Repo } from '../../shared/types'
+import { PERSONAL_COMPANY_ID } from '../../shared/company'
 
 /** How a call arrived. `caller` = in-process clients that already know who calls (tests, MCP in main, Slack runs). */
 /** A streaming command's line writer (`watch` over the socket); onClose runs when the client goes away. */
@@ -35,7 +38,7 @@ export interface StreamSink {
 
 export type Transport =
   | { kind: 'socket'; token: string | null; peerPid?: number | null; stream?: StreamSink }
-  | { kind: 'caller'; caller: Caller; tokenId?: string | null; depth?: number; ownerId?: string | null; stream?: StreamSink }
+  | { kind: 'caller'; caller: Caller; tokenId?: string | null; depth?: number; ownerId?: string | null; stream?: StreamSink; signal?: AbortSignal }
   | { kind: 'founder-cli' }
 
 export interface CompositeCtx {
@@ -48,6 +51,8 @@ export interface CompositeCtx {
   env: Pick<CallEnvelope, 'limit' | 'cursor' | 'wait'>
   /** a streaming command's writer (socket only) */
   stream?: StreamSink
+  /** aborts when the caller is gone (the socket client closed, the MCP call was canceled): stop waiting */
+  signal?: AbortSignal
 }
 export type Composite = (args: Record<string, unknown>, ctx: CompositeCtx) => Promise<unknown> | unknown
 
@@ -68,6 +73,8 @@ export interface LayerDeps {
   parse(channel: InvokeChannel, raw: unknown): unknown
   /** where this channel's request takes a companyId ([] top level, ['task'] one down), or null */
   takesCompany(channel: InvokeChannel): string[] | null
+  /** the top-level fields of a channel's request (schemaShape topFields); null = not one object, take it as it is */
+  fieldsOf?(channel: InvokeChannel): Map<string, FieldKind> | null
   scopeHost: ScopeHost
   tokens: Tokens
   approvals: Approvals
@@ -89,6 +96,28 @@ export interface LayerDeps {
   /** channels the phone may reach (remote/api.ts PHONE_CHANNELS) */
   phoneChannels?: ReadonlySet<string>
   log?: { warn(m: string, meta?: Record<string, unknown>): void; error?(m: string, meta?: Record<string, unknown>): void }
+}
+
+/** The caller's abort: the transport's own signal, else one that fires when its socket stream closes. */
+function signalOf(who: Resolved): AbortSignal {
+  if (who.signal) return who.signal
+  const ac = new AbortController()
+  who.stream?.onClose(() => ac.abort())
+  return ac.signal
+}
+
+/**
+ * A composite that takes `business` (business ask; the hq_start_chat alias): it is the business, so it goes where
+ * --business goes (companyId) and is resolved and scope-checked the same way. `business ask --business Acme "do it"`
+ * keeps its one positional as the prompt (the composite reads it).
+ */
+export function liftBusiness(spec: CommandSpec, args: unknown): unknown {
+  if (channelOf(spec) || !spec.flags?.some((f) => f.name === 'business')) return args
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return args
+  const a = args as Record<string, unknown>
+  if (typeof a.business !== 'string' || a.companyId !== undefined) return args
+  const { business, ...rest } = a
+  return { ...rest, companyId: business }
 }
 
 /** Moves a top-level companyId to where the request takes it (['task'] -> task.companyId), unless one is there. */
@@ -123,6 +152,7 @@ interface Resolved {
   /** the token id when the token itself is not at hand (an approved call runs under the asker's token) */
   tokenId?: string | null
   stream?: StreamSink
+  signal?: AbortSignal
 }
 
 export class CommandLayer {
@@ -247,7 +277,8 @@ export class CommandLayer {
     let req: unknown
     try {
       // `--business Acme`: a business named by its name is its id from here on (an unknown name is not found)
-      env = { ...env, args: this.businessByName(env.args, who.caller) }
+      // a composite's `business` (business ask, hq_start_chat) is its business: resolved and checked like --business
+      env = { ...env, args: this.businessByName(liftBusiness(spec, env.args), who.caller) }
       // the short form (`task create "title"`) becomes the full request
       if (spec.expand && env.args && typeof env.args === 'object' && !Array.isArray(env.args)) env = { ...env, args: spec.expand(env.args as Record<string, unknown>) }
       // `--business X` lands at the top; a request that takes its business one level down (tasks:create's task) gets it there
@@ -255,7 +286,12 @@ export class CommandLayer {
       // a business caller's own business goes in before validation (some requests require one)
       const own = callerCompany(who.caller)
       const at = channel && own ? this.d.takesCompany(channel) : null
-      const raw = at && own && env.args !== undefined ? fillCompany(env.args, at, own) : at && own && at.length === 0 ? { companyId: own } : env.args
+      let raw = at && own && env.args !== undefined ? fillCompany(env.args, at, own) : at && own && at.length === 0 ? { companyId: own } : env.args
+      if (env.limit !== undefined && (typeof env.limit !== 'number' || !Number.isInteger(env.limit) || env.limit < 1)) throw new HiveError('bad_request', '--limit is a whole number, 1 or more')
+      // flags the command does not take are refused, never dropped (zod would strip them); a lone value fills a list
+      raw = this.checkFlags(spec, channel, raw)
+      // `--project acme-web` (chat start): a project name is its id, among the projects the caller sees
+      raw = await this.projectByName(raw, who.caller)
       req = channel ? this.d.parse(channel, raw === undefined ? undefined : raw) : (raw ?? {})
     } catch (e) {
       const err = HiveError.from(e)
@@ -329,12 +365,14 @@ export class CommandLayer {
     let slot: (() => void) | null = null
     if (spec.startsAgent && who.caller.kind !== 'founder') {
       try {
-        const v = this.d.limits.check(decision.companyId, who.depth, decision.companyId ? (this.d.companyName?.(decision.companyId) ?? undefined) : undefined)
+        // General names the business by a project (worktree create): the limits are that business's (§8.2)
+        const co = decision.companyId ?? (await this.companyOfStart(req, who.caller))
+        const v = this.d.limits.check(co, who.depth, co ? (this.d.companyName?.(co) ?? undefined) : undefined)
         if (v.kind === 'approval') {
           approvalKind = 'money'
           approvalSummary = v.summary
-        } else if (!approvalKind && decision.companyId) {
-          slot = this.d.limits.reserve(decision.companyId)
+        } else if (!approvalKind && co) {
+          slot = this.d.limits.reserve(co)
         }
       } catch (e) {
         const err = HiveError.from(e)
@@ -452,7 +490,8 @@ export class CommandLayer {
         const name = compositeOf(spec)!
         const fn = this.d.composites?.[name]
         if (!fn) throw new HiveError('not_implemented', `${meta.command} is not built yet`)
-        return await fn((x.req ?? {}) as Record<string, unknown>, { caller: who.caller, token: who.token, layer: this, spec, decision, env: { limit: x.env.limit, cursor: x.env.cursor, wait: x.env.wait }, ...(who.stream ? { stream: who.stream } : {}) })
+        const signal = signalOf(who)
+        return await fn((x.req ?? {}) as Record<string, unknown>, { caller: who.caller, token: who.token, layer: this, spec, decision, env: { limit: x.env.limit, cursor: x.env.cursor, wait: x.env.wait }, signal, ...(who.stream ? { stream: who.stream } : {}) })
       })
     } catch (e) {
       const err = HiveError.from(e)
@@ -541,14 +580,100 @@ export class CommandLayer {
     return null
   }
 
+  /**
+   * §11: the top-level args a command takes, from its channel's request (fieldsOf) or a composite's flags. An unknown
+   * key is bad_request naming it (an agent must know its filter was not applied); a string where the request takes a
+   * list is a list of one (`--paths /one/folder`). `companyId` (--business) is always accepted.
+   */
+  private checkFlags(spec: CommandSpec, channel: InvokeChannel | null, raw: unknown): unknown {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
+    const a = raw as Record<string, unknown>
+    let known: Map<string, FieldKind> | null = null
+    if (channel) known = this.d.fieldsOf?.(channel) ?? null
+    else if (spec.flags) known = new Map(spec.flags.map((f) => [f.name, f.type === 'boolean' ? 'boolean' : f.type === 'number' ? 'number' : 'other'] as const))
+    if (!known) return raw
+    const allowed = new Set([...known.keys(), ...(channel ? [] : (spec.positional ?? [])), 'companyId'])
+    const unknown = Object.keys(a).filter((k) => !allowed.has(k))
+    if (unknown.length) {
+      const flag = (k: string): string => `--${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`
+      throw new HiveError('bad_request', `${pathKey(spec.path)} does not take ${unknown.map(flag).join(', ')}. It takes: ${[...known.keys()].map(flag).join(', ') || 'no flags'}`)
+    }
+    let out: Record<string, unknown> | null = null
+    for (const [k, kind] of known) {
+      const v = a[k]
+      if (kind === 'array' && v !== undefined && v !== null && !Array.isArray(v)) (out ??= { ...a })[k] = [v]
+      else if (kind === 'number' && typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim())) (out ??= { ...a })[k] = Number(v)
+      else if (kind === 'boolean' && (v === 'true' || v === 'false')) (out ??= { ...a })[k] = v === 'true'
+    }
+    return out ?? raw
+  }
+
+  /** The projects a caller sees (a business caller: its own business's; General and the founder: all). */
+  private async visibleRepos(caller: Caller): Promise<Repo[]> {
+    let all: Repo[]
+    try {
+      all = (await this.d.invoke('repos:list', {})) as Repo[]
+    } catch {
+      return []
+    }
+    if (!Array.isArray(all)) return []
+    const own = callerCompany(caller)
+    return own ? all.filter((r) => (r.companyId ?? PERSONAL_COMPANY_ID) === own) : all
+  }
+
+  /** A project by name (exact, else one partial match) among the visible ones; not_found / bad_request otherwise. */
+  private async findRepo(q: string, caller: Caller): Promise<Repo> {
+    const repos = await this.visibleRepos(caller)
+    const byId = repos.find((r) => r.id === q)
+    if (byId) return byId
+    const lower = q.toLowerCase()
+    const exact = repos.filter((r) => r.name.toLowerCase() === lower)
+    const hits = exact.length ? exact : repos.filter((r) => r.name.toLowerCase().includes(lower))
+    if (hits.length === 1) return hits[0]!
+    throw new HiveError(hits.length ? 'bad_request' : 'not_found', hits.length ? `"${q}" matches ${hits.map((r) => r.name).join(', ')}: name one` : `No project called "${q}"`)
+  }
+
+  /** A channel request's repoId that is a name (`--project acme-web`) becomes the project's id. */
+  private async projectByName(raw: unknown, caller: Caller): Promise<unknown> {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
+    const a = raw as Record<string, unknown>
+    const v = a.repoId
+    if (typeof v !== 'string' || !v.trim() || /^repo_[A-Za-z0-9_-]+$/.test(v)) return raw
+    const repo = await this.findRepo(v.trim(), caller)
+    return { ...a, repoId: repo.id }
+  }
+
+  /** The business a start lands in when the request names it only by a project or a repo (General's calls). */
+  private async companyOfStart(req: unknown, caller: Caller): Promise<string | null> {
+    if (!req || typeof req !== 'object' || Array.isArray(req)) return null
+    const a = req as Record<string, unknown>
+    if (typeof a.companyId === 'string') return a.companyId
+    if (typeof a.repoId === 'string') return this.d.scopeHost.companyOf('repo', a.repoId) ?? null
+    if (typeof a.project === 'string') {
+      try {
+        const r = await this.findRepo(a.project, caller)
+        return r.companyId ?? PERSONAL_COMPANY_ID
+      } catch {
+        return null
+      }
+    }
+    return null
+  }
+
   private businessByName(args: unknown, caller: Caller): unknown {
     if (!args || typeof args !== 'object' || Array.isArray(args)) return args
     const a = args as Record<string, unknown>
     const v = a.companyId
-    if (typeof v !== 'string' || !v || /^co_[A-Za-z0-9_-]+$/.test(v) || !this.d.companyIdOf) return args
+    const own = callerCompany(caller)
+    if (typeof v !== 'string' || !v) return args
+    if (/^co_[A-Za-z0-9_-]+$/.test(v) || !this.d.companyIdOf) {
+      // a business caller naming any business but its own reads as not found, on every command (scope `any` too)
+      if (own && v !== own) throw new HiveError('not_found', 'Not found')
+      return args
+    }
     const id = this.d.companyIdOf(v)
-    // a business caller learns nothing about other businesses' names (§4)
-    if (!id) throw new HiveError('not_found', callerCompany(caller) ? 'Not found' : `No business called "${v}"`)
+    // a business caller learns nothing about other businesses' names or ids (§4): another business is like none
+    if (!id || (own && id !== own)) throw new HiveError('not_found', own ? 'Not found' : `No business called "${v}"`)
     return { ...a, companyId: id }
   }
 
@@ -560,7 +685,7 @@ export class CommandLayer {
   }
 
   private async resolve(t: Transport, env: CallEnvelope): Promise<Resolved> {
-    if (t.kind === 'caller') return { caller: t.caller, token: null, depth: t.depth ?? (t.caller.kind === 'founder' ? 0 : 1), ownerId: t.ownerId ?? ownerIdsOf(t.caller)[0] ?? null, ...(t.stream ? { stream: t.stream } : {}) }
+    if (t.kind === 'caller') return { caller: t.caller, token: null, depth: t.depth ?? (t.caller.kind === 'founder' ? 0 : 1), ownerId: t.ownerId ?? ownerIdsOf(t.caller)[0] ?? null, ...(t.stream ? { stream: t.stream } : {}), ...(t.signal ? { signal: t.signal } : {}) }
     if (t.kind === 'founder-cli') return { caller: { kind: 'founder', via: 'cli', personId: 'founder' }, token: null, depth: 0, ownerId: null }
     const tok = t.token ?? env.token ?? null
     if (!tok) throw new HiveError('token_expired', 'No Principia token. Run this inside a Principia session (PRINCIPIA_TOKEN), or pair this terminal.')

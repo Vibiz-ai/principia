@@ -49,7 +49,9 @@ export async function startCommandSocket(o: { path: string; handle: Handle; peer
   } catch {
     /* none left over */
   }
-  const server = net.createServer((sock) => {
+  // allowHalfOpen: a client that writes its request and end()s (`printf … | nc -U`) still gets its reply; the server
+  // ends its side once every request read before the end has been answered (a stream's lines included)
+  const server = net.createServer({ allowHalfOpen: true }, (sock) => {
     // the peer, once per connection (undefined: the check is unavailable)
     let peerPid: number | null | undefined
     if (o.peerCred) {
@@ -125,6 +127,11 @@ export async function startCommandSocket(o: { path: string; handle: Handle; peer
           }
         })
       }
+    })
+    sock.on('end', () => {
+      void chain.then(() => {
+        if (!sock.destroyed) sock.end()
+      })
     })
     sock.on('error', () => sock.destroy())
   })

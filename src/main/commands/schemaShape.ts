@@ -38,3 +38,30 @@ export function companyPath(schema: z.ZodType | undefined): string[] | null {
 export function schemaTakesCompany(schema: z.ZodType | undefined): boolean {
   return companyPath(schema) !== null
 }
+
+/** The kind of a request's top-level field: an array (a lone value is wrapped), a boolean, a number, or anything else. */
+export type FieldKind = 'array' | 'boolean' | 'number' | 'other'
+
+function kindOf(field: unknown): FieldKind {
+  let s = field as Shapeish
+  for (let i = 0; i < 6 && s; i++) {
+    const t = s.def?.type
+    if (t === 'array') return 'array'
+    if (t === 'boolean') return 'boolean'
+    if (t === 'number' || t === 'int') return 'number'
+    if (t !== 'optional' && t !== 'nullable' && t !== 'default' && t !== 'pipe' && t !== 'prefault' && t !== 'readonly') return 'other'
+    s = (s.def?.innerType ?? s.def?.in) as Shapeish
+  }
+  return 'other'
+}
+
+/**
+ * The top-level fields of a channel's request (the object, or the object of `{…} | undefined`), with their kinds; null
+ * when the request is not one object (a union of ops) or the schema is unknown. Dispatch uses it to refuse flags a
+ * command does not take (zod would strip them silently) and to read `--paths /one/folder` as a list of one.
+ */
+export function topFields(schema: z.ZodType | undefined): Map<string, FieldKind> | null {
+  const shape = objectShape(schema)
+  if (!shape) return null
+  return new Map(Object.entries(shape).map(([k, v]) => [k, kindOf(v)]))
+}

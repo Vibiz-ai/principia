@@ -26,6 +26,40 @@ export interface CliIo {
 }
 
 const HELP_FLAGS = new Set(['--help', '-h', 'help'])
+/** Flags that ask for help anywhere (before `--`); the bare word `help` only where it cannot be an argument. */
+const HELP_SWITCHES = new Set(['--help', '-h'])
+const ENVELOPE = new Set(['json', 'request-id', 'retry-request', 'limit', 'cursor', 'yes', 'wait', 'business', 'approval-timeout', 'args'])
+
+/**
+ * Does this argv ask for help? `--help` / `-h` (before `--`), `principia help …`, or a trailing `help` after words that
+ * are not a whole command (`principia task help`). Never `principia chat send s_x help`: there `help` is the text.
+ */
+export function helpOf(argv: readonly string[]): { help: boolean; args: string[] } {
+  const args = [...argv]
+  if (args[0] === 'help') return { help: true, args: args.slice(1) }
+  const dd = args.indexOf('--')
+  const head = dd >= 0 ? args.slice(0, dd) : args
+  if (head.some((a) => HELP_SWITCHES.has(a))) return { help: true, args: args.filter((a, i) => !(HELP_SWITCHES.has(a) && (dd < 0 || i < dd))) }
+  if (args.length > 1 && args[args.length - 1] === 'help') {
+    const before = args.slice(0, -1).filter((a) => !a.startsWith('-'))
+    if (!matchArgv(before)) return { help: true, args: args.slice(0, -1) }
+  }
+  return { help: false, args }
+}
+
+/** Is there a `--flag word` whose meaning depends on the flag's type (a switch never takes the word)? */
+function ambiguousFlags(spec: CommandSpec, args: readonly string[]): boolean {
+  if (spec.flags) return false
+  for (let i = 0; i < args.length - 1; i++) {
+    const a = args[i]!
+    if (a === '--') return false
+    if (!a.startsWith('--') || a.includes('=')) continue
+    const name = a.slice(2)
+    if (ENVELOPE.has(name) || name.startsWith('no-')) continue
+    if (!args[i + 1]!.startsWith('--')) return true
+  }
+  return false
+}
 const newRequestId = (): string => `r_${randomBytes(9).toString('base64url')}`
 
 /** How long to wait for an answer: longer for commands that wait on purpose. */
@@ -158,7 +192,13 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
     return io.mcp(socket, token)
   }
 
-  const wantsHelp = args.some((a) => HELP_FLAGS.has(a))
+  const h = helpOf(args)
+  const wantsHelp = h.help
+  if (wantsHelp) args.splice(0, args.length, ...h.args)
+  if (wantsHelp && !args.length) {
+    io.out(topHelp())
+    return EXIT.ok
+  }
   const words = args.filter((a) => !a.startsWith('-'))
   const m = matchArgv(words)
   if (wantsHelp || !m) {
@@ -196,9 +236,21 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
     }
   }
 
+  // a channel command's flag types come from Principia (its request schema): a switch never swallows the next word
+  let flagTypes: Map<string, string> | undefined
+  if (socket && m && ambiguousFlags(m.spec, args)) {
+    try {
+      const r = await io.call(socket, { v: 1, schema: COMMAND_SCHEMA_STRING, command: ['agent-context'], args: { command: pathKey(m.spec.path) }, ...(token ? { token } : {}) }, 10_000)
+      const c = r.ok && !r.status ? ((r.result as { commands?: { flags: { name: string; type: string }[] }[] }).commands ?? [])[0] : undefined
+      if (c) flagTypes = new Map(c.flags.map((f) => [f.name, f.type]))
+    } catch {
+      /* the call itself will say Principia is not reachable */
+    }
+  }
+
   let parsed
   try {
-    parsed = parseArgv(args)
+    parsed = parseArgv(args, flagTypes ? { flagTypes } : {})
   } catch (e) {
     if (e instanceof ArgvError) {
       io.err(`principia: ${e.message}${e.hint ? `\n${e.hint}` : ''}`)

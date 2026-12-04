@@ -53,18 +53,15 @@ export async function loadTools(call: Call, token: string | null): Promise<{ too
     if (c.stream) continue
     const name = mcpToolName(c.path)
     if (byName.has(name)) continue
-    const schema = { ...(c.inputSchema ?? { type: 'object' }) } as Record<string, unknown>
-    if (schema.type !== 'object') {
-      // a request that is not one object (a union): pass it whole as `args`
-      tools.push({ name, description: describe(c), inputSchema: { type: 'object', properties: { args: schema }, additionalProperties: false }, annotations: { readOnlyHint: c.risk === 'read' } })
-      byName.set(name, { path: c.path, alias: '__args' })
-      continue
-    }
+    const whole = (c.inputSchema ?? { type: 'object' }) as Record<string, unknown>
+    const one = objectBranch(whole)
+    const schema = one ? { ...one } : { type: 'object', properties: { args: whole } }
     const props = { ...((schema.properties as Record<string, unknown>) ?? {}) }
-    if (c.paged) Object.assign(props, { limit: { type: 'integer', minimum: 1, maximum: 500 }, cursor: { type: 'string' } })
+    if (c.paged) Object.assign(props, { limit: { type: 'integer', minimum: 1, maximum: 500, description: 'How many rows (default 50)' }, cursor: { type: 'string', description: 'The nextCursor of the previous page' } })
     if (c.risk !== 'read') props.request_id = { type: 'string', pattern: '^[A-Za-z0-9_-]{8,64}$', description: 'Send the same id to retry safely' }
-    tools.push({ name, description: describe(c), inputSchema: { ...schema, properties: props }, annotations: { readOnlyHint: c.risk === 'read' } })
-    byName.set(name, { path: c.path })
+    tools.push({ name, description: describe(c), inputSchema: { ...schema, properties: props, ...(one ? {} : { additionalProperties: false }) }, annotations: { readOnlyHint: c.risk === 'read' } })
+    // a request that is not one object (a union of ops): it goes whole as `args`, the envelope fields beside it
+    byName.set(name, one ? { path: c.path } : { path: c.path, alias: '__args' })
   }
   const have = new Set(ctx.commands.map((c) => c.command))
   for (const [name, a] of Object.entries(MCP_ALIASES)) {
@@ -73,6 +70,21 @@ export async function loadTools(call: Call, token: string | null): Promise<{ too
     byName.set(name, { path: a.command.split(' '), alias: name })
   }
   return { tools, byName, caller: ctx.caller.id }
+}
+
+/**
+ * The one object a request is: the schema itself, or the object branch of `{…} | null` (an optional request, every list
+ * with an optional filter); null for a real union of several objects (memory vault ops).
+ */
+export function objectBranch(schema: Record<string, unknown>): Record<string, unknown> | null {
+  if (schema.type === 'object') return schema
+  for (const k of ['anyOf', 'oneOf']) {
+    const alts = schema[k]
+    if (!Array.isArray(alts)) continue
+    const real = alts.filter((a) => a && typeof a === 'object' && (a as Record<string, unknown>).type !== 'null') as Record<string, unknown>[]
+    if (real.length === 1 && real[0]!.type === 'object') return real[0]!
+  }
+  return null
 }
 
 function describe(c: CtxCommand): string {
@@ -87,19 +99,17 @@ function text(v: unknown): string {
 export async function callTool(call: Call, token: string | null, entry: { path: string[]; alias?: string }, raw: unknown): Promise<ToolResult> {
   const a = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {}
   const alias = entry.alias && entry.alias !== '__args' ? MCP_ALIASES[entry.alias] : undefined
-  let args: unknown = alias ? alias.args(a) : entry.alias === '__args' ? a.args : a
   const env: CallEnvelope = { v: 1, schema: COMMAND_SCHEMA_STRING, command: entry.path, ...(token ? { token } : {}) }
-  if (!alias && args && typeof args === 'object' && !Array.isArray(args)) {
-    const o = args as Record<string, unknown>
-    if (typeof o.limit === 'number') env.limit = o.limit
-    if (typeof o.cursor === 'string') env.cursor = o.cursor
-    if (typeof o.request_id === 'string') env.requestId = o.request_id
-    delete o.limit
-    delete o.cursor
-    delete o.request_id
-    args = o
+  // the envelope's own fields: lifted off the tool's arguments (beside `args` for a union request)
+  if (!alias) {
+    if (typeof a.limit === 'number') env.limit = a.limit
+    if (typeof a.cursor === 'string') env.cursor = a.cursor
+    if (typeof a.request_id === 'string') env.requestId = a.request_id
+    delete a.limit
+    delete a.cursor
+    delete a.request_id
   }
-  env.args = args
+  env.args = alias ? alias.args(a) : entry.alias === '__args' ? a.args : a
   let r: CallResult
   try {
     r = await call(env, MCP_CALL_MS)

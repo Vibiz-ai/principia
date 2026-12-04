@@ -2,7 +2,7 @@
 import { cmd, LIST } from '../define'
 
 export const TASK = [
-  cmd('task list', 'tasks:list', 'A', 'B', 'R', 'Tasks on a business\'s board', { list: LIST, general: true }),
+  cmd('task list', 'tasks:list', 'A', 'B', 'R', 'Tasks on a business\'s board', { list: LIST, general: true, examples: ['principia task list --status in_progress --agent "Content writer" --business Acme'] }),
   cmd('task show', 'tasks:get', 'A', 'B', 'R', 'One task with its comments and work', { positional: ['id'], general: true }),
   cmd('task create', 'tasks:create', 'A', 'B', 'W', 'File a task on a business\'s board', {
     general: true,
@@ -33,7 +33,7 @@ export const TASK = [
     examples: ['principia task create "Fix the footer" --brief "It overlaps on mobile" --business Acme']
   }),
   cmd('task update', 'tasks:update', 'A', 'B', 'W', 'Change a task', { undo: 'task update' }),
-  cmd('task comment', 'tasks:comment', 'A', 'B', 'W', 'Comment on a task'),
+  cmd('task comment', 'tasks:comment', 'A', 'B', 'W', 'Comment on a task', { positional: ['id', 'message'], examples: ['principia task comment task_… "Shipped in #42"'] }),
   cmd('task brief', 'tasks:brief', 'A', 'B', 'W', 'Edit a task\'s brief'),
   cmd('task assign', 'tasks:assign', 'A', 'B', 'W', 'Give a task to an agent'),
   cmd('task start', 'tasks:start', 'A', 'B', 'W', 'Start work on a task', { startsAgent: true }),

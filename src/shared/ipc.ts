@@ -9,7 +9,7 @@ import { CHAT_CHANNELS, CHAT_EVENTS, type ChatEventMap, type ChatInvokeMap } fro
 import { REMOTE_CHANNELS, REMOTE_EVENTS, type RemoteEventMap, type RemoteInvokeMap } from './remote'
 import { BROWSER_CHANNELS, BROWSER_EVENTS, type BrowserEventMap, type BrowserInvokeMap } from './browser'
 import { UPDATES_CHANNELS, UPDATES_EVENTS, type UpdatesEventMap, type UpdatesInvokeMap } from './updates'
-import type { GithubTaskPreview, BoardSettings, CompanyAgent, CompanyAgentSaveInput, CompanyCreateInput, CompanyLogo, CompanyOverview, CompanyPauseResult, LogoCandidate, LogoPick, CompanyPassport, CompanyPassportInput, CompanyTask, CompanyTaskInput, CompanyUpdateInput, Department, DepartmentPresetKey, DepartmentSaveInput, PassportExport, TaskActivity, TaskDetail } from './company'
+import type { GithubTaskPreview, BoardSettings, CompanyAgent, CompanyAgentSaveInput, CompanyCreateInput, CompanyLogo, CompanyOverview, CompanyPauseResult, LogoCandidate, LogoPick, CompanyPassport, CompanyPassportInput, CompanyTask, CompanyTaskInput, CompanyUpdateInput, Department, DepartmentPresetKey, DepartmentSaveInput, PassportExport, TaskActivity, TaskDetail, TaskStatus } from './company'
 /**
  * Typed IPC contract between main and renderer. The ONLY bridge is `window.hive` (src/preload).
  * Channel naming: invoke `<domain>:<verb>`, fire-and-forget send `<domain>:<verb>`, events `evt:<name>`.
@@ -189,7 +189,7 @@ export interface InvokeMap extends PlansInvokeMap, ChatInvokeMap, RemoteInvokeMa
   /** "Import into Passport": a ChatGPT / Claude export, a folder, a website or text → Inbox proposals; null when the picker is cancelled */
   'company:passportImport': [PassportImportRequest, PassportImportResult | null]
   'tasks:previewGithub': [{url: string}, GithubTaskPreview]
-  'tasks:list': [{companyId?: string} | V, CompanyTask[]]
+  'tasks:list': [{companyId?: string; status?: TaskStatus | TaskStatus[]; agent?: string} | V, CompanyTask[]]
   'tasks:create': [{task: CompanyTaskInput}, CompanyTask]
   'tasks:update': [{id: string; patch: Partial<CompanyTaskInput>}, CompanyTask]
   'tasks:get': [{id: string}, TaskDetail]

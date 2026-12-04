@@ -13,7 +13,7 @@ import { Limits } from '../limits'
 import { Requests } from '../requests'
 import { dbScopeHost } from '../scope'
 import { Tokens } from '../tokens'
-import { companyPath } from '../schemaShape'
+import { companyPath, topFields } from '../schemaShape'
 import type { CliHost } from '../composite/cli'
 
 export let nativeOk = true
@@ -116,6 +116,7 @@ export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; peerStatu
     },
     parse,
     takesCompany: (ch) => companyPath(REQUEST_SCHEMAS[ch] as never),
+    fieldsOf: (ch) => topFields(REQUEST_SCHEMAS[ch] as never),
     scopeHost: dbScopeHost(db),
     tokens,
     approvals,

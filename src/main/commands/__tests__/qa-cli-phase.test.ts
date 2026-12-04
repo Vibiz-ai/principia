@@ -30,7 +30,7 @@ describe('§3.3: the founder token never works from inside a Principia session',
   // 2nd..6th answered as founder/cli with every business (exit 0); after `sleep 3` it was refused again. underAnyOwner()
   // reads the reaper's 2 s ps snapshot and, unlike belongsTo(), never takes a fresh one when the pid is not in it, so
   // a process started after the last snapshot is "under no owner" and gets the founder's scope.
-  it.fails('a process started after the last ps snapshot, inside a session, is refused the founder token', async () => {
+  it('a process started after the last ps snapshot, inside a session, is refused the founder token', async () => {
     const UD = '/tmp/ud'
     const ps = (rows: Partial<ProcRow>[]): ProcRow[] => rows.map((r) => ({ pid: 0, ppid: 1, pgid: 0, etimeMs: 1000, command: 'x', env: null, ...r }) as ProcRow)
     const rows = ps([
@@ -57,7 +57,7 @@ d('§6: request show finds the request ids the CLI mints', () => {
   // `principia request show r_IAPJHG1XwzqK` -> not_found (exit 1); General the same with r_ik6pS0XrggEv. A custom id
   // (`--request-id qacustom12345`) is found. The CLI mints `r_<base64url>`, and scope.ts reads `r_…` as a run id
   // (prefix r = run), which resolves to no run, so the call is not_found before the composite runs.
-  it.fails('an agent reads the outcome of its own CLI-minted request id', async () => {
+  it('an agent reads the outcome of its own CLI-minted request id', async () => {
     const f = makeFixture({ handlers: { 'tasks:create': (q) => ({ id: 'task_new', ...(q as { task: object }).task }) } })
     const rid = 'r_IAPJHG1XwzqK'
     const w = await f.layer.call({ v: 1, command: ['task', 'create'], args: { task: taskInput('x') }, requestId: rid }, as(AGENT_A))
@@ -80,7 +80,7 @@ d('§4: another business\'s name never reads differently from one that does not 
   // Acme --json` -> ok; `principia watch --business Acme --json` -> ok with result.companyId "co_ff00ea13a0611bf2bcf1"
   // (Acme's id). Every scope-`any` command (status, version, skills, agent-context, watch) resolves --business against
   // all businesses and then skips the scope check, so an agent learns which other businesses exist, and their ids.
-  it.fails('`version --business <other business>` from an agent answers like an unknown name', async () => {
+  it('`version --business <other business>` from an agent answers like an unknown name', async () => {
     const f = makeFixture()
     const other = await f.layer.call({ v: 1, command: ['version'], args: { companyId: 'Acme' } }, as(AGENT_B))
     const none = await f.layer.call({ v: 1, command: ['version'], args: { companyId: 'Nope' } }, as(AGENT_B))
@@ -93,7 +93,7 @@ describe('argv: a boolean flag never swallows the next word', () => {
   // live: `principia terminal send s_1rdi1ptsxb --enter 'echo MARKER_ONE' --json` -> ok, `sent: 1`: only Return was
   // typed, the text was lost (args.enter = 'echo MARKER_ONE', args.text unset). parseArgv takes the next word as the
   // value of any flag but --json/--yes/--no-*, without looking at the spec's flag types.
-  it.fails('`terminal send <id> --enter <text>` types the text and presses Return', () => {
+  it('`terminal send <id> --enter <text>` types the text and presses Return', () => {
     const p = parseArgv(['terminal', 'send', 's_x', '--enter', 'echo hi'])
     expect(p.envelope.args).toMatchObject({ id: 's_x', text: 'echo hi', enter: true })
   })
@@ -103,7 +103,7 @@ d('§11: the registry\'s own examples run', () => {
   // live: as General, `principia project add --paths /…/repos/qa-site --business Acme` -> bad_request "repos:add: paths:
   // Invalid input: expected array, received string" (exit 2); it only worked as --paths '["/…/qa-site"]'. That line is
   // the command's own example (`principia project add --help`). `project add <path>` (§11) is refused: no positionals.
-  it.fails('`project add --paths <one folder> --business Acme` adds the folder', async () => {
+  it('`project add --paths <one folder> --business Acme` adds the folder', async () => {
     const f = makeFixture({ handlers: { 'repos:add': (q) => [{ id: 'repo_1', ...(q as object) }] } })
     const p = parseArgv(['project', 'add', '--paths', '/Users/me/code/site', '--business', 'Acme'])
     const r = await f.layer.call(p.envelope, as(GENERAL))
@@ -116,11 +116,32 @@ d('flags the command does not take are never dropped silently', () => {
   // live: as the Acme agent, `principia task list --status done --limit 3` -> exit 0 with three `todo` tasks: --status
   // (in §11's `task list [--status] [--agent]`) is not a flag of the command and tasks:list's schema strips unknown keys,
   // so an agent that asked for done tasks is told about todo ones and cannot tell.
-  it.fails('`task list --status done` lists only done tasks, or refuses the flag', async () => {
-    const f = makeFixture({ handlers: { 'tasks:list': () => [{ id: 'task_1', companyId: CO_A, status: 'todo' }, { id: 'task_2', companyId: CO_A, status: 'done' }] } })
+  it('`task list --status done` lists only done tasks, or refuses the flag', async () => {
+    const rows = [{ id: 'task_1', companyId: CO_A, status: 'todo' }, { id: 'task_2', companyId: CO_A, status: 'done' }]
+    // the handler filters (handlers/company.ts); the fake does what it does with the request it gets
+    const f = makeFixture({ handlers: { 'tasks:list': (q) => rows.filter((t) => !(q as { status?: string })?.status || t.status === (q as { status: string }).status) } })
     const r = await f.layer.call({ v: 1, command: ['task', 'list'], args: { status: 'done' } }, as(AGENT_A))
     if (r.ok) expect(((r as { result?: unknown }).result as { status: string }[]).every((t) => t.status === 'done')).toBe(true)
     else expect(r.error.code).toBe('bad_request')
+    expect(f.calls.find((c) => c.channel === 'tasks:list')?.req).toMatchObject({ status: 'done', companyId: CO_A })
+  })
+
+  it('a flag the command does not take is bad_request naming it', async () => {
+    const f = makeFixture()
+    const r = await f.layer.call({ v: 1, command: ['task', 'list'], args: { bogusFilter: 'x' } }, as(AGENT_A))
+    expect(r).toMatchObject({ ok: false, error: { code: 'bad_request' } })
+    expect((r as { error: { message: string } }).error.message).toContain('--bogus-filter')
+    expect(f.calls.some((c) => c.channel === 'tasks:list')).toBe(false)
+    // a composite's flags too
+    const w = await f.layer.call({ v: 1, command: ['wait'], args: { for: 'done', chatId: 's_x', nope: 1 } }, as(GENERAL))
+    expect(w).toMatchObject({ ok: false, error: { code: 'bad_request' } })
+  })
+
+  it('`--limit abc` is refused, not ignored', async () => {
+    expect(() => parseArgv(['task', 'list', '--limit', 'abc'])).toThrow(/limit/)
+    const f = makeFixture()
+    const r = await f.layer.call({ v: 1, command: ['task', 'list'], args: {}, limit: Number.NaN }, as(AGENT_A))
+    expect(r).toMatchObject({ ok: false, error: { code: 'bad_request' } })
   })
 })
 
@@ -130,7 +151,7 @@ d('§10: principia mcp pages every list', () => {
   // request_id, because their zod request is optional (anyOf object|null). tools/call principia_task_list {"limit": 3}
   // returned 50 rows and a nextCursor that no argument can send back: an MCP agent never sees past the first 50.
   // (src/cli/mcp.test.ts passes only because its fake requestSchema makes tasks:list a plain object.)
-  it.fails('principia_task_list takes limit and cursor with the real tasks:list schema', async () => {
+  it('principia_task_list takes limit and cursor with the real tasks:list schema', async () => {
     const real = (ch: string): Record<string, unknown> | null => {
       const s = (REQUEST_SCHEMAS as Record<string, z.ZodType>)[ch]
       if (!s) return null
@@ -154,7 +175,7 @@ d('§11: a General command that fails leaves nothing half done', () => {
   // prof_rgd95m9obj` (the Shell profile) -> bad_request "Choose Claude, Codex, Cursor, or Gemini to work on this task"
   // (exit 2), and task AC-123 "QA dark mode" stayed on Acme's board in todo. Each retry with a new request id files one
   // more task.
-  it.fails('a failed worktree create leaves no open task behind', async () => {
+  it('a failed worktree create leaves no open task behind', async () => {
     const created = new Set<string>()
     const f = makeFixture({
       cli: {},
@@ -185,7 +206,7 @@ d('§3.3: the socket answers a client that half-closes after its request', () =>
   // live: `(printf '<envelope>\n') | nc -U $PRINCIPIA_SOCKET` from inside a session printed nothing; the same envelope
   // with stdin held open (`; sleep 3`) got its answer. The server is created without allowHalfOpen, so the client's
   // end() closes the server side before the (peer-checked, async) reply is written.
-  it.fails('a request followed by end() still gets its one reply line', async () => {
+  it('a request followed by end() still gets its one reply line', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phalf-'))
     const sock = path.join(dir, 'p.sock')
     const s = await startCommandSocket({

@@ -450,7 +450,7 @@ export function wireAuthoring(h: Hive, opts: { mainDir: string; reaper: ProcessR
       // layer like `principia business headlines|ask|setup` and `chat result`; before the layer is up, as before
       call: (tool, args, signal, sessionId) => {
         const layer = commandLayer()
-        return layer ? callHqAlias(layer, sessionId, tool, args) : hq.call(tool, args, signal)
+        return layer ? callHqAlias(layer, sessionId, tool, args, signal) : hq.call(tool, args, signal)
       }
     },
     // connections_list: the caller's own company (session, else its run), never the line's

@@ -30,7 +30,7 @@ import { Requests } from './requests'
 import { dbScopeHost } from './scope'
 import { socketPathFor, startCommandSocket, type CommandSocket } from './socket'
 import { Tokens } from './tokens'
-import { companyPath } from './schemaShape'
+import { companyPath, topFields, type FieldKind } from './schemaShape'
 import { z as zod } from 'zod'
 import { onEmit } from '../ipc'
 import { CLI_BIN_ENV, writeCliLauncher } from './cliBin'
@@ -225,6 +225,7 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
   if (peerStatus === 'unavailable') log.warn('commands: socket peer check unavailable (native/peercred not built); tokens still work')
 
   const takes = new Map<string, string[] | null>()
+  const fields = new Map<string, Map<string, FieldKind> | null>()
   const layer = new CommandLayer({
     db,
     invoke: (channel, req) => invokeLocal(channel, req as never),
@@ -232,6 +233,10 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
     takesCompany: (channel: InvokeChannel) => {
       if (!takes.has(channel)) takes.set(channel, companyPath(REQUEST_SCHEMAS[channel] as unknown as z.ZodType))
       return takes.get(channel) ?? null
+    },
+    fieldsOf: (channel: InvokeChannel) => {
+      if (!fields.has(channel)) fields.set(channel, topFields(REQUEST_SCHEMAS[channel] as unknown as z.ZodType))
+      return fields.get(channel) ?? null
     },
     scopeHost: dbScopeHost(db),
     tokens,

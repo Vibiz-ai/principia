@@ -1,10 +1,15 @@
 /** CLI-FIRST.md §11 project (repos:*, profiles:*), worktree (worktrees:*) and terminal (processes:*). */
-import { cmd, LIST } from '../define'
+import { cmd, LIST, sessionStart } from '../define'
 
 export const PROJECT = [
   cmd('project list', 'repos:list', 'A', 'B', 'R', 'Projects (repositories)', { list: LIST }),
   cmd('project siblings', 'repos:siblings', 'A', 'B', 'R', 'Folders next to a project'),
-  cmd('project add', 'repos:add', 'A', 'G', 'W', 'Add project folders (to a business with --business)', { examples: ['principia project add --paths /Users/me/code/site --business Acme'] }),
+  cmd('project add', 'repos:add', 'A', 'G', 'W', 'Add project folders (to a business with --business)', {
+    positional: ['paths'],
+    variadic: true,
+    examples: ['principia project add /Users/me/code/site --business Acme', 'principia project add --paths /Users/me/code/site --business Acme'],
+    notes: ['A GitHub repository not on this Mac: principia project clone <owner/repo>']
+  }),
   cmd('project clone', '@project.clone', 'A', 'G', 'W', 'Clone a GitHub repository and add it as a project', {
     positional: ['url'],
     flags: [
@@ -62,7 +67,12 @@ export const WORKTREE = [
 
 export const TERMINAL = [
   cmd('terminal list', 'sessions:list', 'A', 'B', 'R', 'Terminals and chats', { list: LIST }),
-  cmd('terminal create', 'sessions:create', 'A', 'B', 'W', 'Open a terminal (a shell, or an agent CLI) in a business', { general: true, startsAgent: true }),
+  cmd('terminal create', 'sessions:create', 'A', 'B', 'W', 'Open a terminal (a shell, or an agent CLI) in a business', {
+    general: true,
+    startsAgent: true,
+    expand: sessionStart,
+    examples: ['principia terminal create --business Acme --project acme-web --profile-id prof_…']
+  }),
   cmd('terminal read', '@terminal.read', 'A', 'M', 'R', 'The last lines a terminal printed (--limit lines, --cursor for older)', {
     positional: ['id'],
     generalAny: true,

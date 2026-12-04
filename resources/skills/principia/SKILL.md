@@ -64,7 +64,7 @@ Agent commands of this version, by noun (the founder's own commands are not list
 ### chat
 
 - `principia chat list`: Chats and terminals
-- `principia chat start`: Start a chat (or a terminal) in a business
+- `principia chat start <prompt>`: Start a chat (or a terminal) in a business
 - `principia chat show <id>`: A chat's transcript
 - `principia chat result <id> [--wait-s <v>]`: How a chat is doing (working, needs_you, done) and its latest answer
 - `principia chat send <id> <text>`: Send a message to a chat
@@ -86,7 +86,7 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia task show <id>`: One task with its comments and work
 - `principia task create <title>`: File a task on a business's board
 - `principia task update`: Change a task
-- `principia task comment`: Comment on a task
+- `principia task comment <id> <message>`: Comment on a task
 - `principia task brief`: Edit a task's brief
 - `principia task assign`: Give a task to an agent
 - `principia task start`: Start work on a task
@@ -108,7 +108,7 @@ Agent commands of this version, by noun (the founder's own commands are not list
 
 - `principia project list`: Projects (repositories)
 - `principia project siblings`: Folders next to a project
-- `principia project add`: Add project folders (to a business with --business)
+- `principia project add <paths>`: Add project folders (to a business with --business)
 - `principia project clone <url> [--into <v>]`: Clone a GitHub repository and add it as a project
 - `principia project profile list`: Agent profiles
 

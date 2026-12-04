@@ -4,6 +4,7 @@ import { assignRepoSchema, companyAgentSaveSchema, companyCreateSchema, companyR
  * handler runs; failures answer `bad_request` with per-field errors. `satisfies` keeps this map exhaustive.
  */
 import { z } from 'zod'
+import { TASK_STATUSES } from '../shared/company'
 import { EMBLEM_VARIANTS } from '../shared/chatCompany'
 import { CLOUD_REQUEST_SCHEMAS } from './cloud/schemas'
 import { PLANS_REQUEST_SCHEMAS } from './company/plansSchemas'
@@ -623,7 +624,8 @@ export const REQUEST_SCHEMAS = {
     .refine((q)=>q.kind!=='text'||!!q.text?.trim(),'Paste some text to import').refine((q)=>q.kind!=='url'||/^https?:\/\//i.test(q.source??''),'Enter the website address (https://…)'),
   'company:importOpenPassport': z.object({source: z.string().min(1).max(4096), mode: z.enum(['new','merge']), companyId: id.optional(), repoIds: z.array(id).max(500).optional()}).strict().refine((q)=>q.mode==='new'||!!q.companyId,'Choose the company to merge into'),
   'tasks:previewGithub': z.object({url:z.string().url().max(4000)}),
-  'tasks:list': optObj({companyId: id.optional()}),
+  /** CLI-FIRST.md §11 `task list [--status] [--agent]`: optional filters (a status, several, or an agent's id or name) */
+  'tasks:list': optObj({companyId: id.optional(), status: z.union([z.enum(TASK_STATUSES), z.array(z.enum(TASK_STATUSES)).max(8)]).optional(), agent: z.string().trim().min(1).max(200).optional()}),
   'tasks:create': z.object({task:taskInputSchema.omit(TASK_SYSTEM_FIELDS)}),
   'tasks:update': z.object({id,patch:taskPatchSchema.omit(TASK_SYSTEM_FIELDS)}),
   'tasks:get': z.object({id}),

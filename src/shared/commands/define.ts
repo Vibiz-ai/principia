@@ -31,3 +31,23 @@ export function cmd<T extends InvokeChannel | `@${string}`>(path: string, target
     ...extra
   }
 }
+
+/** The terminal size a session starts at when the caller does not say (a chat ignores it). */
+export const DEFAULT_COLS = 120
+export const DEFAULT_ROWS = 40
+
+/**
+ * `chat start <prompt> [--project name|repo_…] [--cloud]` and `terminal create`: the short form of sessions:create.
+ * The prompt is its initialPrompt, --project its repoId (a name is resolved to the id by dispatch), --cloud its
+ * location; the terminal size defaults. Pure; a full request passes through.
+ */
+export function sessionStart(a: Record<string, unknown>): Record<string, unknown> {
+  const { prompt, project, cloud, ...rest } = a
+  const out: Record<string, unknown> = { ...rest }
+  if (typeof prompt === 'string' && out.initialPrompt === undefined) out.initialPrompt = prompt
+  if (typeof project === 'string' && out.repoId === undefined) out.repoId = project
+  if (cloud === true && out.location === undefined) out.location = 'cloud'
+  if (out.cols === undefined) out.cols = DEFAULT_COLS
+  if (out.rows === undefined) out.rows = DEFAULT_ROWS
+  return out
+}

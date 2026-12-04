@@ -41,7 +41,19 @@ function value(raw: string): unknown {
 
 const ENVELOPE_FLAGS = new Set(['json', 'request-id', 'retry-request', 'limit', 'cursor', 'yes', 'wait', 'business', 'approval-timeout'])
 
-export function parseArgv(argv: readonly string[]): ParsedArgv {
+/** Flag types the caller knows beyond the spec's own (a channel command's, from agent-context): camelCase name -> type. */
+export type FlagTypes = ReadonlyMap<string, string>
+
+/** Is `--name` a switch (takes no value) for this command: the spec's flags, the given types, or --json/--yes/--no-*. */
+function isSwitch(spec: CommandSpec, name: string, types?: FlagTypes): boolean {
+  if (name === 'json' || name === 'yes' || name.startsWith('no-')) return true
+  const key = camel(name)
+  const f = spec.flags?.find((x) => x.name === key)
+  if (f) return f.type === 'boolean'
+  return types?.get(key) === 'boolean'
+}
+
+export function parseArgv(argv: readonly string[], o: { flagTypes?: FlagTypes } = {}): ParsedArgv {
   const words: string[] = []
   let i = 0
   while (i < argv.length && !argv[i]!.startsWith('-')) words.push(argv[i++]!)
@@ -67,13 +79,12 @@ export function parseArgv(argv: readonly string[]): ParsedArgv {
     const eq = a.indexOf('=')
     const name = eq > 0 ? a.slice(2, eq) : a.slice(2)
     let raw: string | undefined = eq > 0 ? a.slice(eq + 1) : undefined
-    const boolean = name === 'json' || name === 'yes' || name.startsWith('no-')
-    if (raw === undefined && !boolean) {
-      const next = argv[i + 1]
-      if (next !== undefined && !next.startsWith('--')) {
-        raw = next
-        i++
-      }
+    // a switch never takes the next word (`--enter 'echo hi'` types the text), except an explicit true / false
+    const boolean = isSwitch(m.spec, name, o.flagTypes)
+    const next = argv[i + 1]
+    if (raw === undefined && next !== undefined && !next.startsWith('--') && (!boolean || next === 'true' || next === 'false')) {
+      raw = next
+      i++
     }
     if (name === 'args') {
       if (raw === undefined) throw new ArgvError('--args needs a JSON object')
@@ -95,16 +106,27 @@ export function parseArgv(argv: readonly string[]): ParsedArgv {
     else put(args, camel(name), raw === undefined ? true : value(raw))
   }
   const names = m.spec.positional ?? []
-  if (positionals.length > names.length) {
-    if (!names.length) throw new ArgvError(`${m.spec.path.join(' ')} takes no positional arguments`, 'Use --name value flags or --args JSON')
-    // the last positional takes the rest (free text: "agent ask ag_1 write the post")
-    const head = positionals.slice(0, names.length - 1)
-    const tail = positionals.slice(names.length - 1).join(' ')
-    positionals.splice(0, positionals.length, ...head, tail)
+  if (positionals.length > names.length && !names.length) throw new ArgvError(`${m.spec.path.join(' ')} takes no positional arguments`, 'Use --name value flags or --args JSON')
+  if (m.spec.variadic && names.length) {
+    // the last positional is a list: every remaining word is one item
+    const last = names[names.length - 1]!
+    names.slice(0, -1).forEach((n, k) => {
+      if (positionals[k] !== undefined && !(n in args)) args[n] = positionals[k]
+    })
+    const rest = positionals.slice(names.length - 1)
+    if (rest.length && !(last in args)) args[last] = rest
+  } else {
+    if (positionals.length > names.length) {
+      // the last positional takes the rest (free text: "agent ask ag_1 write the post")
+      const head = positionals.slice(0, names.length - 1)
+      const tail = positionals.slice(names.length - 1).join(' ')
+      positionals.splice(0, positionals.length, ...head, tail)
+    }
+    names.forEach((n, k) => {
+      if (positionals[k] !== undefined && !(n in args)) args[n] = positionals[k]
+    })
   }
-  names.forEach((n, k) => {
-    if (positionals[k] !== undefined && !(n in args)) args[n] = positionals[k]
-  })
+  if (env.limit !== undefined && (typeof env.limit !== 'string' || !/^\d+$/.test(env.limit) || Number(env.limit) < 1)) throw new ArgvError('--limit is a whole number, 1 or more')
   const str = (k: string): string | undefined => (typeof env[k] === 'string' ? (env[k] as string) : env[k] === undefined ? undefined : String(env[k]))
   const requestId = str('retry-request') ?? str('request-id')
   const envelope: CallEnvelope = {

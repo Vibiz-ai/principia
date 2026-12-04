@@ -136,7 +136,21 @@ const TASK_FINAL = new Set(['in_review', 'done', 'canceled'])
 
 export function makeCliComposites(host: CliHost): Record<string, Composite> {
   const now = host.now ?? Date.now
-  const sleep = host.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const nap = host.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  /** a poll's pause, cut short when the caller goes away */
+  const sleep = (ms: number, signal?: AbortSignal): Promise<void> => {
+    if (!signal) return nap(ms)
+    if (signal.aborted) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      const done = (): void => {
+        signal.removeEventListener('abort', done)
+        resolve()
+      }
+      signal.addEventListener('abort', done, { once: true })
+      void nap(ms).then(done)
+    })
+  }
+  const gone = (signal?: AbortSignal): HiveError => new HiveError('canceled', signal?.reason instanceof Error ? signal.reason.message : 'The caller went away; stopped waiting')
   const invoke = (ctx: CompositeCtx, channel: string, req: unknown): Promise<unknown> => ctx.layer.d.invoke(channel as never, req)
 
   const hq = (): NonNullable<CliHost['hq']> => {
@@ -211,18 +225,16 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
       if (!vis || !Array.isArray(o.companies)) return o
       return { ...o, companies: (o.companies as { id?: string }[]).filter((c) => typeof c.id === 'string' && vis.has(c.id)) }
     },
-    'business.ask': async (args) => {
-      const ac = new AbortController()
+    'business.ask': async (args, ctx) => {
       // `--business Acme "do this"`: the one positional is the prompt
       const named = str(args.companyId)
       const prompt = str(args.prompt) ?? (named ? str(args.business) : undefined)
       const company = named ?? str(args.business)
       if (!company || !prompt) throw new HiveError('bad_request', 'Name the business and say what to do: principia business ask <business> <prompt>')
-      return await hq().call('hq_start_chat', { company, prompt, agent: args.agent, project: args.project, in_cloud: args.cloud === true }, ac.signal)
+      return await hq().call('hq_start_chat', { company, prompt, agent: args.agent, project: args.project, in_cloud: args.cloud === true }, ctx.signal ?? new AbortController().signal)
     },
-    'business.setup': async (args) => {
-      const ac = new AbortController()
-      return await hq().call('hq_create_company', { name: args.name, brief: args.brief, website: args.website }, ac.signal)
+    'business.setup': async (args, ctx) => {
+      return await hq().call('hq_create_company', { name: args.name, brief: args.brief, website: args.website }, ctx.signal ?? new AbortController().signal)
     },
 
     // ---------- chats ----------
@@ -235,7 +247,9 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
       const deadline = now() + wait * 1000
       let c = host.chat(id)
       while (c && BUSY.includes(c.turn) && now() < deadline) {
-        await sleep(1000)
+        if (ctx.signal?.aborted) throw gone(ctx.signal)
+        await sleep(1000, ctx.signal)
+        if (ctx.signal?.aborted) throw gone(ctx.signal)
         c = host.chat(id)
       }
       if (!c) return { sessionId: id, title: s.title, companyId: s.companyId ?? null, status: s.status === 'running' ? 'working' : 'done', answer: null, note: 'This session is a terminal: read it with terminal read.' }
@@ -279,7 +293,10 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
       let last = await waitState(ctx, f, args)
       while (!last.met) {
         if (now() >= deadline) throw new HiveError('wait_timeout', `Still waiting after ${timeoutS}s: ${JSON.stringify(last.state)}`)
-        await sleep(Math.min(500, Math.max(0, deadline - now())))
+        // the client is gone (the CLI died, the MCP call was canceled): no poller outlives its caller
+        if (ctx.signal?.aborted) throw gone(ctx.signal)
+        await sleep(Math.min(500, Math.max(0, deadline - now())), ctx.signal)
+        if (ctx.signal?.aborted) throw gone(ctx.signal)
         last = await waitState(ctx, f, args)
       }
       return { for: f, met: true, ...last.state }
@@ -349,8 +366,30 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
           dependencyIds: []
         }
       })) as CompanyTask
-      const work = (await invoke(ctx, 'taskWork:start', { id: task.id, ...(str(args.profileId) ? { profileId: str(args.profileId) } : {}) })) as { task: CompanyTask; queued: boolean; message: string }
-      return { task: { id: work.task.id, identifier: work.task.identifier, title: work.task.title, status: work.task.status, companyId }, project: { id: repo.id, name: repo.name }, queued: work.queued, message: work.message }
+      let work: { task: CompanyTask & { runId?: string | null }; queued: boolean; message: string }
+      try {
+        work = (await invoke(ctx, 'taskWork:start', { id: task.id, ...(str(args.profileId) ? { profileId: str(args.profileId) } : {}) })) as typeof work
+      } catch (e) {
+        // nothing half done: the task this call filed is canceled, so a retry never leaves a second one open
+        try {
+          await invoke(ctx, 'tasks:update', { id: task.id, patch: { status: 'canceled' } })
+        } catch {
+          /* the start error is the one to report */
+        }
+        throw e
+      }
+      const t = work.task
+      // the ids the next commands take (worktree diff / pr, chat result, wait), so General never has to look them up
+      return {
+        task: { id: t.id, identifier: t.identifier, title: t.title, status: t.status, companyId },
+        project: { id: repo.id, name: repo.name },
+        worktree: t.work ? { id: t.work.worktreeId ?? null, path: t.work.worktreePath, branch: t.work.branch } : null,
+        sessionId: t.agentSessionId ?? null,
+        runId: t.runId ?? null,
+        queued: work.queued,
+        message: work.message,
+        next: t.agentSessionId ? `principia wait --for idle --chat-id ${t.agentSessionId}` : `principia wait --for done --task-id ${t.id}`
+      }
     },
     'worktree.diff': async (args, ctx) => {
       const id = need(args.id, 'id')

@@ -360,7 +360,12 @@ export class Reaper implements ProcessReaper {
   }
   /** Is `pid` inside any live owner's tree (or tagged with this userData)? */
   async underAnyOwner(pid: number): Promise<boolean> {
-    const rows = await this.rows()
+    let rows = await this.rows()
+    // a process started after the snapshot is in no tree of it: never read that as "under no owner", take a fresh one
+    if (!rows.some((r) => r.pid === pid)) {
+      this.snap = null
+      rows = await this.rows()
+    }
     const rootPids = [...this.owners.values()].map((o) => o.rootPid)
     const known = [...this.owners.keys()].flatMap((id) => this.knownOf(id))
     return collectTree(rows, { spawnIds: 'any', userData: this.userData, rootPids, known, selfPid: this.selfPid }).some((r) => r.pid === pid)

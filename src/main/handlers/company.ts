@@ -150,7 +150,14 @@ export function registerCompanyHandlers(h: Hive): void {
   handle('company:previewImport',({json})=>c.previewImport(json))
   handle('company:import',({json,repoIds})=>{const p=c.importPassport(json,repoIds);changed('company');reposChanged();return p})
   handle('tasks:previewGithub', async ({url})=>{ const preview=await previewGithubIssue(url,baseChildEnv());return {...preview,title:h.vault.redact(preview.title),description:h.vault.redact(preview.description)} })
-  handle('tasks:list',q=>c.listTasks(q?.companyId))
+  handle('tasks:list',q=>{
+    const all=c.listTasks(q?.companyId)
+    const st=q?.status===undefined?null:new Set(Array.isArray(q.status)?q.status:[q.status])
+    const who=q?.agent?.toLowerCase()
+    // --agent: an agent's id, or its name (case-insensitive)
+    const named=who?new Set(d.listAgents({companyId:q?.companyId,includeArchived:true}).filter(a=>a.id===q!.agent||a.name.toLowerCase()===who).map(a=>a.id)):null
+    return all.filter(t=>(!st||st.has(t.status))&&(!named||(!!t.agentId&&named.has(t.agentId))||t.assigneeProfileId===q!.agent))
+  })
   handle('tasks:create',({task})=>{const t=createTaskGuarded(h,task);changed('tasks');return t})
   handle('tasks:update',({id,patch})=>{noBoardFields(patch);if(!boardOff())d.assertTaskPatch(c.task(id),patch);const t=c.updateTask(id,patch);changed('tasks');return t})
   handle('tasks:get',({id})=>c.detail(id))

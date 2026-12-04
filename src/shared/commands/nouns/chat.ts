@@ -1,9 +1,16 @@
 /** CLI-FIRST.md §11 chat (sessions:* for chats, chat:*, history:*). */
-import { cmd, LIST } from '../define'
+import { cmd, LIST, sessionStart } from '../define'
 
 export const CHAT = [
   cmd('chat list', 'sessions:list', 'A', 'B', 'R', 'Chats and terminals', { list: LIST, general: true }),
-  cmd('chat start', 'sessions:create', 'A', 'B', 'W', 'Start a chat (or a terminal) in a business', { general: true, startsAgent: true }),
+  cmd('chat start', 'sessions:create', 'A', 'B', 'W', 'Start a chat (or a terminal) in a business', {
+    general: true,
+    startsAgent: true,
+    positional: ['prompt'],
+    expand: sessionStart,
+    examples: ['principia chat start "Fix the footer on mobile" --project acme-web --business Acme', 'principia chat start "Draft the launch post" --business Acme --cloud'],
+    notes: ['--project is a project name or id (repo_…). An agent\'s own chat: principia business ask <business> <prompt> --agent <name>.']
+  }),
   cmd('chat show', 'chat:snapshot', 'A', 'M', 'R', 'A chat\'s transcript', { positional: ['id'], generalAny: true }),
   cmd('chat result', '@chat.result', 'A', 'M', 'R', 'How a chat is doing (working, needs_you, done) and its latest answer', {
     positional: ['id'],
