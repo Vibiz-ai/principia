@@ -915,6 +915,60 @@ Acceptance:
 11. The packaged app (`npm run dist`, unsigned) contains `Contents/Resources/bin/principia` and it runs `principia
     --help`.
 
+#### 13.2.1 CLI as built (where reality differs, and why)
+
+- **Composites, not NEW channels.** `worktree create|diff|pr show|pr create`, `terminal read|send`, `wait`, `watch`,
+  `chat result`, `search tasks`, `project clone`, `version`, `skills list|get` are composites in
+  `src/main/commands/composite/cli.ts` over existing channels and a small `CliHost` (wired in `commands/wire.ts`). No
+  new IPC channel was needed, so the window and the CLI still share one handler per action. `terminal create` is a
+  second spec on `sessions:create`.
+- **General's commands.** `business list --overview` became `business headlines` (the old `hq_overview`); `hq_start_chat`
+  is `business ask <business> <prompt>` and `hq_create_company` is `business setup <name> --brief`. `business create`
+  stays the founder's empty business. General may read, send to, interrupt, stop, wait on and read the result of any
+  chat (`generalAny` on the spec skips the `mine` ownership check for General only). `project add` and `project
+  clone` (a folder, or a GitHub clone then `repos:add`) are General commands; `worktree create --from <issue|PR URL>`
+  files a task from the GitHub item in the project's business and starts its work (an agent in its own worktree).
+- **`--business` takes a name** (or an id). Dispatch resolves it before validation; an unknown name is `not_found`. A
+  request that takes its business one level down (`tasks:create`'s `task.companyId`) gets it there.
+- **Short forms.** `task create "<title>" --brief …` (a spec `expand()` builds the full request, source `manual`); a
+  `--flag '{…}'` value that is JSON is parsed as an object; `search chats|forum|slack|memory <query>` take the query
+  as a positional.
+- **`wait` flags** are `--for done|needs-you|idle|approval` with `--chat-id`, `--task-id`, `--run-id`, `--agent-id` or
+  `--approval`, `--timeout <s>` (max 600). Timeout is `wait_timeout` (exit 7), a no is `approval_denied` (exit 8), an
+  expired card `approval_expired` (exit 8).
+- **Acceptance 3 answers `not_found` (exit 1), not exit 5.** Another business's id (or name) must never be
+  distinguishable from one that does not exist (§4 scope rule, foundation tests); exit 5 stays for commands the caller
+  may never run (`keys set` from an agent, keys/memory from General).
+- **Acceptance 4 used `task work remove`**: `workflow remove` is founder-only (audience H), so an agent gets exit 5,
+  not a card. Any irreversible command an agent may run shows the same card/wait/deny path.
+- **`watch`** streams over the socket: the call's reply first, then one JSON line per event the window gets
+  (`ipc.onEmit`), filtered by `eventCompany`/`eventVisible`; the server unsubscribes when the client goes. Events with
+  no business (`data:changed`) reach the founder and General only, so a business agent sees `session:updated`,
+  `ask:updated`, `agent:updated`, … of its own business. A stream is not an MCP tool.
+- **Schema is 1.1** (added commands; minor). `CloudRuntime.schemaVersion` is reported by the cloud runtime; comparing it
+  on the Mac is left for the Runtime phase.
+- **PATH**: the launcher is `<userData>/run/bin/principia` (this build's binary with `ELECTRON_RUN_AS_NODE=1` running
+  `out/main/principia-cli.js`, socket defaulted, never a token). The token tagger adds `PRINCIPIA_BIN`, and
+  `withCliOnPath` puts it first on PATH in sessions and engine steps (a PATH override cannot go through the tagger).
+  The packaged app ships `Contents/Resources/bin/principia` (`build/bin/principia` via `extraResources`).
+- **agent-context** lists each command's `usage` and `flags`; `--noun`, `--command` narrow it and `--schemas` adds the
+  JSON Schema of the request (zod `toJSONSchema`). `principia mcp` reads it a noun at a time to stay under the 256 KiB
+  agent cap; `agent-context` therefore skips the per-second burst limit (never the per-minute one).
+- **MCP.** `principia mcp` lists `principia_<noun>_<verb>` for every command the caller may run, plus the old names as
+  aliases (`hq_overview|start_chat|chat_result|create_company`, `principia_repos`, `hive_repos_list`,
+  `connections_list`, `hive_workflow_list`). Inside the app the hive server's `hq_*` tools now run through dispatch as
+  General (`callHqAlias`), so local and cloud chats (hostedMcp) share one copy. The other hive tool families (task_*,
+  forum_*, slack_*, browser_*, workflow writes) are still served by the hive server through the broker; generating them
+  from the registry is open.
+- **Founder token**: the CLI outside every session reads `<userData>/cli/founder.token` if present; `principia login`
+  (pairing, §12.4) is not built yet.
+- **QA run** (built app, temp `HIVE_USER_DATA`, two shell sessions): `which principia` was the launcher; agent-context
+  for an agent and for General; `task create` + `--retry-request` replayed with one task; `request show` done; another
+  business by id and by name exit 1; `keys set` exit 5; `task work remove` exit 3 with the card on the Mac; `wait`
+  exit 7, then after Deny exit 8; General filed a task in another business by name, read headlines, listed chats and
+  searched; `principia mcp` listed 178 tools and a `tools/call` worked; `watch` streamed `data:changed` to General; no
+  `pct_` in the session's `ps -ww` argv. Not run: the packaged `npm run dist` (acceptance 11).
+
 ### 13.3 Runtime
 
 Work: backups (`src/main/db/backup.ts`, better-sqlite3 `db.backup()`, hourly when changed + before migrations/restores,
