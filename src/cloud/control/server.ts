@@ -38,6 +38,7 @@ import { createSync, decodeCursor } from './sync'
 import { usageSummary } from './usage'
 import { createWrappedDek, openVault } from './vault'
 import { relayPush, type PushSender } from './push'
+import { createShares, SHARE_BODY_BYTES } from './shares'
 
 export interface ControlAppOptions {
   config: ControlConfig
@@ -63,7 +64,7 @@ export interface ControlAppOptions {
 type Policy = 'open' | 'device' | 'any' | 'pair' | 'session'
 const SESSION_OK: CloudRouteName[] = ['me', 'logout', 'workspace', 'workspacePatch', 'companies', 'companyPatch', 'passportProposals', 'passportDecide', 'runs', 'run', 'runLog', 'runCancel', 'asks', 'askAnswer', 'events', 'usage', 'summary']
 export function routePolicy(name: CloudRouteName): Policy {
-  if (name === 'health' || name === 'pairComplete' || name === 'consoleLogin' || name === 'connectorCallback' || name === 'hookIngress' || name === 'hookIngressSecret') return 'open'
+  if (name === 'health' || name === 'pairComplete' || name === 'consoleLogin' || name === 'connectorCallback' || name === 'hookIngress' || name === 'hookIngressSecret' || name === 'shareOpen') return 'open'
   if (name === 'pairStart') return 'pair'
   if (name === 'logout') return 'session'
   return SESSION_OK.includes(name) ? 'any' : 'device'
@@ -183,6 +184,7 @@ export function createControlApp(o: ControlAppOptions): ControlApp {
   phone = createPhoneApi({ ctx, chats: phoneChats, repos, touched, tools })
   const phoneApi = phone
   const limiter = new PairLimiter(now)
+  const shares = createShares(db, config.dataDir, now)
   const timers: NodeJS.Timeout[] = []
   const streams = new Set<ServerResponse>()
 
@@ -315,7 +317,7 @@ export function createControlApp(o: ControlAppOptions): ControlApp {
       actor = actorOf(principal, actor)
     }
     const isSession = principal?.kind === 'session'
-    const body = async () => readJson(req, name === 'companyPut' ? CLOUD_LIMITS.bundleBodyBytes : CLOUD_LIMITS.jsonBodyBytes)
+    const body = async () => readJson(req, name === 'companyPut' ? CLOUD_LIMITS.bundleBodyBytes : name === 'shareCreate' ? SHARE_BODY_BYTES : CLOUD_LIMITS.jsonBodyBytes)
     const ok = (v: unknown, status = 200) => send(res, status, v)
     const q = url.searchParams
 
@@ -323,6 +325,20 @@ export function createControlApp(o: ControlAppOptions): ControlApp {
       case 'health': return ok({ ok: true, api: CLOUD_API_VERSION, workspaceId: ctx.workspaceId })
       // a Mac device only (routePolicy 'device'; a phone's token is refused above): one notification, nothing stored
       case 'pushSend': return ok(await relayPush(o.push ?? null, await body()))
+      // CLI-FIRST.md §12.5: shared artifacts (a Mac device creates, lists and removes; anyone with the link reads)
+      case 'shareCreate': {
+        const created = shares.create(await body(), config.publicUrl)
+        ctx.audit(actor, 'share.create', created.companyId, created.id, { name: created.name, bytes: created.bytes, expiresAt: created.expiresAt })
+        // raw: the link must not be redacted (it is the answer)
+        return send(res, 201, created, { raw: true })
+      }
+      case 'shares': return ok(shares.list(q.get('companyId')))
+      case 'shareDelete': {
+        const out = shares.remove(params.id!)
+        ctx.audit(actor, 'share.delete', null, params.id!, {})
+        return ok(out)
+      }
+      case 'shareOpen': return shares.open(params.token!, res, method === 'HEAD')
       case 'pairStart': {
         const out = mintPairingCode(ctx)
         ctx.audit(actor, 'pair.start', null, null, {})

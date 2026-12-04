@@ -740,7 +740,12 @@ export const CLOUD_ROUTES = {
   chatDelete: 'DELETE /v1/chats/:id',
   chatTranscript: 'GET /v1/chats/:id/transcript',
   // CLI-FIRST.md §5 / §13.4: the push relay for approval cards (the cloud holds the APNs key; only a title and an ask id go)
-  pushSend: 'POST /v1/push'
+  pushSend: 'POST /v1/push',
+  // CLI-FIRST.md §12.5: `artifact share`, a private expiring link to one file (the Mac uploads it; anyone with the link reads it)
+  shareCreate: 'POST /v1/shares',
+  shares: 'GET /v1/shares',
+  shareDelete: 'DELETE /v1/shares/:id',
+  shareOpen: 'GET /s/:token'
 } as const
 export type CloudRouteName = keyof typeof CLOUD_ROUTES
 
@@ -794,6 +799,8 @@ export function parseConnectLink(text: string): { url: string; code: string } | 
 /** Limits every implementation enforces (tests assert them). */
 export const CLOUD_LIMITS = {
   jsonBodyBytes: 1_000_000,
+  /** CLI-FIRST.md §12.5: one shared file (the JSON body carries it as base64, a third bigger) */
+  shareFileBytes: 25 * 1024 * 1024,
   /** company create with a passport bundle */
   bundleBodyBytes: 20_000_000,
   credentialBytes: 64 * 1024,
@@ -912,3 +919,38 @@ export const PUSH_ASK_ID_RE = /^ask_[A-Za-z0-9_-]{1,64}$/
 export const PUSH_APPROVAL_CATEGORY = 'PRINCIPIA_APPROVAL'
 /** the category of a card approved only on its full content: Deny only (a tap opens Needs you) */
 export const PUSH_REVIEW_CATEGORY = 'PRINCIPIA_REVIEW'
+
+// ---------- CLI-FIRST.md §12.5: shared artifacts ----------
+
+/** Default and longest life of a share link. */
+export const SHARE_DEFAULT_S = 7 * 24 * 3600
+export const SHARE_MAX_S = 30 * 24 * 3600
+export const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{32,64}$/
+
+/** POST /v1/shares (a Mac device): one file, as base64. */
+export interface ShareCreateRequest {
+  /** the Mac's business id (kept so the Mac lists and removes a business's shares) */
+  companyId: string
+  /** the Mac's artifact id */
+  artifactId: string
+  name: string
+  mime: string
+  dataBase64: string
+  /** seconds, 60 .. SHARE_MAX_S (default SHARE_DEFAULT_S) */
+  expiresInS?: number
+}
+export interface ShareView {
+  id: string
+  companyId: string
+  artifactId: string
+  name: string
+  mime: string
+  bytes: number
+  createdAt: string
+  expiresAt: string
+  views: number
+}
+/** The link is in the answer to the create only: the cloud keeps its hash. */
+export interface ShareCreated extends ShareView {
+  url: string
+}

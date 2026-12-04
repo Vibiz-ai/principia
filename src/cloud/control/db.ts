@@ -129,7 +129,14 @@ const MIGRATIONS: string[] = [
   `CREATE TABLE phone_chats (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, repo TEXT, branch TEXT, mode TEXT NOT NULL, created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL, last_line TEXT, started INTEGER NOT NULL DEFAULT 0
-  );`
+  );`,
+  // 5: CLI-FIRST.md §12.5: shared artifacts (shares.ts; the file under <dataDir>/shares, the link's hash only)
+  `CREATE TABLE shares (
+    id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, company_id TEXT NOT NULL, artifact_id TEXT NOT NULL,
+    name TEXT NOT NULL, mime TEXT NOT NULL, bytes INTEGER NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+    views INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX shares_expires ON shares(expires_at);`
 ]
 
 export interface ControlDb {

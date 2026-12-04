@@ -15,7 +15,7 @@ describe('cloud contract', () => {
     for (const name of Object.keys(CLOUD_ROUTES) as CloudRouteName[]) {
       const [method, path] = CLOUD_ROUTES[name].split(' ')
       expect(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).toContain(method)
-      expect(path!.startsWith('/v1/') || path!.startsWith('/hooks/') || path!.startsWith('/oauth/') || path!.startsWith('/console/')).toBe(true)
+      expect(path!.startsWith('/v1/') || path!.startsWith('/hooks/') || path!.startsWith('/oauth/') || path!.startsWith('/console/') || path!.startsWith('/s/')).toBe(true)
     }
   })
 
