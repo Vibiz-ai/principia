@@ -355,12 +355,17 @@ d('the founder\'s own terminal (§12.4)', () => {
     expect(list.items.map((d) => d.label).sort()).toEqual(['first terminal', 'second'])
     // an agent never sees or reaches these
     expect(refusal(byPath('app cli-devices list')!, AGENT_A)).toBeTruthy()
-    // revoke the first from the second; logout the second
-    expect(code(await g.layer.call({ v: 1, command: ['app', 'cli-devices', 'revoke'], args: { id: first.id }, requestId: 'req_revoke_001' }, { kind: 'socket', token: second.token }))).toBe('ok')
+    // revoke the first from the second (§3.3: a write from a paired terminal, confirmed on the Mac); logout the second
+    const confirmed = async (args: Record<string, unknown>, requestId: string): Promise<CallResult> => {
+      const w = await g.layer.call({ v: 1, command: ['app', 'cli-devices', 'revoke'], args, requestId, wait: 0 }, { kind: 'socket', token: second.token })
+      expect(code(w)).toBe('waiting_for_you')
+      return (await g.approvals.decide((w as { approval: { id: string } }).approval.id, 'approve', 'ui')).outcome!
+    }
+    expect(code(await confirmed({ id: first.id }, 'req_revoke_001'))).toBe('ok')
     expect(code(await g.layer.call({ v: 1, command: ['business', 'list'] }, { kind: 'socket', token: first.token }))).toBe('token_expired')
     // a session token is not a paired terminal: revoke refuses it
     const sess = g.tokens.mintForOwner('s_agenta')
-    expect(code(await g.layer.call({ v: 1, command: ['app', 'cli-devices', 'revoke'], args: { id: sess.id }, requestId: 'req_revoke_002' }, { kind: 'socket', token: second.token }))).toBe('not_found')
+    expect(code(await confirmed({ id: sess.id }, 'req_revoke_002'))).toBe('not_found')
     expect(code(await g.layer.call({ v: 1, command: ['logout'], requestId: 'req_logout_0001' }, { kind: 'socket', token: second.token }))).toBe('ok')
     expect(code(await g.layer.call({ v: 1, command: ['business', 'list'] }, { kind: 'socket', token: second.token }))).toBe('token_expired')
   })

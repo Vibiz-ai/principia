@@ -20,12 +20,13 @@ import { checkScope, fillCompany, filterMine, filterVisible, onlyOwnBusiness, ow
 import { guardAgentArgs } from './guards'
 import { argsHash, Requests } from './requests'
 import { Audit, auditArgs, type AuditOutcome, type UndoSpec } from './audit'
-import { Approvals, clampTimeout, FULL_CONTENT_KINDS, type ApprovalRow } from './approvals'
+import { Approvals, clampTimeout, FULL_DETAIL_KINDS, FULL_ARGS_MAX, type ApprovalRow } from './approvals'
 import { Limits } from './limits'
 import { Tokens, type TokenInfo } from './tokens'
 import { AGENT_MAX_BYTES, bound, cursorAfterBound, decodeCursor, FOUNDER_MAX_BYTES, limitOf, page } from './paging'
 import { UNDO } from './undo'
-import { needsPresence, TERMINAL_CONFIRM_S } from '../../shared/commands/presence'
+import { needsPresence, TERMINAL_CONFIRM_S, TERMINAL_TRUST_COMMAND, TERMINAL_TRUST_MAX_MIN, trustSkipsCard } from '../../shared/commands/presence'
+import { formatCommand } from '../../shared/commands/argv'
 import type { People } from './people'
 import type { FieldKind } from './schemaShape'
 import type { Repo } from '../../shared/types'
@@ -74,6 +75,10 @@ export interface CompositeCtx {
   raw?: RawSink
   /** what the transport's token is bound to (Bound) */
   bound?: Bound
+  /** the caller's token id, also when an approved call runs without the token at hand (§3.3 terminal trust) */
+  tokenId?: string | null
+  /** set when this run is the one the founder approved on a card */
+  approvalId?: string | null
 }
 export type Composite = (args: Record<string, unknown>, ctx: CompositeCtx) => Promise<unknown> | unknown
 
@@ -110,7 +115,7 @@ export interface LayerDeps {
   peerStatus?: () => 'ok' | 'unavailable'
   /** the business's display name for cards */
   companyName?(id: string): string | null
-  /** a business by its name (exact, case-insensitive) or id; null = none or several */
+  /** a business by its id, name (any case) or a unique part of its name; null = none; throws when several match */
   companyIdOf?(nameOrId: string): string | null
   redact?(s: string): string
   now?(): number
@@ -220,6 +225,13 @@ export function statusOnly(r: CallResult): CallResult {
   if (!r.ok || !('result' in r)) return r
   return { ...r, result: null, meta: { ...r.meta, warning: WINDOW_RESULT_NOT_KEPT } } as CallResult
 }
+/** Fields that would hold a key's value: dropped from every keys answer (a handler that ever returned one, too). */
+const KEY_VALUE_FIELDS = new Set(['value', 'plaintext', 'secret', 'text'])
+export function namesOnly(v: unknown, depth = 0): unknown {
+  if (depth > 4 || !v || typeof v !== 'object') return v
+  if (Array.isArray(v)) return v.map((x) => namesOnly(x, depth + 1))
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([k]) => !KEY_VALUE_FIELDS.has(k)).map(([k, x]) => [k, namesOnly(x, depth + 1)]))
+}
 export const WINDOW_RESULT_NOT_KEPT = 'A Mac window action: only its status is kept, not its answer.'
 
 export class CommandLayer {
@@ -230,6 +242,8 @@ export class CommandLayer {
   private minute = new KeyedRateLimit(600, 60_000)
   /** a paired terminal's confirm cards: approval id -> the request, kept in memory only */
   private terminalArgs = new Map<string, unknown>()
+  /** §3.3: paired terminals the founder trusted with a tap: token id -> until (ms). Memory only, default none. */
+  private trusted = new Map<string, number>()
   private readonly now: () => number
 
   constructor(readonly d: LayerDeps) {
@@ -581,9 +595,19 @@ export class CommandLayer {
       this.release(principal, requestId)
       return fail('forbidden', 'Approvals are approved on your Mac or your phone, not from a terminal (anything on this Mac can read its token).', meta, 'Open Needs you on the Mac or the phone')
     }
-    const confirmHere = terminal && needsPresence(spec)
+    // §3.3: every write from a paired terminal waits for the founder's tap (an agent can start a process that looks
+    // exactly like the founder's terminal: screen, tmux, osascript); a tapped trust window lets plain writes through
+    const trustedNow = terminal && !!who.token && this.trustedUntil(who.token.id) > this.now() && trustSkipsCard(spec)
+    const confirmHere = terminal && needsPresence(spec) && !trustedNow
     if (confirmHere && (!approvalKind || env.yes)) {
       const kind: ApprovalKind = approvalKind ?? 'terminal'
+      // the card shows what will run, exactly: a Slack draft's text is pinned into the request now
+      req = await this.pinCardContent(spec, req)
+      const shown = this.cardArgs(channel, req, kind)
+      if (shown === null) {
+        this.release(principal, requestId)
+        return fail('bad_request', 'This request is too long to show in full on a confirm card (64 KB); nothing was done.', meta)
+      }
       const a = this.d.approvals.create({
         requestId: requestId!,
         principal,
@@ -592,9 +616,9 @@ export class CommandLayer {
         command: meta.command,
         // the request (a key's value too) stays in memory only: it is never written into the approvals table
         args: null,
-        argsRedacted: this.redactJson(auditArgs(channel, req), FULL_CONTENT_KINDS.has(kind) ? 64 * 1024 : 4000),
+        argsRedacted: shown,
         kind,
-        summary: `Your terminal wants to ${spec.summary.charAt(0).toLowerCase()}${spec.summary.slice(1)}`,
+        summary: this.terminalSummary(spec, channel, req),
         timeoutMs: clampTimeout(env.approvalTimeoutS ?? TERMINAL_CONFIRM_S),
         depth: 0,
         ownerId: null,
@@ -619,6 +643,12 @@ export class CommandLayer {
           return fail('confirm_required', `${meta.command} cannot be undone (${approvalKind.replace('_', ' ')}).`, meta, 'Run it again with --yes')
         }
       } else {
+        req = await this.pinCardContent(spec, req)
+        const shown = this.cardArgs(channel, req, approvalKind)
+        if (shown === null) {
+          this.release(principal, requestId)
+          return fail('bad_request', 'This request is too long to show in full on an approval card (64 KB); nothing was done.', meta)
+        }
         const a = this.d.approvals.create({
           requestId: requestId!,
           principal,
@@ -627,7 +657,7 @@ export class CommandLayer {
           command: meta.command,
           args: req,
           // the card shows all of what will be posted, emailed or paid (§5), not a slice
-          argsRedacted: this.redactJson(auditArgs(channel, req), FULL_CONTENT_KINDS.has(approvalKind) ? 64 * 1024 : 4000),
+          argsRedacted: shown,
           kind: approvalKind,
           summary: approvalSummary ?? this.summaryOf(who.caller, spec, req, decision.companyId),
           timeoutMs: clampTimeout(env.approvalTimeoutS),
@@ -739,7 +769,7 @@ export class CommandLayer {
         const fn = this.d.composites?.[name]
         if (!fn) throw new HiveError('not_implemented', `${meta.command} is not built yet`)
         const signal = signalOf(who)
-        return await fn((x.req ?? {}) as Record<string, unknown>, { caller: who.caller, token: who.token, layer: this, spec, decision, env: { limit: x.env.limit, cursor: x.env.cursor, wait: x.env.wait }, signal, ...(who.stream ? { stream: who.stream } : {}), ...(who.raw ? { raw: who.raw } : {}), ...(who.bound ? { bound: who.bound } : {}) })
+        return await fn((x.req ?? {}) as Record<string, unknown>, { caller: who.caller, token: who.token, tokenId: who.token?.id ?? who.tokenId ?? null, approvalId: x.approvalId ?? null, layer: this, spec, decision, env: { limit: x.env.limit, cursor: x.env.cursor, wait: x.env.wait }, signal, ...(who.stream ? { stream: who.stream } : {}), ...(who.raw ? { raw: who.raw } : {}), ...(who.bound ? { bound: who.bound } : {}) })
       })
     } catch (e) {
       const err = HiveError.from(e)
@@ -749,6 +779,8 @@ export class CommandLayer {
     }
     // 11. bound the output: visible rows, one page, size caps
     result = filterVisible(result, decision.visible, this.d.scopeHost)
+    // §14: keys are names only for every caller (the founder's terminal too): a value never leaves through a command
+    if (spec.path[0] === 'keys') result = namesOnly(result)
     // an agent's list of chats or asks is its own (and what it started), not its siblings'
     result = filterMine(result, who.caller, spec.listMine, this.d.scopeHost)
     // app-wide answers say nothing about other businesses to a business caller
@@ -798,6 +830,59 @@ export class CommandLayer {
       this.safeAudit({ caller: a.caller, spec, channel: spec ? channelOf(spec) : null, req: a.args, outcome: a.status, t0: this.now(), requestId: a.requestId, companyId: a.companyId, approvalId: a.id })
     } catch (e) {
       this.d.log?.warn('commands: approval outcome record failed', { e: String(e) })
+    }
+  }
+
+  // ---------- §3.3 terminal trust ----------
+
+  /** Until when (ms) a paired terminal's plain writes run without a card; 0 = not trusted. */
+  trustedUntil(tokenId: string): number {
+    const until = this.trusted.get(tokenId) ?? 0
+    if (until && until <= this.now()) this.trusted.delete(tokenId)
+    return until > this.now() ? until : 0
+  }
+  /** The founder tapped "trust this terminal for N minutes" (only ever from an approved card: cliDevices.trust). */
+  trustTerminal(tokenId: string, minutes: number): number {
+    const m = Math.min(TERMINAL_TRUST_MAX_MIN, Math.max(1, Math.round(minutes)))
+    const until = this.now() + m * 60_000
+    this.trusted.set(tokenId, until)
+    return until
+  }
+  untrustTerminal(tokenId: string): boolean {
+    return this.trusted.delete(tokenId)
+  }
+
+  /** A paired terminal's card title: the exact `principia …` line it asks to run (values of keys never shown). */
+  private terminalSummary(spec: CommandSpec, channel: InvokeChannel | null, req: unknown): string {
+    if (pathKey(spec.path) === TERMINAL_TRUST_COMMAND) {
+      const m = Number((req as { minutes?: unknown } | null)?.minutes)
+      return `Your terminal asks to be trusted for ${Number.isFinite(m) ? Math.min(TERMINAL_TRUST_MAX_MIN, Math.max(1, Math.round(m))) : '?'} minutes: its writes would run without asking you until then`
+    }
+    let line: string
+    try {
+      const shown = auditArgs(channel, req)
+      line = shown && typeof shown === 'object' && !Array.isArray(shown) && !('values' in (shown as object) && (shown as { values?: unknown }).values === 'not recorded') ? formatCommand(spec, shown as Record<string, unknown>) : `principia ${pathKey(spec.path)}`
+    } catch {
+      line = `principia ${pathKey(spec.path)}`
+    }
+    return `Your terminal wants to run: ${(this.d.redact ?? ((x: string) => x))(line)}`
+  }
+
+  /**
+   * §5: what a card asks the founder to approve is exactly what runs. `slack draft decide --decision send` with no
+   * --text posts the draft as it is now: its text is read and pinned into the request, so the card shows it and a
+   * later edit of the draft cannot change what was approved.
+   */
+  private async pinCardContent(spec: CommandSpec, req: unknown): Promise<unknown> {
+    if (pathKey(spec.path) !== 'slack draft decide' || !req || typeof req !== 'object') return req
+    const r = req as { id?: unknown; decision?: unknown; text?: unknown }
+    if (r.decision !== 'send' || (typeof r.text === 'string' && r.text) || typeof r.id !== 'string') return req
+    try {
+      const d = (await this.d.invoke('slack:draftGet', { id: r.id })) as { draft?: { text?: unknown } } | null
+      const text = d?.draft?.text
+      return typeof text === 'string' && text ? { ...r, text } : req
+    } catch {
+      return req
     }
   }
 
@@ -921,7 +1006,15 @@ export class CommandLayer {
       if (own && v !== own) throw new HiveError('not_found', 'Not found')
       return args
     }
-    const id = this.d.companyIdOf(v)
+    let id: string | null
+    try {
+      // an id, the name, or one business whose name holds these words (General's "Acm"); several: name one
+      id = this.d.companyIdOf(v)
+    } catch (e) {
+      // a business caller learns nothing about other businesses' names: an ambiguous name is like none
+      if (own) throw new HiveError('not_found', 'Not found')
+      throw e
+    }
     // a business caller learns nothing about other businesses' names or ids (§4): another business is like none
     if (!id || (own && id !== own)) throw new HiveError('not_found', own ? 'Not found' : `No business called "${v}"`)
     return { ...a, companyId: id }
@@ -954,6 +1047,16 @@ export class CommandLayer {
     const who = caller.kind === 'general' ? 'General' : caller.kind === 'slack' ? `A Slack run${biz ? ` in ${biz}` : ''}` : caller.kind === 'task' ? `A task agent${biz ? ` in ${biz}` : ''}` : `An agent${biz ? ` in ${biz}` : ''}`
     const ids = req && typeof req === 'object' ? Object.values(req as Record<string, unknown>).filter((v) => typeof v === 'string' && v.length < 80).slice(0, 2) : []
     return `${who} wants to ${spec.summary.charAt(0).toLowerCase()}${spec.summary.slice(1)}${ids.length ? ` (${ids.join(', ')})` : ''}`
+  }
+
+  /**
+   * A card's args: full-detail kinds (money, posts, emails, a terminal's confirm) whole, or null when too long to show
+   * whole (the founder never approves a part as if it were all); others a preview.
+   */
+  private cardArgs(channel: InvokeChannel | null, req: unknown, kind: ApprovalKind): string | null {
+    if (!FULL_DETAIL_KINDS.has(kind)) return this.redactJson(auditArgs(channel, req), 4000)
+    const whole = this.redactJson(auditArgs(channel, req), Infinity)
+    return whole.length > FULL_ARGS_MAX ? null : whole
   }
 
   private redactJson(v: unknown, max = 4000): string {

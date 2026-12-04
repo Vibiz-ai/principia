@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { HiveError } from '../../../shared/errors'
 import { callerCompany, callerLabel } from '../../../shared/commands/types'
+import { TERMINAL_TRUST_MAX_MIN } from '../../../shared/commands/presence'
 import type { Composite, CompositeCtx } from '../dispatch'
 import type { VibizLinks, VibizProjectView, VibizReader } from '../../business/vibiz'
 import { normalizeSlug } from '../../business/vibiz'
@@ -185,17 +186,32 @@ export function makeBusinessComposites(get: () => BusinessHost | null, devices: 
       if (!id) throw new HiveError('bad_request', 'Which request? principia app cli-devices pending')
       return d.pairing.deny(id, callerLabel(ctx.caller))
     },
-    'cliDevices.revoke': (args) => {
+    'cliDevices.revoke': (args, ctx) => {
       const id = str(args.id)
       if (!id) throw new HiveError('bad_request', 'Which terminal? principia app cli-devices list')
       if (!dev().tokens.revokeDevice(id)) throw new HiveError('not_found', `No paired terminal ${id}`)
+      ctx.layer.untrustTerminal(id)
       return { id, revoked: true }
+    },
+    // §3.3: only ever from the card the founder tapped (dispatch asks for every paired terminal's write)
+    'cliDevices.trust': (args, ctx) => {
+      if (ctx.caller.kind !== 'founder' || ctx.caller.via !== 'cli' || !ctx.tokenId) throw new HiveError('bad_request', 'Only a terminal paired with principia login can be trusted')
+      if (!ctx.approvalId) throw new HiveError('forbidden', 'Trusting a terminal is confirmed on the Mac or the phone')
+      const m = typeof args.minutes === 'number' ? args.minutes : Number(args.minutes)
+      if (!Number.isFinite(m) || m < 1 || m > TERMINAL_TRUST_MAX_MIN) throw new HiveError('bad_request', `--minutes is 1 to ${TERMINAL_TRUST_MAX_MIN}`)
+      const until = ctx.layer.trustTerminal(ctx.tokenId, m)
+      return { id: ctx.tokenId, trustedUntil: new Date(until).toISOString() }
+    },
+    'cliDevices.untrust': (_args, ctx) => {
+      if (!ctx.tokenId) throw new HiveError('bad_request', 'This is not a paired terminal')
+      return { id: ctx.tokenId, ended: ctx.layer.untrustTerminal(ctx.tokenId) }
     },
     'cli.logout': (_args, ctx) => {
       const t = ctx.token
       if (!t || t.ownerId) throw new HiveError('bad_request', 'This is not a paired terminal (logout signs out a terminal paired with principia login)')
       const d = dev()
       if (!d.tokens.revokeDevice(t.id)) d.tokens.revoke(t.id)
+      ctx.layer.untrustTerminal(t.id)
       return { id: t.id, revoked: true }
     },
     'cli.install': (args) => {

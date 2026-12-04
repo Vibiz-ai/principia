@@ -54,6 +54,14 @@ export const BUSINESS_LAYER = [
     positional: ['id'],
     flags: [{ name: 'id', type: 'string', required: true, description: 'The paired terminal (tok_…, from app cli-devices list)' }]
   }),
+  // §3.3: default off. Bound to the founder's tap: the trust itself is always a card on the Mac or the phone
+  cmd('app cli-devices trust', '@cliDevices.trust', 'H', 'F', 'W', 'Trust this paired terminal for some minutes: its plain writes run without a card until then (you confirm this on the Mac or the phone)', {
+    positional: ['minutes'],
+    flags: [{ name: 'minutes', type: 'number', required: true, description: 'How long, 1 to 60 minutes' }],
+    notes: ['Irreversible commands, approvals and key values are never covered: they still ask (or stay in the window). The trust ends at the time, at principia app cli-devices untrust, at logout or when Principia restarts.'],
+    examples: ['principia app cli-devices trust 15']
+  }),
+  cmd('app cli-devices untrust', '@cliDevices.untrust', 'H', 'F', 'W', 'End this terminal\'s trust now: every write asks again'),
   cmd('app cli install', '@cli.install', 'H', 'F', 'W', 'Put the principia command on your PATH (a link in ~/.local/bin, no sudo)', {
     flags: [{ name: 'dir', type: 'string', description: 'Where the link goes (default ~/.local/bin)' }]
   }),

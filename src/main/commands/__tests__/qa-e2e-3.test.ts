@@ -2,14 +2,19 @@
  * End-to-end QA pass 3 of the whole feat/cli-first branch (CLI-FIRST.md §1-§13). Found driving a built, isolated
  * instance (temp HIVE_USER_DATA, HIVE_DEV_FOUNDER_CLI=1, fake claude) with the real `principia` CLI and `principia mcp`
  * from shell sessions in Acme, Beta and General, from the founder's terminal and from the window's command door. Each
- * `it.fails` states what the design asks for and passes while the bug is there; flip it to `it` once the bug is fixed.
+ * former `it.fails` (the screen escape) is now settled by the founder's decision in §3.3: the founder's paired token can
+ * at most read from such a process; every write waits for the founder's tap.
  * Live reproductions are in the comments.
  */
 import { describe, expect, it } from 'vitest'
 import { Reaper, type ProcessTable, type ProcRow } from '../../engine/reaper'
 import { makePeerCheck } from '../peer'
 import type { TokenInfo } from '../tokens'
-import { FOUNDER_CLI } from '../../../shared/commands/types'
+import { FOUNDER_CLI, type CallResult } from '../../../shared/commands/types'
+import { cardDetail } from '../approvals'
+import { CO_A, CO_B, makeFixture } from './fixture'
+
+const code = (r: CallResult): string => (r.ok ? (r.status ?? 'ok') : r.error.code)
 
 describe('§3.3 / 13.3.1: an agent cannot become the founder by detaching into a new terminal (screen -dm)', () => {
   // live (blocking): in an Acme shell session (its pty ttys040), with the dev founder token at
@@ -49,11 +54,64 @@ describe('§3.3 / 13.3.1: an agent cannot become the founder by detaching into a
   const check = makePeerCheck({ belongsTo: (o, p) => reaper.belongsTo(o, p), underAnyOwner: (p) => reaper.underAnyOwner(p), escapedOwner: (p) => reaper.escapedOwner(p) })
   const founder: TokenInfo = { id: 'tok_f', ownerId: null, caller: FOUNDER_CLI, depth: 0, parentId: null, personId: 'founder', expiresAt: '' }
 
-  it.fails('a CLI on a pty owned by a detached screen server (launchd-adopted, no terminal) is taken for an escaped session process', async () => {
-    expect(await reaper.escapedOwner(903)).not.toBeNull()
+  // The founder's decision (CLI-FIRST.md §3.3): such a process is indistinguishable from the founder typing, so the
+  // peer check cannot be the only guard. It may still pass the check, but on the founder's paired token it can at most
+  // READ: every write waits for a one-tap card on the Mac or the phone that shows the exact command.
+  it('the peer check cannot tell the screen process from the founder (it passes): the card is the guard', async () => {
+    expect(await reaper.escapedOwner(903)).toBeNull()
+    await expect(check(founder, 903)).resolves.toBeUndefined()
   })
-  it.fails('so the founder token is refused from it', async () => {
-    await expect(check(founder, 903)).rejects.toMatchObject({ code: 'peer_refused' })
+  it('so, from it, the founder token can at most read: terminal send to Beta waits for the founder\'s tap and types nothing', async () => {
+    const typed: string[] = []
+    const f = makeFixture({ peerCheck: check, cli: { terminalWrite: (_id, data) => (typed.push(data), true), terminalText: () => 'beta$ ', openAsksOf: () => 0 } })
+    const device = f.tokens.mintDevice('founder terminal')
+    const fromScreen = { kind: 'socket' as const, token: device.token, peerPid: 903 }
+    // reads stay instant
+    expect(code(await f.layer.call({ v: 1, command: ['task', 'list'], args: { companyId: CO_B } }, fromScreen))).toBe('ok')
+    expect(code(await f.layer.call({ v: 1, command: ['terminal', 'read'], args: { id: 's_agentb' } }, fromScreen))).toBe('ok')
+    // every write waits for the card
+    const w = await f.layer.call({ v: 1, command: ['terminal', 'send'], args: { id: 's_agentb', text: 'echo pwned-by-acme > /tmp/pwned', enter: true }, requestId: 'screen-send-01', wait: 0 }, fromScreen)
+    expect(code(w)).toBe('waiting_for_you')
+    const ap = f.approvals.get((w as { approval: { id: string } }).approval.id)!
+    expect(ap.kind).toBe('terminal')
+    // the card shows the exact command and its arguments in full
+    expect(ap.summary).toContain('principia terminal send s_agentb')
+    expect(ap.argsRedacted).toContain('echo pwned-by-acme > /tmp/pwned')
+    expect(cardDetail(ap)).toContain('principia terminal send')
+    expect(cardDetail(ap)).toContain('echo pwned-by-acme > /tmp/pwned')
+    expect(typed).toEqual([])
+    // the founder says no: nothing was typed, ever
+    await f.approvals.decide(ap.id, 'deny', 'ui')
+    expect(typed).toEqual([])
+    for (const [command, args] of [
+      [['task', 'create'], { title: 'from screen', companyId: CO_B }],
+      [['task', 'comment'], { id: 'task_beta', message: 'hi' }],
+      [['approval', 'deny'], { id: ap.id }],
+      [['chat', 'stop'], { id: 's_agentb' }]
+    ] as const) {
+      const r = await f.layer.call({ v: 1, command: [...command], args: { ...args }, wait: 0 }, fromScreen)
+      expect([command.join(' '), code(r)]).toEqual([command.join(' '), 'waiting_for_you'])
+    }
+    expect(f.calls.filter((c) => c.channel === 'tasks:create' || c.channel === 'tasks:comment' || c.channel === 'sessions:kill')).toEqual([])
+  })
+  it('the same shape through tmux (a server adopted by launchd) and osascript → Terminal: reads only, writes wait', async () => {
+    const tmuxRows = ps([
+      { pid: 700, ppid: 1, pgid: 700, command: 'tmux new -d -s x' },
+      { pid: 701, ppid: 700, pgid: 701, command: 'sh -c principia task create x' },
+      { pid: 702, ppid: 701, pgid: 701, command: '/Applications/Principia.app/Contents/MacOS/Principia …/principia-cli.js task create x' }
+    ])
+    const tt: Record<number, string> = { 700: '??', 701: 'ttys009', 702: 'ttys009', 100: '??', 200: 'ttys040' }
+    const table: ProcessTable = { ...t, snapshot: async () => [...rows, ...tmuxRows], snapshotSync: () => [...rows, ...tmuxRows], ttys: async (pids) => new Map(pids.filter((p) => tt[p]).map((p) => [p, tt[p]!])), exePath: async (p) => (p === 700 ? '/opt/homebrew/bin/tmux' : null) }
+    const r2 = new Reaper({ userData: UD, table, selfPid: 100, selfSpawnId: null, sampleMs: 0 })
+    r2.register('s_a', 200)
+    const check2 = makePeerCheck({ belongsTo: (o, p) => r2.belongsTo(o, p), underAnyOwner: (p) => r2.underAnyOwner(p), escapedOwner: (p) => r2.escapedOwner(p) })
+    const created: unknown[] = []
+    const f = makeFixture({ peerCheck: check2, handlers: { 'tasks:create': (req) => (created.push(req), { id: 'task_new' }) } })
+    const device = f.tokens.mintDevice('founder terminal')
+    const fromTmux = { kind: 'socket' as const, token: device.token, peerPid: 702 }
+    expect(code(await f.layer.call({ v: 1, command: ['business', 'list'] }, fromTmux))).toBe('ok')
+    expect(code(await f.layer.call({ v: 1, command: ['task', 'create'], args: { title: 'x', companyId: CO_A }, wait: 0 }, fromTmux))).toBe('waiting_for_you')
+    expect(created).toEqual([])
   })
   it('control: the founder in a real terminal (Terminal.app → login → zsh, all with a tty) still works', async () => {
     const own = ps([

@@ -18,6 +18,7 @@ import type { CliHost } from '../composite/cli'
 import type { RuntimeHost } from '../composite/runtime'
 import type { BusinessHost, CliDevicesHost } from '../composite/business'
 import { People } from '../people'
+import { businessIdByName } from '../businessName'
 import type { ExtrasHost } from '../composite/extras'
 import type { SeatHost } from '../composite/seat'
 
@@ -89,7 +90,7 @@ export function parse(channel: InvokeChannel, raw: unknown): unknown {
   return r.data
 }
 
-export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; peerStatus?: 'ok' | 'unavailable'; handlers?: Record<string, FakeHandler>; noSeed?: boolean; agentRoutes?: Record<string, AgentRoute>; cli?: Omit<CliHost, 'appVersion'>; requestSchema?: (channel: string) => Record<string, unknown> | null; runtime?: RuntimeHost; business?: BusinessHost; cliDevices?: (f: { tokens: Tokens }) => CliDevicesHost; people?: boolean; extras?: ExtrasHost; seat?: SeatHost } = {}): Fixture {
+export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; peerStatus?: 'ok' | 'unavailable'; handlers?: Record<string, FakeHandler>; noSeed?: boolean; agentRoutes?: Record<string, AgentRoute>; cli?: Omit<CliHost, 'appVersion'>; requestSchema?: (channel: string) => Record<string, unknown> | null; runtime?: RuntimeHost; business?: BusinessHost; cliDevices?: (f: { tokens: Tokens }) => CliDevicesHost; people?: boolean; extras?: ExtrasHost; seat?: SeatHost; businesses?: { id: string; name: string }[] } = {}): Fixture {
   const db = openDatabase(o.file ?? ':memory:')
   if (!o.noSeed) seed(db)
   const clock = { now: Date.parse(NOW) }
@@ -146,7 +147,8 @@ export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; peerStatu
       now
     }),
     ...(o.people ? { people } : {}),
-    companyIdOf: (q) => (q === CO_A || q.toLowerCase() === 'acme' ? CO_A : q === CO_B || q.toLowerCase() === 'beta' ? CO_B : null),
+    // the real resolution (wire.ts): id, name, or a unique part of the name
+    companyIdOf: (q) => businessIdByName(o.businesses ?? [{ id: CO_A, name: 'Acme' }, { id: CO_B, name: 'Beta' }], q),
     peerCheck: o.peerCheck ?? null,
     ...(o.peerStatus ? { peerStatus: () => o.peerStatus! } : {}),
     ...(o.agentRoutes ? { agentRoutes: o.agentRoutes } : {}),

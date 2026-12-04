@@ -108,7 +108,7 @@ d('§12.4: a paired terminal never approves or runs founder-only commands on its
     expect(saved).toEqual([])
   })
 
-  it('reads, sign-outs and denies from a paired terminal need no confirm; the Mac and in-app founder calls are unchanged', async () => {
+  it('reads and sign-outs from a paired terminal need no confirm; every other write does (§3.3); the Mac and in-app founder calls are unchanged', async () => {
     const saved: unknown[] = []
     const f = makeFixture({ handlers: { 'secrets:set': (req) => (saved.push(req), { name: 'K' }) } })
     const device = f.tokens.mintDevice('founder terminal')
@@ -116,13 +116,18 @@ d('§12.4: a paired terminal never approves or runs founder-only commands on its
     expect(code(await f.layer.call({ v: 1, command: ['keys', 'set'], args: { name: 'K', value: 'v', companyId: CO_A }, requestId: 'keys-set-0004' }, as(FOUNDER_UI)))).toBe('ok')
     expect(code(await f.layer.call({ v: 1, command: ['keys', 'set'], args: { name: 'K', value: 'v', companyId: CO_A }, requestId: 'keys-set-0005' }, as(FOUNDER_CLI)))).toBe('ok')
     expect(saved).toHaveLength(2)
-    expect(needsPresence(byPath('approval deny')!)).toBe(false)
     expect(needsPresence(byPath('logout')!)).toBe(false)
-    expect(needsPresence(byPath('app cli-devices revoke')!)).toBe(false)
+    expect(needsPresence(byPath('app cli-devices untrust')!)).toBe(false)
+    expect(needsPresence(byPath('business list')!)).toBe(false)
+    // §3.3 (the founder-token decision): an agent's screen/tmux/osascript process looks like the founder, so every
+    // write from the paired token waits for the tap, a deny or a revoke too
+    expect(needsPresence(byPath('approval deny')!)).toBe(true)
+    expect(needsPresence(byPath('app cli-devices revoke')!)).toBe(true)
     expect(needsPresence(byPath('app cli-devices approve')!)).toBe(true)
     expect(needsPresence(byPath('backup restore')!)).toBe(true)
     expect(needsPresence(byPath('keys set')!)).toBe(true)
-    expect(needsPresence(byPath('task create')!)).toBe(false)
+    expect(needsPresence(byPath('task create')!)).toBe(true)
+    expect(needsPresence(byPath('terminal send')!)).toBe(true)
     // the CLI waits long enough for the tap
     expect(timeoutFor(byPath('keys set')!, { v: 1, command: ['keys', 'set'] })).toBeGreaterThanOrEqual(TERMINAL_CONFIRM_S * 1000)
   })

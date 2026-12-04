@@ -44,6 +44,15 @@ export type ApprovalView = Omit<ApprovalRow, 'args' | 'tokenId'>
  * money): the founder approves the content itself, so it is never cut to a preview.
  */
 export const FULL_CONTENT_KINDS: ReadonlySet<ApprovalKind> = new Set<ApprovalKind>(['public_post', 'customer_email', 'money'])
+/**
+ * Cards whose body is the whole request, never a preview: the full-content kinds, and a paired terminal's confirm
+ * (§3.3: the founder sees the exact command and every argument before the one tap).
+ */
+export const FULL_DETAIL_KINDS: ReadonlySet<ApprovalKind> = new Set<ApprovalKind>([...FULL_CONTENT_KINDS, 'terminal'])
+/** How much of a full-detail card's redacted request is kept and shown (a longer request gets no card: dispatch refuses it). */
+export const FULL_ARGS_MAX = 64 * 1024
+/** Other cards keep a preview of this size. */
+export const PREVIEW_ARGS_MAX = 4000
 
 /** An approval's kind from hive.db (null when there is no such approval or no table). */
 export function approvalKindOf(db: DB, id: string): ApprovalKind | null {
@@ -60,8 +69,13 @@ export const CARD_PREVIEW_CHARS = 300
  * The card's body (the Ask's detail, on the Mac and the phone). Full-content kinds: every field of the request, text
  * fields as written (so a 3000-character post reads as the post); others: a short preview of the redacted args.
  */
-export function cardDetail(a: Pick<ApprovalView, 'kind' | 'argsRedacted'>): string {
-  if (!FULL_CONTENT_KINDS.has(a.kind)) return a.argsRedacted.slice(0, CARD_PREVIEW_CHARS)
+export function cardDetail(a: Pick<ApprovalView, 'kind' | 'argsRedacted'> & { command?: string }): string {
+  if (!FULL_DETAIL_KINDS.has(a.kind)) return a.argsRedacted.slice(0, CARD_PREVIEW_CHARS)
+  const body = fullDetail(a.argsRedacted)
+  return a.kind === 'terminal' && a.command ? `principia ${a.command}\n${body}` : body
+}
+function fullDetail(argsRedacted: string): string {
+  const a = { argsRedacted }
   let v: unknown
   try {
     v = JSON.parse(a.argsRedacted)
@@ -202,7 +216,8 @@ export class Approvals extends EventEmitter {
         i.companyId,
         i.command,
         JSON.stringify(i.args ?? null),
-        i.argsRedacted.slice(0, 4000),
+        // a full-detail card keeps all of what it asks about (§5): the founder approves the whole of it
+        i.argsRedacted.slice(0, FULL_DETAIL_KINDS.has(i.kind) ? FULL_ARGS_MAX : PREVIEW_ARGS_MAX),
         i.kind,
         i.summary.slice(0, 300),
         new Date(now).toISOString(),

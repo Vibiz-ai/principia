@@ -53,7 +53,7 @@ export function artifactPath(sink: Pick<ArtifactSink, 'root'>, o: { folder: stri
 }
 
 /** Names that hold keys or sign-ins: never put into a web page, wherever they are. */
-const SECRET_NAME = /^(\.env(\..*)?|.*\.(pem|key|p8|p12|pfx|keychain|keychain-db|kdbx)|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials(\.json)?|.*token.*\.json|\.netrc|\.npmrc|\.pypirc)$/i
+const SECRET_NAME = /^(\.env(\..*)?|.*\.(pem|key|p8|p12|pfx|keychain|keychain-db|kdbx)|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials(\.json)?|.*token.*\.json|.*\.token|\.netrc|\.npmrc|\.pypirc)$/i
 
 /**
  * A file an agent may put into a page (browser upload): a real file, under one of the business's roots (its

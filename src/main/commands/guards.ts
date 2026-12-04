@@ -12,6 +12,8 @@ import { browserScopeOf } from './composite/extras'
 
 /** Task moves only the founder makes. */
 export const FOUNDER_TASK_STATUSES = new Set(['done', 'canceled'])
+/** Where a task an agent files starts (taskTools: triage or todo; backlog is the board's own parking spot). */
+export const AGENT_NEW_TASK_STATUSES = new Set(['triage', 'backlog', 'todo'])
 
 const forbidden = (m: string): HiveError => new HiveError('forbidden', m)
 
@@ -23,6 +25,17 @@ export function guardAgentArgs(spec: CommandSpec, caller: Caller, req: unknown):
     case 'task comment':
       if (r.by === 'human') throw forbidden('An agent comments in its own voice; by "human" is the founder\'s')
       return { ...r, by: 'agent' }
+    // the old task file tool's rules (taskTools): an agent's or a Slack run's new task is the agent's (source 'agent'),
+    // starts on the board (triage, backlog or todo) and is never filed as already done or canceled
+    case 'task create': {
+      const t = r.task
+      if (!t || typeof t !== 'object' || Array.isArray(t)) return req
+      const task = t as Record<string, unknown>
+      const status = typeof task.status === 'string' ? task.status : 'todo'
+      if (FOUNDER_TASK_STATUSES.has(status)) throw forbidden(`Only the founder files a task as ${status}; file it as todo (or triage) and move it to in_review when the work is built and checked`)
+      if (!AGENT_NEW_TASK_STATUSES.has(status)) throw forbidden(`A new task from an agent starts on the board (triage, backlog or todo), not ${status}`)
+      return { ...r, task: { ...task, status, source: 'agent' } }
+    }
     case 'task update': {
       const patch = (r.patch ?? {}) as Record<string, unknown>
       if (typeof patch.status === 'string' && FOUNDER_TASK_STATUSES.has(patch.status)) {

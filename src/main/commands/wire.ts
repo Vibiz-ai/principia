@@ -17,6 +17,7 @@ import { REQUEST_SCHEMAS } from '../ipcSchemas'
 import { log } from '../log'
 import { PHONE_CHANNELS } from '../remote/api'
 import type { Reaper } from '../engine/reaper'
+import { businessIdByName } from './businessName'
 import { Approvals, cardDetail, type ApprovalView, type AskSink } from './approvals'
 import { askRootFor } from './askRoot'
 import { homedir } from 'node:os'
@@ -486,14 +487,14 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
     }),
     peerCheck: peerStatus === 'ok' && reaper ? makePeerCheck({ belongsTo: (o, p) => reaper.belongsTo(o, p), underAnyOwner: (p) => reaper.underAnyOwner(p), ...(typeof reaper.escapedOwner === 'function' ? { escapedOwner: (p: number) => reaper.escapedOwner(p) } : {}) }, { log }) : null,
     companyIdOf: (q) => {
+      let all: { id: string; name: string }[]
       try {
-        const all = h.company.listPassports({ includeArchived: false })
-        const lower = q.trim().toLowerCase()
-        const hits = all.filter((p) => p.id === q || p.name.toLowerCase() === lower || (lower === 'general' && p.id === PERSONAL_COMPANY_ID))
-        return hits.length === 1 ? hits[0]!.id : null
+        all = h.company.listPassports({ includeArchived: false })
       } catch {
         return null
       }
+      // several matches throw bad_request naming them (dispatch hides that from business callers)
+      return businessIdByName(all, q)
     },
     companyName: (id) => {
       try {
