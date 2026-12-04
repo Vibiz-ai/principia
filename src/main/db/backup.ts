@@ -128,7 +128,7 @@ function readJson<T>(file: string): T | null {
 /** Every backup, newest first. Folders without a readable manifest are left out. */
 export function listBackups(userData: string): BackupEntry[] {
   const dir = backupsDir(userData)
-  let names: string[] = []
+  let names: string[]
   try {
     names = fs.readdirSync(dir)
   } catch {

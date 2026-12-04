@@ -671,6 +671,9 @@ export class Hive {
     if (this.statusTimer) return
     this.statusTimer = setTimeout(() => {
       this.statusTimer = null
+      // a session that ended during the quit lands here after will-quit closed hive.db: nothing left to show (an
+      // uncaught throw here opened Electron's error box, which a headless quit could never dismiss)
+      if ((this.db as { open?: boolean }).open === false) return
       // §4.4: a session that closed while holding a task parks it (no_report); session changes land here
       this.safe(() => this.dispatcher?.checkSessions(), undefined)
       const s = this.status()
