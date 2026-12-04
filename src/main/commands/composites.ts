@@ -18,6 +18,9 @@ import type { Composite, CompositeCtx } from './dispatch'
 import type { Limits } from './limits'
 import type { Requests } from './requests'
 import { ownerIdsOf } from './scope'
+import { makeCliComposites, type CliHost } from './composite/cli'
+import { flagsOfSchema, inputSchemaOf, usageOf } from './flags'
+import type { CommandSpec } from '../../shared/commands/types'
 
 export const commandsHash = (): string => createHash('sha256').update(commandsFingerprint()).digest('hex').slice(0, 16)
 
@@ -63,10 +66,15 @@ export interface CompositeDeps {
   requests: Requests
   limits: Limits
   appVersion: string
+  /** the CLI phase's composites (General, wait, watch, terminals, worktrees…); absent features answer not_implemented */
+  cli?: Omit<CliHost, 'appVersion'>
+  /** a channel's request as JSON Schema (agent-context flags and the generated MCP tools) */
+  requestSchema?(channel: string): Record<string, unknown> | null
 }
 
 export function makeComposites(d: CompositeDeps): Record<string, Composite> {
   return {
+    ...makeCliComposites({ ...(d.cli ?? {}), appVersion: d.appVersion }),
     'approval.list': (args, ctx) => {
       const status = (str(args.status) ?? 'pending') as 'pending' | 'all'
       return d.approvals.list({ status, principals: principalsOf(ctx.caller) ?? undefined, companyId: str(args.companyId) ?? null }).map((a) => approvalFor(ctx.caller, a))
@@ -126,27 +134,42 @@ export function makeComposites(d: CompositeDeps): Record<string, Composite> {
       return { companyId, limits: v, live: d.limits.liveAgentStarted(companyId), spentTodayUsd: Number(d.limits.spentToday(companyId).toFixed(4)) }
     },
 
-    'agent-context': (_args, ctx) => agentContext(ctx, d)
+    'agent-context': (args, ctx) => agentContext(ctx, d, { noun: str(args.noun), schemas: args.schemas === true, command: str(args.command) })
   }
 }
 
-/** §10: exactly what this caller may run (audience and scope applied). */
-export function agentContext(ctx: Pick<CompositeCtx, 'caller' | 'token'>, d: Pick<CompositeDeps, 'limits' | 'appVersion'>): unknown {
+/** §10: exactly what this caller may run (audience and scope applied). `noun` / `command` narrow it; `schemas` adds
+ * each command's JSON Schema (the generated MCP tools read them a noun at a time, so no answer gets too big). */
+export function agentContext(
+  ctx: Pick<CompositeCtx, 'caller' | 'token'>,
+  d: Pick<CompositeDeps, 'limits' | 'appVersion' | 'requestSchema'>,
+  o: { noun?: string; schemas?: boolean; command?: string } = {}
+): unknown {
   const c = ctx.caller
   const viaCli: Caller = c.kind === 'founder' && c.via === 'ui' ? FOUNDER_CLI : c
-  const commands = COMMANDS.filter((s) => s.audience !== 'ui' && !refusal(s, viaCli)).map((s) => ({
-    command: pathKey(s.path),
-    path: s.path,
-    summary: s.summary,
-    usage: `principia ${pathKey(s.path)}${(s.positional ?? []).map((p) => ` <${p}>`).join('')} [--json]${s.risk !== 'read' ? ' [--request-id <id>]' : ''}${s.list ? ' [--limit n] [--cursor c]' : ''}`,
-    positionalArgs: s.positional ?? [],
-    risk: s.risk,
-    approval: s.approval ?? (c.kind !== 'founder' ? (s.agentApproval ?? null) : null),
-    scope: s.scope,
-    startsAgent: !!s.startsAgent,
-    examples: s.examples ?? [],
-    notes: s.notes ?? []
-  }))
+  const visible = COMMANDS.filter((s) => s.audience !== 'ui' && !refusal(s, viaCli))
+  const picked = visible.filter((s) => (!o.noun || s.path[0] === o.noun) && (!o.command || pathKey(s.path) === o.command))
+  const schemaOf = (s: CommandSpec): Record<string, unknown> | null => inputSchemaOf(s, d.requestSchema)
+  const commands = picked.map((s) => {
+    const schema = schemaOf(s)
+    return {
+      command: pathKey(s.path),
+      path: s.path,
+      summary: s.summary,
+      usage: usageOf(s, schema),
+      positionalArgs: s.positional ?? [],
+      flags: flagsOfSchema(s, schema),
+      risk: s.risk,
+      approval: s.approval ?? (c.kind !== 'founder' ? (s.agentApproval ?? null) : null),
+      scope: s.scope,
+      startsAgent: !!s.startsAgent,
+      paged: !!s.list,
+      ...(s.stream ? { stream: true } : {}),
+      ...(o.schemas ? { inputSchema: schema ?? { type: 'object' } } : {}),
+      examples: s.examples ?? [],
+      notes: s.notes ?? []
+    }
+  })
   const companyId = callerCompany(c)
   return {
     schemaVersion: COMMAND_SCHEMA_STRING,
@@ -155,8 +178,9 @@ export function agentContext(ctx: Pick<CompositeCtx, 'caller' | 'token'>, d: Pic
     caller: { kind: c.kind, id: callerLabel(c), business: companyId ? { id: companyId } : null, depth: ctx.token?.depth ?? 0, expiresAt: ctx.token?.expiresAt ?? null },
     limits: d.limits.values(companyId),
     commandCount: commands.length,
+    ...(o.noun || o.command ? { totalCommandCount: visible.length } : {}),
     commands,
     events: EVENT_NAMES.filter((e) => !WATCH_EXCLUDED.has(e)),
-    skill: { name: 'principia', version: COMMAND_SCHEMA_STRING }
+    skill: { name: 'principia', version: COMMAND_SCHEMA_STRING, get: 'principia skills get principia' }
   }
 }

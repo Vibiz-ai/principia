@@ -36,7 +36,7 @@ export const COMMANDS: readonly CommandSpec[] = ALL
 export const NOUNS = [
   'business', 'agent', 'chat', 'task', 'project', 'worktree', 'terminal', 'workflow', 'memory', 'keys', 'connection',
   'browser', 'search', 'spend', 'cloud', 'artifact', 'ask', 'approval', 'proposal', 'suggestion', 'activity', 'request',
-  'forum', 'slack', 'app', 'status', 'open-url', 'agent-context'
+  'forum', 'slack', 'app', 'status', 'open-url', 'agent-context', 'watch', 'wait', 'skills', 'version'
 ] as const
 
 /**

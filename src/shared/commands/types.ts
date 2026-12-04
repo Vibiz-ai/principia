@@ -20,6 +20,17 @@ export type Scope = 'founder' | 'general' | 'business' | 'mine' | 'any'
 
 export type CommandTarget = { channel: InvokeChannel } | { composite: string }
 
+/** A named flag of a composite command (channel commands take their request's fields; agent-context lists both). */
+export interface FlagSpec {
+  /** the args key (camelCase); the CLI spells it --kebab-case */
+  name: string
+  type: 'string' | 'number' | 'boolean' | 'json'
+  required?: boolean
+  description: string
+  /** allowed values */
+  enum?: readonly string[]
+}
+
 export interface CommandSpec {
   /** ['task', 'create'] */
   path: readonly string[]
@@ -36,6 +47,15 @@ export interface CommandSpec {
   general?: boolean
   /** a Slack run may run this write (doc §4: slack draft, task create, forum read) */
   slack?: boolean
+  /**
+   * General may run this `mine` command on any chat or session of any business (read a chat, send to it, stop it,
+   * wait for it), not only on what it started. Business callers keep `mine`.
+   */
+  generalAny?: boolean
+  /** streams several lines over the socket (`watch`); not an MCP tool */
+  stream?: boolean
+  /** named flags of a composite (channel commands: their request schema) */
+  flags?: readonly FlagSpec[]
   /** counts against depth / concurrency / spend (§8.2) */
   startsAgent?: boolean
   /** paged (§8.1); native = the handler takes the limit itself */
@@ -158,6 +178,10 @@ export function exitCodeOf(r: CallResult): number {
     case 'approval_denied':
     case 'approval_expired':
       return EXIT.denied
+    case 'wait_timeout':
+      return EXIT.timeout
+    case 'unreachable':
+      return EXIT.unreachable
     default:
       return EXIT.error
   }

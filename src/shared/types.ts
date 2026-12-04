@@ -802,6 +802,11 @@ export type HiveErrorCode =
   | 'token_expired'
   | 'peer_refused'
   | 'unknown_command'
+  /** CLI-FIRST.md §9: `wait` ran out of time (CLI exit 7) */
+  | 'wait_timeout'
+  /** CLI-FIRST.md §5: the founder said no, or nobody answered in time (CLI exit 8) */
+  | 'approval_denied'
+  | 'approval_expired'
 export interface HiveErrorShape {
   code: HiveErrorCode
   message: string

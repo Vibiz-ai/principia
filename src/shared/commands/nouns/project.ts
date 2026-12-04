@@ -4,7 +4,15 @@ import { cmd, LIST } from '../define'
 export const PROJECT = [
   cmd('project list', 'repos:list', 'A', 'B', 'R', 'Projects (repositories)', { list: LIST }),
   cmd('project siblings', 'repos:siblings', 'A', 'B', 'R', 'Folders next to a project'),
-  cmd('project add', 'repos:add', 'H', 'F', 'W', 'Add a project folder'),
+  cmd('project add', 'repos:add', 'A', 'G', 'W', 'Add project folders (to a business with --business)', { examples: ['principia project add --paths /Users/me/code/site --business Acme'] }),
+  cmd('project clone', '@project.clone', 'A', 'G', 'W', 'Clone a GitHub repository and add it as a project', {
+    positional: ['url'],
+    flags: [
+      { name: 'url', type: 'string', required: true, description: 'owner/repo, https://github.com/owner/repo, or an ssh / https clone URL' },
+      { name: 'into', type: 'string', description: 'The folder to clone into (default: the projects folder in Settings, else ~/Projects)' }
+    ],
+    examples: ['principia project clone vercel/next.js --business Acme']
+  }),
   cmd('project update', 'repos:update', 'H', 'F', 'W', 'Change a project'),
   cmd('project move', 'repos:move', 'H', 'F', 'W', 'Move a project folder'),
   cmd('project remove', 'repos:remove', 'H', 'F', 'X:delete', 'Remove a project from Principia'),
@@ -17,12 +25,59 @@ export const PROJECT = [
 export const WORKTREE = [
   cmd('worktree list', 'worktrees:list', 'A', 'B', 'R', 'Worktrees', { list: LIST }),
   cmd('worktree branches', 'worktrees:branches', 'A', 'B', 'R', 'Branches of a project'),
+  cmd('worktree create', '@worktree.create', 'A', 'B', 'W', 'Give work its own worktree with an agent: from a GitHub issue or PR (--from), or a title and prompt', {
+    general: true,
+    startsAgent: true,
+    positional: ['project'],
+    flags: [
+      { name: 'project', type: 'string', required: true, description: 'The project, by name or id (repo_…)' },
+      { name: 'from', type: 'string', description: 'A GitHub issue or pull request URL: the work is that issue or PR' },
+      { name: 'title', type: 'string', description: 'What the work is called (default: the issue or PR title)' },
+      { name: 'prompt', type: 'string', description: 'What to do (default: the issue or PR text)' },
+      { name: 'profileId', type: 'string', description: 'The agent profile that works on it (default: the business\'s)' }
+    ],
+    examples: ['principia worktree create acme-web --from https://github.com/acme/web/issues/12', 'principia worktree create acme-web --title "Dark mode" --prompt "Add a dark mode toggle"']
+  }),
+  cmd('worktree diff', '@worktree.diff', 'A', 'B', 'R', 'What changed in a worktree (against its base), by file', {
+    positional: ['id'],
+    list: LIST,
+    flags: [
+      { name: 'id', type: 'string', required: true, description: 'The worktree (wt_…)' },
+      { name: 'stat', type: 'boolean', description: 'Files and line counts only, no patch' }
+    ]
+  }),
+  cmd('worktree pr show', '@worktree.prShow', 'A', 'B', 'R', 'The pull request of a worktree\'s branch', { positional: ['id'], flags: [{ name: 'id', type: 'string', required: true, description: 'The worktree (wt_…)' }] }),
+  cmd('worktree pr create', '@worktree.prCreate', 'A', 'B', 'W', 'Open a pull request for a worktree\'s branch', {
+    positional: ['id'],
+    flags: [
+      { name: 'id', type: 'string', required: true, description: 'The worktree (wt_…)' },
+      { name: 'title', type: 'string', required: true, description: 'The PR title' },
+      { name: 'body', type: 'string', description: 'The PR description' },
+      { name: 'draft', type: 'boolean', description: 'Open it as a draft' }
+    ]
+  }),
   cmd('worktree remove', 'worktrees:remove', 'A', 'B', 'X:delete', 'Remove a worktree'),
   cmd('worktree delete-branches', 'worktrees:deleteBranches', 'H', 'F', 'X:delete', 'Delete branches')
 ]
 
 export const TERMINAL = [
   cmd('terminal list', 'sessions:list', 'A', 'B', 'R', 'Terminals and chats', { list: LIST }),
+  cmd('terminal create', 'sessions:create', 'A', 'B', 'W', 'Open a terminal (a shell, or an agent CLI) in a business', { general: true, startsAgent: true }),
+  cmd('terminal read', '@terminal.read', 'A', 'M', 'R', 'The last lines a terminal printed (--limit lines, --cursor for older)', {
+    positional: ['id'],
+    generalAny: true,
+    flags: [{ name: 'id', type: 'string', required: true, description: 'The terminal (session id)' }]
+  }),
+  cmd('terminal send', '@terminal.send', 'A', 'M', 'W', 'Type text into a terminal (--enter presses Return; --interrupt sends Ctrl-C first)', {
+    positional: ['id', 'text'],
+    generalAny: true,
+    flags: [
+      { name: 'id', type: 'string', required: true, description: 'The terminal (session id)' },
+      { name: 'text', type: 'string', description: 'What to type' },
+      { name: 'enter', type: 'boolean', description: 'Press Return after the text' },
+      { name: 'interrupt', type: 'boolean', description: 'Send Ctrl-C before the text' }
+    ]
+  }),
   cmd('terminal leftovers', 'processes:leftovers', 'H', 'F', 'R', 'Processes an earlier run left behind'),
   cmd('terminal stop', 'processes:stop', 'H', 'F', 'W', 'Stop leftover processes')
 ]

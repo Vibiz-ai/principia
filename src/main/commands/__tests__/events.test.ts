@@ -1,4 +1,5 @@
 /** CLI-FIRST.md §9 (scoping): which business an event belongs to, and who may see it on watch. */
+import { COMMAND_SCHEMA_STRING } from '../../../shared/commands/version'
 import { describe, expect, it } from 'vitest'
 import { FOUNDER_CLI } from '../../../shared/commands/types'
 import { eventCompany, eventVisible } from '../events'
@@ -33,7 +34,7 @@ d('agent-context (§10)', () => {
     const f = makeFixture()
     const r = await f.layer.call({ v: 1, command: ['agent-context'] }, { kind: 'caller', caller: AGENT_A })
     const ctx = (r.ok && 'result' in r ? r.result : null) as { schemaVersion: string; caller: { kind: string; business: { id: string } }; commands: { command: string }[]; commandsHash: string }
-    expect(ctx.schemaVersion).toBe('1.0')
+    expect(ctx.schemaVersion).toBe(COMMAND_SCHEMA_STRING)
     expect(ctx.caller).toMatchObject({ kind: 'agent', business: { id: CO_A } })
     const names = ctx.commands.map((c) => c.command)
     expect(names).toContain('task create')

@@ -1,0 +1,96 @@
+/**
+ * CLI-FIRST.md §10: a command's flags and JSON Schema, from its spec (composites) or its channel's zod request schema
+ * (z.toJSONSchema). agent-context, `principia <command> --help` and the generated MCP tools all read these, so the CLI
+ * and MCP take exactly the same arguments.
+ */
+import type { CommandSpec, FlagSpec } from '../../shared/commands/types'
+import { channelOf, pathKey } from '../../shared/commands/registry'
+
+export interface FlagView {
+  name: string
+  flag: string
+  type: string
+  required: boolean
+  description: string | null
+  enum?: readonly unknown[]
+}
+
+export const kebab = (s: string): string => s.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)
+
+const JSON_TYPE: Record<FlagSpec['type'], string> = { string: 'string', number: 'number', boolean: 'boolean', json: 'object' }
+
+/** A composite's flags as a JSON Schema object (additional properties allowed: envelope flags ride along). */
+export function schemaOfFlags(flags: readonly FlagSpec[]): Record<string, unknown> {
+  const properties: Record<string, unknown> = {}
+  for (const f of flags) {
+    properties[f.name] = { ...(f.type === 'json' ? {} : { type: JSON_TYPE[f.type] }), description: f.description, ...(f.enum ? { enum: f.enum } : {}) }
+  }
+  const required = flags.filter((f) => f.required).map((f) => f.name)
+  return { type: 'object', properties, ...(required.length ? { required } : {}) }
+}
+
+/** The command's input schema: its flags (composite) or its channel's request schema; null when it takes nothing known. */
+export function inputSchemaOf(spec: CommandSpec, requestSchema?: (channel: string) => Record<string, unknown> | null): Record<string, unknown> | null {
+  if (spec.flags) return schemaOfFlags(spec.flags)
+  const ch = channelOf(spec)
+  if (!ch || !requestSchema) return null
+  try {
+    return requestSchema(ch)
+  } catch {
+    return null
+  }
+}
+
+/** The object branch of a schema (a request that is `{…} | undefined` is an anyOf). */
+function objectOf(schema: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!schema) return null
+  if (schema.type === 'object' || schema.properties) return schema
+  for (const k of ['anyOf', 'oneOf']) {
+    const alts = schema[k]
+    if (Array.isArray(alts)) {
+      const o = alts.find((a) => a && typeof a === 'object' && ((a as Record<string, unknown>).type === 'object' || (a as Record<string, unknown>).properties))
+      if (o) return o as Record<string, unknown>
+    }
+  }
+  return null
+}
+
+function typeOf(p: Record<string, unknown>): string {
+  if (typeof p.type === 'string') return p.type
+  if (Array.isArray(p.type)) return p.type.filter((t) => t !== 'null').join('|') || 'any'
+  if (Array.isArray(p.enum)) return 'string'
+  if (Array.isArray(p.anyOf)) return [...new Set((p.anyOf as Record<string, unknown>[]).map((a) => typeOf(a)).filter((t) => t !== 'null'))].join('|') || 'any'
+  return 'any'
+}
+
+/** Top-level flags of a command (one level: nested objects are passed as JSON, `--task '{…}'` or `--args '{…}'`). */
+export function flagsOfSchema(spec: CommandSpec, schema: Record<string, unknown> | null): FlagView[] {
+  if (spec.flags) return spec.flags.map((f) => ({ name: f.name, flag: `--${kebab(f.name)}`, type: f.type, required: !!f.required, description: f.description, ...(f.enum ? { enum: f.enum } : {}) }))
+  const o = objectOf(schema)
+  const props = (o?.properties ?? {}) as Record<string, Record<string, unknown>>
+  const req = new Set(Array.isArray(o?.required) ? (o!.required as string[]) : [])
+  return Object.entries(props).map(([name, p]) => ({
+    name,
+    flag: `--${kebab(name)}`,
+    type: typeOf(p ?? {}),
+    required: req.has(name),
+    description: typeof p?.description === 'string' ? p.description : null,
+    ...(Array.isArray(p?.enum) ? { enum: p.enum as unknown[] } : {})
+  }))
+}
+
+/** `principia task create --task <json> [--request-id <id>] [--json]` */
+export function usageOf(spec: CommandSpec, schema: Record<string, unknown> | null): string {
+  const pos = spec.positional ?? []
+  const flags = flagsOfSchema(spec, schema).filter((f) => !pos.includes(f.name))
+  const one = (f: FlagView): string => (f.type === 'boolean' ? f.flag : `${f.flag} <${f.type === 'object' || f.type === 'array' ? 'json' : f.name}>`)
+  return [
+    `principia ${pathKey(spec.path)}`,
+    ...pos.map((p) => `<${p}>`),
+    ...flags.filter((f) => f.required).map(one),
+    ...flags.filter((f) => !f.required).map((f) => `[${one(f)}]`),
+    ...(spec.risk !== 'read' ? ['[--request-id <id>]'] : []),
+    ...(spec.list ? ['[--limit <n>] [--cursor <c>]'] : []),
+    '[--json]'
+  ].join(' ')
+}

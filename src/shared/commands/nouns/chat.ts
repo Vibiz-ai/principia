@@ -4,13 +4,22 @@ import { cmd, LIST } from '../define'
 export const CHAT = [
   cmd('chat list', 'sessions:list', 'A', 'B', 'R', 'Chats and terminals', { list: LIST, general: true }),
   cmd('chat start', 'sessions:create', 'A', 'B', 'W', 'Start a chat (or a terminal) in a business', { general: true, startsAgent: true }),
-  cmd('chat show', 'chat:snapshot', 'A', 'M', 'R', 'A chat\'s transcript', { positional: ['id'] }),
-  cmd('chat send', 'chat:send', 'A', 'M', 'W', 'Send a message to a chat', { positional: ['id', 'text'] }),
-  cmd('chat interrupt', 'chat:interrupt', 'A', 'M', 'W', 'Stop the current turn', { positional: ['id'] }),
+  cmd('chat show', 'chat:snapshot', 'A', 'M', 'R', 'A chat\'s transcript', { positional: ['id'], generalAny: true }),
+  cmd('chat result', '@chat.result', 'A', 'M', 'R', 'How a chat is doing (working, needs_you, done) and its latest answer', {
+    positional: ['id'],
+    generalAny: true,
+    flags: [
+      { name: 'id', type: 'string', required: true, description: 'The chat (session id)' },
+      { name: 'waitS', type: 'number', description: 'Wait up to this many seconds for its turn to end (max 600)' }
+    ],
+    examples: ['principia chat result s_abc --wait-s 120']
+  }),
+  cmd('chat send', 'chat:send', 'A', 'M', 'W', 'Send a message to a chat', { positional: ['id', 'text'], generalAny: true }),
+  cmd('chat interrupt', 'chat:interrupt', 'A', 'M', 'W', 'Stop the current turn', { positional: ['id'], generalAny: true }),
   cmd('chat model', 'chat:setModel', 'A', 'M', 'W', 'Change a chat\'s model'),
   cmd('chat files', 'chat:files', 'A', 'M', 'R', 'Files a chat can mention'),
   cmd('chat rename', 'sessions:rename', 'A', 'M', 'W', 'Rename a chat'),
-  cmd('chat stop', 'sessions:kill', 'A', 'M', 'W', 'Stop a chat or terminal', { positional: ['id'] }),
+  cmd('chat stop', 'sessions:kill', 'A', 'M', 'W', 'Stop a chat or terminal', { positional: ['id'], generalAny: true }),
   cmd('chat restart', 'sessions:restart', 'A', 'M', 'W', 'Start an ended chat again', { positional: ['id'] }),
   cmd('chat retry', 'sessions:retry', 'A', 'M', 'W', 'Retry a chat that failed to start', { positional: ['id'] }),
   cmd('chat handoff', 'sessions:handoff', 'A', 'M', 'W', 'Hand a chat to Claude or Codex'),

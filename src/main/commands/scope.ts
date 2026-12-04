@@ -315,7 +315,8 @@ export function checkScope(spec: CommandSpec, caller: Caller, req: unknown, host
   }
 
   if (caller.kind === 'general') {
-    if (spec.scope === 'mine') for (const x of ids) if (!ownsEntity(caller, x.kind, x.id, host)) throw notFound()
+    // generalAny (§4): General reads, sends to, stops and waits on any chat of any business, not only its own
+    if (spec.scope === 'mine' && !spec.generalAny) for (const x of ids) if (!ownsEntity(caller, x.kind, x.id, host)) throw notFound()
     return { companyId: single(companies), req, visible: null }
   }
 

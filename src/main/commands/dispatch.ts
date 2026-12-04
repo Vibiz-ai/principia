@@ -27,9 +27,15 @@ import { AGENT_MAX_BYTES, bound, cursorAfterBound, decodeCursor, FOUNDER_MAX_BYT
 import { UNDO } from './undo'
 
 /** How a call arrived. `caller` = in-process clients that already know who calls (tests, MCP in main, Slack runs). */
+/** A streaming command's line writer (`watch` over the socket); onClose runs when the client goes away. */
+export interface StreamSink {
+  write(line: unknown): void
+  onClose(fn: () => void): void
+}
+
 export type Transport =
-  | { kind: 'socket'; token: string | null; peerPid?: number | null }
-  | { kind: 'caller'; caller: Caller; tokenId?: string | null; depth?: number; ownerId?: string | null }
+  | { kind: 'socket'; token: string | null; peerPid?: number | null; stream?: StreamSink }
+  | { kind: 'caller'; caller: Caller; tokenId?: string | null; depth?: number; ownerId?: string | null; stream?: StreamSink }
   | { kind: 'founder-cli' }
 
 export interface CompositeCtx {
@@ -38,6 +44,10 @@ export interface CompositeCtx {
   layer: CommandLayer
   spec: CommandSpec
   decision: ScopeDecision
+  /** the envelope's paging and wait (composites that page or wait themselves) */
+  env: Pick<CallEnvelope, 'limit' | 'cursor' | 'wait'>
+  /** a streaming command's writer (socket only) */
+  stream?: StreamSink
 }
 export type Composite = (args: Record<string, unknown>, ctx: CompositeCtx) => Promise<unknown> | unknown
 
@@ -72,6 +82,8 @@ export interface LayerDeps {
   peerStatus?: () => 'ok' | 'unavailable'
   /** the business's display name for cards */
   companyName?(id: string): string | null
+  /** a business by its name (exact, case-insensitive) or id; null = none or several */
+  companyIdOf?(nameOrId: string): string | null
   redact?(s: string): string
   now?(): number
   /** channels the phone may reach (remote/api.ts PHONE_CHANNELS) */
@@ -93,6 +105,7 @@ interface Resolved {
   ownerId: string | null
   /** the token id when the token itself is not at hand (an approved call runs under the asker's token) */
   tokenId?: string | null
+  stream?: StreamSink
 }
 
 export class CommandLayer {
@@ -216,6 +229,8 @@ export class CommandLayer {
     const channel = channelOf(spec)
     let req: unknown
     try {
+      // `--business Acme`: a business named by its name is its id from here on (an unknown name is not found)
+      env = { ...env, args: this.businessByName(env.args, who.caller) }
       // a business caller's own business goes in before validation (some requests require one)
       const own = callerCompany(who.caller)
       const at = channel && own ? this.d.takesCompany(channel) : null
@@ -413,7 +428,7 @@ export class CommandLayer {
         const name = compositeOf(spec)!
         const fn = this.d.composites?.[name]
         if (!fn) throw new HiveError('not_implemented', `${meta.command} is not built yet`)
-        return await fn((x.req ?? {}) as Record<string, unknown>, { caller: who.caller, token: who.token, layer: this, spec, decision })
+        return await fn((x.req ?? {}) as Record<string, unknown>, { caller: who.caller, token: who.token, layer: this, spec, decision, env: { limit: x.env.limit, cursor: x.env.cursor, wait: x.env.wait }, ...(who.stream ? { stream: who.stream } : {}) })
       })
     } catch (e) {
       const err = HiveError.from(e)
@@ -502,6 +517,17 @@ export class CommandLayer {
     return null
   }
 
+  private businessByName(args: unknown, caller: Caller): unknown {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return args
+    const a = args as Record<string, unknown>
+    const v = a.companyId
+    if (typeof v !== 'string' || !v || /^co_[A-Za-z0-9_-]+$/.test(v) || !this.d.companyIdOf) return args
+    const id = this.d.companyIdOf(v)
+    // a business caller learns nothing about other businesses' names (§4)
+    if (!id) throw new HiveError('not_found', callerCompany(caller) ? 'Not found' : `No business called "${v}"`)
+    return { ...a, companyId: id }
+  }
+
   private specOf(command: CallEnvelope['command']): CommandSpec | null {
     if (Array.isArray(command)) return byPath(command)
     const s = String(command ?? '')
@@ -510,13 +536,13 @@ export class CommandLayer {
   }
 
   private async resolve(t: Transport, env: CallEnvelope): Promise<Resolved> {
-    if (t.kind === 'caller') return { caller: t.caller, token: null, depth: t.depth ?? (t.caller.kind === 'founder' ? 0 : 1), ownerId: t.ownerId ?? ownerIdsOf(t.caller)[0] ?? null }
+    if (t.kind === 'caller') return { caller: t.caller, token: null, depth: t.depth ?? (t.caller.kind === 'founder' ? 0 : 1), ownerId: t.ownerId ?? ownerIdsOf(t.caller)[0] ?? null, ...(t.stream ? { stream: t.stream } : {}) }
     if (t.kind === 'founder-cli') return { caller: { kind: 'founder', via: 'cli', personId: 'founder' }, token: null, depth: 0, ownerId: null }
     const tok = t.token ?? env.token ?? null
     if (!tok) throw new HiveError('token_expired', 'No Principia token. Run this inside a Principia session (PRINCIPIA_TOKEN), or pair this terminal.')
     const info = this.d.tokens.verify(tok)
     if (this.d.peerCheck) await this.d.peerCheck(info, t.peerPid)
-    return { caller: info.caller, token: info, depth: info.depth, ownerId: info.ownerId }
+    return { caller: info.caller, token: info, depth: info.depth, ownerId: info.ownerId, ...(t.stream ? { stream: t.stream } : {}) }
   }
 
   private principalOf(who: Resolved): string {

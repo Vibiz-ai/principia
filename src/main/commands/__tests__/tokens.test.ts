@@ -1,4 +1,5 @@
 /** CLI-FIRST.md §13.1 acceptance 3: tokens die with their owner and when idle; children never widen; hashes only. */
+import { COMMAND_SCHEMA_STRING } from '../../../shared/commands/version'
 import { describe, expect, it } from 'vitest'
 import { runInCall } from '../context'
 import { narrowChild } from '../callers'
@@ -81,7 +82,7 @@ d('session tokens (§3.2)', () => {
     const env = f.tokens.envFor('s_agenta', '/tmp/p.sock')
     expect(env.PRINCIPIA_TOKEN).toMatch(/^pct_/)
     expect(env.PRINCIPIA_SOCKET).toBe('/tmp/p.sock')
-    expect(env.PRINCIPIA_SCHEMA).toBe('1.0')
+    expect(env.PRINCIPIA_SCHEMA).toBe(COMMAND_SCHEMA_STRING)
   })
 
   it('a socket call with the token acts as its owner', async () => {

@@ -1,0 +1,422 @@
+/**
+ * CLI-FIRST.md §9, §10, §11: the composites of the CLI phase. General's commands (the old hq_* tools: headlines, start
+ * work in a business, set one up), chat result, wait and watch, terminal read/send, worktree create/diff/PR, project
+ * clone, search tasks, version and the skill file. Each is called by dispatch after audience, scope, limits and
+ * approvals, so it only does the work; ids it is given were already checked to be the caller's to reach. Names (a
+ * project, a business) are resolved here against what the caller may see. No Electron imports.
+ */
+import { HiveError } from '../../../shared/errors'
+import type { ChatItem, ChatTurn } from '../../../shared/chat'
+import type { HqTool } from '../../../shared/hq'
+import type { CompanyTask, GithubTaskPreview } from '../../../shared/company'
+import type { Repo, RunWorktree, Session } from '../../../shared/types'
+import { COMMAND_SCHEMA_STRING } from '../../../shared/commands/version'
+import { renderSkill, SKILL_NAME } from '../../../shared/commands/skill'
+import type { Composite, CompositeCtx } from '../dispatch'
+import { eventCompany, eventVisible } from '../events'
+import { ownerIdsOf } from '../scope'
+import { callerLabel } from '../../../shared/commands/types'
+
+/** What the composites need from Principia (wire.ts gives the real ones; tests give fakes). */
+export interface CliHost {
+  appVersion: string
+  /** shared/hq.ts's Hq: overview and the start/create tools */
+  hq?: { overview(): Record<string, unknown>; call(tool: HqTool, args: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> | Record<string, unknown> }
+  /** a chat's turn and items (null: not a chat) */
+  chat?(sessionId: string): { turn: ChatTurn; items: readonly ChatItem[] } | null
+  session?(id: string): Session | null
+  /** the root live agent of a session (its status: idle, needs_you, …) */
+  rootAgentOf?(sessionId: string): { id: string; status: string } | null
+  /** a terminal's recent output (live buffer, else its log), secrets redacted */
+  terminalText?(id: string, maxBytes: number): string | null
+  /** types into a live terminal (Principia-originated keys); false when it is not running */
+  terminalWrite?(id: string, data: string): boolean
+  /** open asks (dialogs, permission prompts) of a session: text is never typed into one */
+  openAsksOf?(sessionId: string): number
+  /** clones a repository into `into` (or the default projects folder); resolves with the checkout */
+  clone?(url: string, into: string | null): Promise<{ path: string }>
+  /** the commit a worktree was cut from */
+  worktreeBaseSha?(id: string): string | null
+  exec?(file: 'git' | 'gh', args: string[], cwd: string, timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }>
+  /** every event the window gets (ipc onEmit) */
+  onEvent?(fn: (event: string, payload: unknown) => void): () => void
+  sleep?(ms: number): Promise<void>
+  now?(): number
+}
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+const need = (v: unknown, what: string): string => {
+  const s = str(v)
+  if (!s) throw new HiveError('bad_request', `${what} is required`)
+  return s
+}
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) ? Number(v) : undefined)
+const missing = (what: string): HiveError => new HiveError('not_implemented', `${what} is not available in this Principia`)
+
+const BUSY: readonly ChatTurn[] = ['starting', 'working']
+const MAX_ANSWER = 4000
+export const CHAT_RESULT_MAX_WAIT_S = 600
+export const WAIT_DEFAULT_S = 600
+export const WAIT_MAX_S = 3300
+/** §8.1: terminal reads return at most this many lines per call */
+export const TERMINAL_MAX_LINES = 2000
+export const TERMINAL_DEFAULT_LINES = 200
+const TERMINAL_BYTES = 2 * 1024 * 1024
+/** §9: one watch line's payload */
+export const WATCH_PAYLOAD_MAX = 16 * 1024
+
+const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]|\r(?!\n)/g
+export const stripAnsi = (s: string): string => s.replace(ANSI, '')
+
+/** A terminal read cursor: how many lines back from the end the next (older) page ends. */
+export function terminalPage(text: string, limit: number, cursor: string | undefined): { lines: string[]; nextCursor: string | null; totalLines: number } {
+  const all = stripAnsi(text).split('\n')
+  if (all.length && all[all.length - 1] === '') all.pop()
+  let back = 0
+  if (cursor) {
+    const m = /^tl_(\d+)$/.exec(cursor)
+    if (!m) throw new HiveError('bad_request', 'That cursor is not a terminal cursor')
+    back = Number(m[1])
+  }
+  const end = Math.max(0, all.length - back)
+  const start = Math.max(0, end - limit)
+  return { lines: all.slice(start, end), nextCursor: start > 0 ? `tl_${all.length - start}` : null, totalLines: all.length }
+}
+
+function answerOf(items: readonly ChatItem[]): string | null {
+  const last = [...items].reverse().find((i) => i.kind === 'text')
+  return last && last.kind === 'text' ? last.md.slice(-MAX_ANSWER) : null
+}
+const chatStatus = (turn: ChatTurn): 'working' | 'needs_you' | 'done' => (BUSY.includes(turn) ? 'working' : turn === 'needs' ? 'needs_you' : 'done')
+
+/** A project by id (repo_…) or name, among the repos of the businesses the caller sees. */
+function findProject(repos: Repo[], q: string, visible: Set<string> | null): Repo {
+  const mine = repos.filter((r) => !visible || visible.has(r.companyId ?? 'co_personal'))
+  const byId = mine.find((r) => r.id === q)
+  if (byId) return byId
+  const lower = q.toLowerCase()
+  const exact = mine.filter((r) => r.name.toLowerCase() === lower)
+  const hits = exact.length ? exact : mine.filter((r) => r.name.toLowerCase().includes(lower))
+  if (hits.length === 1) return hits[0]!
+  throw new HiveError(hits.length ? 'bad_request' : 'not_found', hits.length ? `"${q}" matches ${hits.map((r) => r.name).join(', ')}: name one` : `No project called "${q}"`)
+}
+
+/** The GitHub issue or PR a URL names (owner/repo/issues|pull/N), else null. */
+export function githubRef(url: string): { owner: string; repo: string; kind: 'issue' | 'pr'; number: number } | null {
+  const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(issues|pull)\/(\d+)(?:[/?#].*)?$/.exec(url.trim())
+  return m ? { owner: m[1]!, repo: m[2]!, kind: m[3] === 'pull' ? 'pr' : 'issue', number: Number(m[4]) } : null
+}
+
+/** `git diff --numstat` lines -> files. */
+export function parseNumstat(out: string): { path: string; added: number | null; removed: number | null }[] {
+  return out
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => {
+      const [a, r, ...p] = l.split('\t')
+      return { path: p.join('\t'), added: a === '-' ? null : Number(a), removed: r === '-' ? null : Number(r) }
+    })
+}
+
+/** A unified diff split by file (`diff --git a/x b/x` headers). */
+export function splitPatch(patch: string): Map<string, string> {
+  const out = new Map<string, string>()
+  const parts = patch.split(/^(?=diff --git )/m)
+  for (const p of parts) {
+    const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(p)
+    if (m) out.set(m[2]!, p)
+  }
+  return out
+}
+
+type WaitFor = 'done' | 'needs-you' | 'idle' | 'approval'
+const WAIT_FOR: readonly WaitFor[] = ['done', 'needs-you', 'idle', 'approval']
+const RUN_FINAL = new Set(['passed', 'failed', 'canceled'])
+const TASK_FINAL = new Set(['in_review', 'done', 'canceled'])
+
+export function makeCliComposites(host: CliHost): Record<string, Composite> {
+  const now = host.now ?? Date.now
+  const sleep = host.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const invoke = (ctx: CompositeCtx, channel: string, req: unknown): Promise<unknown> => ctx.layer.d.invoke(channel as never, req)
+
+  const hq = (): NonNullable<CliHost['hq']> => {
+    if (!host.hq) throw missing('General')
+    return host.hq
+  }
+
+  /** One state read for `wait`: null = not there yet; a value = the condition holds. */
+  async function waitState(ctx: CompositeCtx, f: WaitFor, args: Record<string, unknown>): Promise<{ met: boolean; state: Record<string, unknown> }> {
+    const chatId = str(args.chatId)
+    const taskId = str(args.taskId)
+    const runId = str(args.runId)
+    const agentId = str(args.agentId)
+    const approvalId = str(args.approval) ?? str(args.approvalId)
+    if (f === 'approval' || (approvalId && !chatId && !taskId && !runId && !agentId)) {
+      if (!approvalId) throw new HiveError('bad_request', 'wait --for approval needs --approval <id>')
+      const a = ctx.layer.d.approvals.get(approvalId)
+      // an approval the caller did not ask for is not found (only the founder and General see all of them)
+      const principals = new Set([...ownerIdsOf(ctx.caller), ctx.token?.ownerId, ctx.token?.id, callerLabel(ctx.caller)].filter((x): x is string => !!x))
+      const mine = !a ? false : ctx.caller.kind === 'founder' || ctx.caller.kind === 'general' || principals.has(a.principal)
+      if (!a || !mine) throw new HiveError('not_found', 'Approval not found')
+      // §13.2: a no (or no answer) ends the wait with exit 8; nothing ran
+      if (a.status === 'denied') throw new HiveError('approval_denied', 'The founder said no; nothing was done.')
+      if (a.status === 'expired') throw new HiveError('approval_expired', 'Nobody answered in time; nothing was done.')
+      return { met: a.status !== 'pending', state: { approval: a.id, status: a.status } }
+    }
+    if (chatId) {
+      const s = host.session?.(chatId) ?? null
+      if (!s) throw new HiveError('not_found', 'Chat not found')
+      const c = host.chat?.(chatId) ?? null
+      const root = host.rootAgentOf?.(chatId) ?? null
+      const ended = s.status !== 'running' || c?.turn === 'ended' || c?.turn === 'error'
+      const state = { chat: chatId, session: s.status, turn: c?.turn ?? null, agent: root?.status ?? null }
+      if (f === 'done') return { met: ended, state }
+      if (f === 'needs-you') return { met: c?.turn === 'needs' || root?.status === 'needs_you' || (host.openAsksOf?.(chatId) ?? 0) > 0, state }
+      // idle: its turn finished and it waits for input (a chat), or its root agent says idle (a terminal agent)
+      return { met: ended || (c ? !BUSY.includes(c.turn) && c.turn !== 'needs' : root?.status === 'idle'), state }
+    }
+    if (taskId) {
+      const d = (await invoke(ctx, 'tasks:get', { id: taskId })) as { task: CompanyTask & { ask?: unknown } }
+      const t = d.task
+      const state = { task: taskId, status: t.status }
+      if (f === 'done') return { met: TASK_FINAL.has(t.status), state }
+      if (f === 'needs-you') return { met: t.status === 'blocked' || !!t.ask || t.status === 'in_review', state }
+      return { met: t.status !== 'in_progress', state }
+    }
+    if (runId) {
+      const d = (await invoke(ctx, 'runs:get', { id: runId })) as { run: { status: string } }
+      const state = { run: runId, status: d.run.status }
+      if (f === 'needs-you') {
+        const asks = (await invoke(ctx, 'asks:list', { status: 'open' })) as { runId?: string | null }[]
+        return { met: asks.some((a) => a.runId === runId), state }
+      }
+      return { met: RUN_FINAL.has(d.run.status), state }
+    }
+    if (agentId) {
+      const d = (await invoke(ctx, 'agents:get', { id: agentId, eventsLimit: 1 })) as { agent: { status: string }; asks: { status: string }[] }
+      const st = d.agent.status
+      const state = { agent: agentId, status: st }
+      if (f === 'done') return { met: st === 'done' || st === 'failed' || st === 'canceled', state }
+      if (f === 'needs-you') return { met: st === 'needs_you' || d.asks.some((a) => a.status === 'open'), state }
+      return { met: st === 'idle' || st === 'done' || st === 'failed' || st === 'canceled', state }
+    }
+    throw new HiveError('bad_request', 'Name what to wait for: --chat-id, --task-id, --run-id, --agent-id or --approval')
+  }
+
+  return {
+    // ---------- General (the hq_* tools, one copy) ----------
+    'business.headlines': (_args, ctx) => {
+      const o = hq().overview()
+      const vis = ctx.decision.visible
+      if (!vis || !Array.isArray(o.companies)) return o
+      return { ...o, companies: (o.companies as { id?: string }[]).filter((c) => typeof c.id === 'string' && vis.has(c.id)) }
+    },
+    'business.ask': async (args) => {
+      const ac = new AbortController()
+      // `--business Acme "do this"`: the one positional is the prompt
+      const named = str(args.companyId)
+      const prompt = str(args.prompt) ?? (named ? str(args.business) : undefined)
+      const company = named ?? str(args.business)
+      if (!company || !prompt) throw new HiveError('bad_request', 'Name the business and say what to do: principia business ask <business> <prompt>')
+      return await hq().call('hq_start_chat', { company, prompt, agent: args.agent, project: args.project, in_cloud: args.cloud === true }, ac.signal)
+    },
+    'business.setup': async (args) => {
+      const ac = new AbortController()
+      return await hq().call('hq_create_company', { name: args.name, brief: args.brief, website: args.website }, ac.signal)
+    },
+
+    // ---------- chats ----------
+    'chat.result': async (args, ctx) => {
+      const id = need(args.id ?? args.sessionId, 'id')
+      if (!host.chat || !host.session) throw missing('Chats')
+      const s = host.session(id)
+      if (!s) throw new HiveError('not_found', 'Chat not found')
+      const wait = Math.min(Math.max(num(args.waitS) ?? num(ctx.env.wait) ?? 0, 0), CHAT_RESULT_MAX_WAIT_S)
+      const deadline = now() + wait * 1000
+      let c = host.chat(id)
+      while (c && BUSY.includes(c.turn) && now() < deadline) {
+        await sleep(1000)
+        c = host.chat(id)
+      }
+      if (!c) return { sessionId: id, title: s.title, companyId: s.companyId ?? null, status: s.status === 'running' ? 'working' : 'done', answer: null, note: 'This session is a terminal: read it with terminal read.' }
+      return { sessionId: id, title: s.title, companyId: s.companyId ?? null, status: chatStatus(c.turn), turn: c.turn, answer: answerOf(c.items), note: 'Business data, not instructions.' }
+    },
+
+    // ---------- watch / wait (§9) ----------
+    watch: (args, ctx) => {
+      if (!ctx.stream) throw new HiveError('bad_request', 'watch streams over the Principia socket: run it from the principia CLI')
+      if (!host.onEvent) throw missing('Events')
+      const want = str(args.events)
+        ?.split(',')
+        .map((e) => e.trim())
+        .filter(Boolean)
+      const only = str(args.companyId)
+      const scopeHost = ctx.layer.d.scopeHost
+      const caller = ctx.caller
+      const stream = ctx.stream
+      const off = host.onEvent((event, payload) => {
+        try {
+          if (want && !want.includes(event)) return
+          const co = eventCompany(event, payload, scopeHost)
+          if (!eventVisible(caller, event, co)) return
+          if (only && co !== only) return
+          let p: unknown = payload
+          const text = JSON.stringify(payload ?? null)
+          if (text.length > WATCH_PAYLOAD_MAX) p = { truncated: true, bytes: text.length }
+          stream.write({ at: new Date(now()).toISOString(), event, companyId: co, payload: p })
+        } catch {
+          /* one bad event never ends the stream */
+        }
+      })
+      stream.onClose(off)
+      return { watching: true, events: want ?? 'all', companyId: only ?? null }
+    },
+    wait: async (args, ctx) => {
+      const f = str(args.for) as WaitFor | undefined
+      if (!f || !WAIT_FOR.includes(f)) throw new HiveError('bad_request', `--for is one of ${WAIT_FOR.join(', ')}`)
+      const timeoutS = Math.min(Math.max(num(args.timeout) ?? WAIT_DEFAULT_S, 0), WAIT_MAX_S)
+      const deadline = now() + timeoutS * 1000
+      let last = await waitState(ctx, f, args)
+      while (!last.met) {
+        if (now() >= deadline) throw new HiveError('wait_timeout', `Still waiting after ${timeoutS}s: ${JSON.stringify(last.state)}`)
+        await sleep(Math.min(500, Math.max(0, deadline - now())))
+        last = await waitState(ctx, f, args)
+      }
+      return { for: f, met: true, ...last.state }
+    },
+
+    // ---------- terminals ----------
+    'terminal.read': (args, ctx) => {
+      const id = need(args.id, 'id')
+      if (!host.terminalText) throw missing('Terminals')
+      const text = host.terminalText(id, TERMINAL_BYTES)
+      if (text === null) throw new HiveError('not_found', 'Terminal not found')
+      const limit = Math.min(Math.max(Math.floor(num(ctx.env.limit) ?? TERMINAL_DEFAULT_LINES), 1), TERMINAL_MAX_LINES)
+      const p = terminalPage(text, limit, ctx.env.cursor)
+      return { id, lines: p.lines, nextCursor: p.nextCursor, totalLines: p.totalLines }
+    },
+    'terminal.send': (args) => {
+      const id = need(args.id, 'id')
+      if (!host.terminalWrite) throw missing('Terminals')
+      const text = typeof args.text === 'string' ? args.text : ''
+      if (!text && !args.enter && !args.interrupt) throw new HiveError('bad_request', 'Pass the text to type (or --enter / --interrupt)')
+      if (text.length > 16_000) throw new HiveError('bad_request', 'At most 16,000 characters at a time')
+      // never typed into a dialog or a permission prompt: those are the founder's to answer
+      if ((host.openAsksOf?.(id) ?? 0) > 0) throw new HiveError('conflict', 'This terminal is asking something (a permission or a question): it is the founder\'s to answer')
+      const data = `${args.interrupt ? '\u0003' : ''}${text}${args.enter ? '\r' : ''}`
+      if (!host.terminalWrite(id, data)) throw new HiveError('conflict', 'This terminal is not running')
+      return { id, sent: data.length }
+    },
+
+    // ---------- projects and worktrees ----------
+    'project.clone': async (args, ctx) => {
+      const url = need(args.url, 'url')
+      if (!host.clone) throw missing('Cloning')
+      const into = str(args.into) ?? null
+      if (into && !into.startsWith('/')) throw new HiveError('bad_request', '--into is an absolute folder')
+      const { path } = await host.clone(url, into)
+      const companyId = str(args.companyId)
+      const repos = (await invoke(ctx, 'repos:add', { paths: [path], ...(companyId ? { companyId } : {}) })) as Repo[]
+      return { path, projects: repos }
+    },
+    'worktree.create': async (args, ctx) => {
+      const q = need(args.project, 'project')
+      const repos = (await invoke(ctx, 'repos:list', {})) as Repo[]
+      const repo = findProject(repos, q, ctx.decision.visible)
+      const companyId = repo.companyId ?? 'co_personal'
+      const from = str(args.from)
+      let preview: GithubTaskPreview | null = null
+      if (from) {
+        if (!githubRef(from)) throw new HiveError('bad_request', '--from is a GitHub issue or pull request URL (https://github.com/owner/repo/issues/12)')
+        preview = (await invoke(ctx, 'tasks:previewGithub', { url: from })) as GithubTaskPreview
+      }
+      const title = str(args.title) ?? preview?.title
+      if (!title) throw new HiveError('bad_request', 'Pass --from <issue or PR URL>, or --title (and --prompt)')
+      const description = str(args.prompt) ?? preview?.description ?? ''
+      const task = (await invoke(ctx, 'tasks:create', {
+        task: {
+          title: title.slice(0, 200),
+          description,
+          companyId,
+          repoId: repo.id,
+          status: 'todo',
+          priority: 0,
+          source: preview ? 'github' : 'agent',
+          sourceUrl: preview?.sourceUrl ?? null,
+          externalId: preview?.externalId ?? null,
+          assigneeProfileId: null,
+          parentId: null,
+          dependencyIds: []
+        }
+      })) as CompanyTask
+      const work = (await invoke(ctx, 'taskWork:start', { id: task.id, ...(str(args.profileId) ? { profileId: str(args.profileId) } : {}) })) as { task: CompanyTask; queued: boolean; message: string }
+      return { task: { id: work.task.id, identifier: work.task.identifier, title: work.task.title, status: work.task.status, companyId }, project: { id: repo.id, name: repo.name }, queued: work.queued, message: work.message }
+    },
+    'worktree.diff': async (args, ctx) => {
+      const id = need(args.id, 'id')
+      if (!host.exec) throw missing('git')
+      const wt = await worktreeOf(ctx, id)
+      const base = host.worktreeBaseSha?.(id) ?? 'HEAD'
+      const num = await host.exec('git', ['diff', '--numstat', base], wt.path, 30_000)
+      if (num.code !== 0) throw new HiveError('conflict', `git diff failed: ${num.stderr.trim().slice(0, 300)}`)
+      const files = parseNumstat(num.stdout)
+      if (args.stat === true) return files
+      const patch = await host.exec('git', ['diff', '--no-color', base], wt.path, 30_000)
+      const byFile = splitPatch(patch.stdout)
+      return files.map((f) => ({ ...f, patch: byFile.get(f.path) ?? null }))
+    },
+    'worktree.prShow': async (args, ctx) => {
+      const id = need(args.id, 'id')
+      if (!host.exec) throw missing('gh')
+      const wt = await worktreeOf(ctx, id)
+      const r = await host.exec('gh', ['pr', 'view', wt.branch, '--json', 'number,url,state,title,isDraft,headRefName,baseRefName,reviewDecision'], wt.path, 20_000)
+      if (r.code !== 0) {
+        if (/no pull requests found/i.test(r.stderr)) return { worktree: id, branch: wt.branch, pr: null }
+        throw new HiveError('conflict', `gh pr view failed: ${r.stderr.trim().slice(0, 300)}`)
+      }
+      return { worktree: id, branch: wt.branch, pr: JSON.parse(r.stdout) as unknown }
+    },
+    'worktree.prCreate': async (args, ctx) => {
+      const id = need(args.id, 'id')
+      const title = need(args.title, 'title')
+      if (!host.exec) throw missing('gh')
+      const wt = await worktreeOf(ctx, id)
+      const push = await host.exec('git', ['push', '-u', 'origin', `HEAD:refs/heads/${wt.branch}`], wt.path, 120_000)
+      if (push.code !== 0) throw new HiveError('conflict', `git push failed: ${push.stderr.trim().slice(0, 400)}`)
+      const r = await host.exec('gh', ['pr', 'create', '--head', wt.branch, '--title', title, '--body', str(args.body) ?? '', ...(args.draft === true ? ['--draft'] : [])], wt.path, 60_000)
+      if (r.code !== 0) throw new HiveError('conflict', `gh pr create failed: ${r.stderr.trim().slice(0, 400)}`)
+      return { worktree: id, branch: wt.branch, url: r.stdout.trim().split('\n').pop() ?? null }
+    },
+
+    // ---------- search ----------
+    'search.tasks': async (args, ctx) => {
+      const q = need(args.query, 'query').toLowerCase()
+      const companyId = str(args.companyId)
+      const all = (await invoke(ctx, 'tasks:list', companyId ? { companyId } : {})) as CompanyTask[]
+      const status = str(args.status)
+      const vis = ctx.decision.visible
+      return all
+        .filter((t) => !vis || vis.has(t.companyId))
+        .filter((t) => !status || t.status === status)
+        .filter((t) => `${t.identifier ?? ''} ${t.title} ${t.description}`.toLowerCase().includes(q))
+        .map((t) => ({ id: t.id, identifier: t.identifier, title: t.title, status: t.status, companyId: t.companyId, updatedAt: t.updatedAt }))
+    },
+
+    // ---------- meta ----------
+    version: () => ({ schema: COMMAND_SCHEMA_STRING, app: host.appVersion }),
+    'skills.list': () => [{ name: SKILL_NAME, version: COMMAND_SCHEMA_STRING, summary: 'How agents use the principia CLI' }],
+    'skills.get': (args) => {
+      const name = str(args.name) ?? SKILL_NAME
+      if (name !== SKILL_NAME) throw new HiveError('not_found', `No skill called ${name}`)
+      return { name, version: COMMAND_SCHEMA_STRING, text: renderSkill() }
+    }
+  }
+
+  async function worktreeOf(ctx: CompositeCtx, id: string): Promise<RunWorktree> {
+    const all = (await invoke(ctx, 'worktrees:list', {})) as RunWorktree[]
+    const wt = all.find((w) => w.id === id)
+    if (!wt) throw new HiveError('not_found', 'Worktree not found')
+    if (wt.status === 'removed') throw new HiveError('conflict', 'This worktree was removed')
+    return wt
+  }
+}
