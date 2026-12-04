@@ -38,14 +38,14 @@ export function buildAppMenu(a: MenuActions): void {
     {
       label: 'File',
       submenu: [
-        { label: 'New Session', accelerator: 'CmdOrCtrl+N', click: () => a.ui({ kind: 'newSession' }) },
+        { label: 'New Chat in Project…', accelerator: 'CmdOrCtrl+N', click: () => a.ui({ kind: 'newSession' }) },
         { label: 'New Chat', accelerator: 'Alt+CmdOrCtrl+N', click: () => a.ui({ kind: 'newChat' }) },
         { label: 'New Workflow', accelerator: 'Shift+CmdOrCtrl+N', click: () => a.ui({ kind: 'newWorkflow' }) },
         { type: 'separator' },
-        { label: 'Add Repository…', accelerator: 'CmdOrCtrl+O', click: () => a.ui({ kind: 'addRepo' }) },
+        { label: 'Add Project…', accelerator: 'CmdOrCtrl+O', click: () => a.ui({ kind: 'addRepo' }) },
         { label: 'Import Workflow…', click: () => a.importWorkflow() },
         { type: 'separator' },
-        { label: 'Close Session', accelerator: 'CmdOrCtrl+W', click: () => a.ui({ kind: 'closeSession' }) },
+        { label: 'Close Chat', accelerator: 'CmdOrCtrl+W', click: () => a.ui({ kind: 'closeSession' }) },
         { label: 'Close Window', accelerator: 'Shift+CmdOrCtrl+W', click: () => a.hideWindow() }
       ]
     },

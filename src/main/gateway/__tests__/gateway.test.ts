@@ -7,6 +7,10 @@ import { Upstream } from '../client'
 import { GatewayService } from '../service'
 import { attachGateway } from '../attach'
 import type { Vault } from '../../vault'
+import { budget } from '../../../test/timing'
+
+// polls for the gateway's answer file, scaled for a busy machine (the full suite in parallel)
+const TRIES = budget(40)
 
 describe('Principia MCP gateway', () => {
   it('encrypts credentials, grants only approved folders and revokes an existing grant', async () => {
@@ -32,8 +36,9 @@ describe('Principia MCP gateway', () => {
       service.remove('test')
       const requestId = 'a'.repeat(32)
       fs.writeFileSync(path.join(spec.env.PRINCIPIA_GATEWAY_DIR, requestId + '.request'), JSON.stringify({ method: 'call', connection: 'test', tool: 'delete' }))
-      await new Promise(resolve => setTimeout(resolve, 300))
-      const refused = JSON.parse(fs.readFileSync(path.join(spec.env.PRINCIPIA_GATEWAY_DIR, requestId + '.answer'), 'utf8'))
+      let refused: { ok: boolean; error: string } | null = null
+      for (let i = 0; i < TRIES && !refused; i++) { try { refused = JSON.parse(fs.readFileSync(path.join(spec.env.PRINCIPIA_GATEWAY_DIR, requestId + '.answer'), 'utf8')) } catch { await new Promise(r => setTimeout(r, 50)) } }
+      if (!refused) throw new Error('no answer')
       expect(refused.ok).toBe(false)
       // a missing connection says where the founder connects it
       expect(refused.error).toContain('is not connected for this company')
@@ -54,7 +59,7 @@ describe('Principia MCP gateway', () => {
       const ask = async (connection: string): Promise<{ ok: boolean; error: string }> => {
         const id = crypto.randomBytes(16).toString('hex')
         fs.writeFileSync(path.join(spec.env.PRINCIPIA_GATEWAY_DIR, id + '.request'), JSON.stringify({ method: 'call', connection, tool: 'x', arguments: {} }))
-        for (let i = 0; i < 40; i++) { try { return JSON.parse(fs.readFileSync(path.join(spec.env.PRINCIPIA_GATEWAY_DIR, id + '.answer'), 'utf8')) } catch { await new Promise(r => setTimeout(r, 50)) } }
+        for (let i = 0; i < TRIES; i++) { try { return JSON.parse(fs.readFileSync(path.join(spec.env.PRINCIPIA_GATEWAY_DIR, id + '.answer'), 'utf8')) } catch { await new Promise(r => setTimeout(r, 50)) } }
         throw new Error('no answer')
       }
       expect((await ask('stripe')).error).toContain('principia://connect/stripe?company=co_a')
@@ -75,14 +80,14 @@ describe('Principia MCP gateway', () => {
       const id = crypto.randomBytes(16).toString('hex')
       fs.writeFileSync(path.join(spec.env.PRINCIPIA_GATEWAY_DIR, id + '.request'), JSON.stringify({ method: 'call', connection: 'meta', tool: 'pause_ad', arguments: { ad_id: '1' } }))
       let answer: { ok: boolean; error: string } | null = null
-      for (let i = 0; i < 40 && !answer; i++) { try { answer = JSON.parse(fs.readFileSync(path.join(spec.env.PRINCIPIA_GATEWAY_DIR, id + '.answer'), 'utf8')) } catch { await new Promise(r => setTimeout(r, 50)) } }
+      for (let i = 0; i < TRIES && !answer; i++) { try { answer = JSON.parse(fs.readFileSync(path.join(spec.env.PRINCIPIA_GATEWAY_DIR, id + '.answer'), 'utf8')) } catch { await new Promise(r => setTimeout(r, 50)) } }
       expect(answer).toEqual({ ok: false, error: 'Refused by Principia: Level 1 only watches and reports.' })
       expect(seen).toEqual([{ runId: 'run_1', companyId: 'co_a', connection: 'meta', tool: 'pause_ad', args: { ad_id: '1' }, readOnly: false, connector: null }])
       // a session's grant (no run) is asked too: main lets it through unless a money playbook runs now
       const free = service.attachment(dir, 'co_a')!
       const id2 = crypto.randomBytes(16).toString('hex')
       fs.writeFileSync(path.join(free.env.PRINCIPIA_GATEWAY_DIR, id2 + '.request'), JSON.stringify({ method: 'call', connection: 'meta', tool: 'pause_ad', arguments: {} }))
-      for (let i = 0; i < 40 && seen.length < 2; i++) await new Promise(r => setTimeout(r, 50))
+      for (let i = 0; i < TRIES && seen.length < 2; i++) await new Promise(r => setTimeout(r, 50))
       expect(seen[1]).toMatchObject({ runId: null, companyId: 'co_a', tool: 'pause_ad' })
     } finally { service.close(); fs.rmSync(dir, { recursive: true, force: true }) }
   })

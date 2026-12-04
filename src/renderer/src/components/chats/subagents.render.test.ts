@@ -161,7 +161,7 @@ describe('the status bar', () => {
     const { StatusBar } = await import('../../shell/StatusBar')
     const html = renderToStaticMarkup(createElement(StatusBar))
     expect(html).toContain('3 working')
-    expect(html).toContain('title="Open Chats › Live (⇧⌘A)"')
+    expect(html).toContain('title="Open Chats › Live"')
   })
 })
 

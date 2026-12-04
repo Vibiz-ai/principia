@@ -296,7 +296,7 @@ function CompanySettings({ company: c, importButton, part }: { company: CompanyP
         </Button>}
         {part === 'general' && (
           <Button icon="knowledge" onClick={() => openCompanyPassport(c.id)} title="What this company's agents know: brand voice, audience, notes (⌘5)">
-            Open Knowledge
+            Open Memory
           </Button>
         )}
       </Toolbar>

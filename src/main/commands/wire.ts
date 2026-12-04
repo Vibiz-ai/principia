@@ -213,7 +213,9 @@ function cliHost(h: Hive): Omit<CliHost, 'appVersion'> {
       }
     },
     terminalWrite: (id, data) => h.sessions.writeKeys(id, data),
-    openAsksOf: (id) => (h.live?.listOpenAsks() ?? []).filter((a) => a.sessionId === id).length,
+    // prompts typing could answer: a command approval card (kind 'command') is decided with approval approve / deny,
+    // the CLI that asked already exited, so it never blocks `terminal send`
+    openAsksOf: (id) => (h.live?.listOpenAsks() ?? []).filter((a) => a.sessionId === id && a.kind !== 'command').length,
     clone: async (url, into) => {
       const gh = /^[\w.-]+\/[\w.-]+$/.test(url.trim())
       const job = gitClone(gh ? { fullName: url.trim() } : { url: url.trim() }, into ?? defaultCloneDir(), undefined, { redact: (t) => h.vault.redact(t), createParent: !into })

@@ -1,7 +1,7 @@
 import { companyName, navigate, openChatsIn, openTaskLive, resumeCompanyAsked, scopeCompanyId, useStore } from '../state/store'
 import { useTaskChannels } from '../state/conversations'
 import { workingTarget } from '../lib/convWork'
-import { useNeeds, useWorking } from '../state/live'
+import { goNextNeedsYou, useNeeds, useWorking } from '../state/live'
 import { RelativeTime } from '../components/ui'
 import { statusNext } from '../lib/statusNext'
 import { remoteStatusLine } from '@shared/remote'
@@ -48,7 +48,7 @@ export function StatusBar(): React.JSX.Element {
           <span className="glyph" aria-hidden>‖</span> {name ?? 'Paused'}{name ? ' is paused' : ''} · <span className="statusbar__action">Resume</span>
         </button>
       )}
-      <button type="button" className="statusbar__item" onClick={openWorking} title={target.kind === 'conv' ? 'Open the conversation it is for' : target.kind === 'task' ? 'Watch it work' : 'Open Chats › Live (⇧⌘A)'}>
+      <button type="button" className="statusbar__item" onClick={openWorking} title={target.kind === 'conv' ? 'Open the conversation it is for' : target.kind === 'task' ? 'Watch it work' : 'Open Chats › Live'}>
         {working > 0 ? (
           <>
             <span className="glyph glyph--running status-dot--running">●</span> {working} working
@@ -59,7 +59,7 @@ export function StatusBar(): React.JSX.Element {
         {queued > 0 && <span className="text-tertiary"> · {queued} queued</span>}
       </button>
       {needs > 0 && (
-        <button type="button" className="statusbar__item statusbar__needs" onClick={() => void navigate({ name: 'home' })} title="Open Home › Needs you (⌘J jumps to the oldest)">
+        <button type="button" className="statusbar__item statusbar__needs" onClick={goNextNeedsYou} title="Open the oldest thing that needs you (⌘J)">
           <span className="glyph" aria-hidden>◆</span> {needs} need{needs === 1 ? 's' : ''} you
         </button>
       )}

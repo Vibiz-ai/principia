@@ -1539,7 +1539,7 @@ export async function departmentContextMenu(d: Department): Promise<void> {
     { type: 'separator' },
     allPaused ? { id: 'resume', label: 'Resume agents' } : { id: 'pause', label: 'Pause', enabled: seats.length > 0 },
     { id: 'charter', label: 'Edit Charter…' },
-    { id: 'passport', label: 'Open Knowledge Section' },
+    { id: 'passport', label: 'Open Memory Section' },
     { type: 'separator' },
     { id: 'pin', label: isPinned(prefsFor(state.settings?.sidebarNav, activeCompany() === 'all' ? 'all' : d.companyId, multiCompany()), `dept:${d.id}`) ? 'Unpin from Sidebar' : 'Pin to Sidebar' },
     { type: 'separator' },
@@ -1805,7 +1805,7 @@ export async function companyContextMenu(c: CompanyPassport): Promise<void> {
   const personal = isPersonal(c)
   const id = await nativeMenu([
     { id: 'enter', label: `Enter ${c.name}` },
-    { id: 'new', label: 'New Session…' },
+    { id: 'new', label: 'New Chat in Project…' },
     { type: 'separator' },
     { id: 'rename', label: 'Rename…' },
     ...(personal ? [] : ([{ id: 'logo', label: 'Change Logo…' }] as NativeMenuItem[])),
@@ -1814,7 +1814,7 @@ export async function companyContextMenu(c: CompanyPassport): Promise<void> {
     ...(personal ? [] : ([{ id: 'railLabel', label: 'Rail Label…' }, { id: 'client', label: 'Client', type: 'checkbox', checked: !!c.client }] as NativeMenuItem[])),
     { id: 'settings', label: 'Company Settings…' },
     { type: 'separator' },
-    { id: 'passport', label: 'Open Knowledge' },
+    { id: 'passport', label: 'Open Memory' },
     { id: 'reveal', label: 'Open Vault in Finder' },
     { id: 'obsidian', label: 'Open Vault in Obsidian' },
     // A4: this company only (agents, schedules, autopilot); the all-companies version lives on the All tile and asks first

@@ -64,7 +64,8 @@ d('cmd:run through the real layer (founder/ui)', () => {
     const a = await run(req)
     const b = await run(req)
     expect(a).toMatchObject({ ok: true, result: { id: 'task_1' }, meta: { caller: 'founder/ui' } })
-    expect(b).toMatchObject({ ok: true, result: { id: 'task_1' }, meta: { replayed: true } })
+    // §12.4: a window write keeps only its status, so its replay says it ran without repeating the answer
+    expect(b).toMatchObject({ ok: true, result: null, meta: { replayed: true } })
     expect(n).toBe(1)
   })
 
@@ -102,7 +103,8 @@ d('the per-channel facade (CommandLayer.ui) takes the same steps as call() for t
     expect(row.requestId).toMatch(/^r_/)
     const req = f.requests.get('founder', row.requestId!)
     expect(req).toMatchObject({ command: 'business pause', status: 'done' })
-    expect(req!.outcome).toMatchObject({ ok: true, result: 'paused', meta: { caller: 'founder/ui', requestId: row.requestId } })
+    // §12.4: only the status is kept; the answer went to the window (statusOnly)
+    expect(req!.outcome).toMatchObject({ ok: true, result: null, meta: { caller: 'founder/ui', requestId: row.requestId } })
     // a failed write is recorded as failed with its error code
     await expect(f.layer.ui('company:pause', { id: CO_A, paused: false }, () => Promise.reject(new Error('boom')))).rejects.toThrow('boom')
     const failed = f.audit.list().find((r) => r.outcome === 'error')!

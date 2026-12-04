@@ -19,17 +19,17 @@ describe('§13.6: the window reads the same words as the CLI', () => {
 
   // live: the status bar's "Idle / N working" item still says "Open Chats › Live (⇧⌘A)"; ⇧⌘A now opens Activity
   // (the UI phase moved it from Live Chats), so the hint sends the founder to the wrong page.
-  it.fails('the status bar does not promise ⇧⌘A opens Chats › Live', () => {
+  it('the status bar does not promise ⇧⌘A opens Chats › Live', () => {
     expect(read('shell/StatusBar.tsx')).not.toContain('Live (⇧⌘A)')
   })
 
   // live: File › "Add Repository…" (⌘O) and Projects › "Add Project…" (⌘O) are the same action under two nouns;
   // Settings › This company › General has "Open Knowledge" next to the Memory door. §13.6.1 says the app menu, ⌘K and
   // the window title read the same words as the sidebar.
-  it.fails('the app menu says Project, not Repository', () => {
+  it('the app menu says Project, not Repository', () => {
     expect(readFileSync(join(MAIN, 'menu.ts'), 'utf8')).not.toContain('Add Repository')
   })
-  it.fails('company settings open Memory, not Knowledge', () => {
+  it('company settings open Memory, not Knowledge', () => {
     expect(read('views/PassportView.tsx')).not.toMatch(/>\s*Open Knowledge\s*</)
   })
 })
@@ -46,8 +46,11 @@ describe('§13.6: removing duplicate paths keeps every way to a card', () => {
     expect(resolveView({ name: 'agents' })).toEqual({ name: 'agents' })
     expect(read('App.tsx')).toMatch(/case 'agents':\s*return <TeamView \/>/)
   })
-  it.fails('the page openApproval falls back to shows pending approval cards', () => {
-    expect(read('views/TeamView.tsx')).toContain('ApprovalCard')
+  it('the page openApproval falls back to shows pending approval cards', () => {
+    // TeamView mounts NeedsYouCards (in both Departments modes), which renders the ApprovalCards
+    const team = read('views/TeamView.tsx')
+    expect(team.match(/<NeedsYouCards /g)?.length).toBe(2)
+    expect(read('components/agents/NeedsYouCards.tsx')).toContain('<ApprovalCard ')
   })
 })
 

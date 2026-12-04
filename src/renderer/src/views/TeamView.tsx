@@ -17,6 +17,7 @@ import { AgentBust } from '../shell/DepartmentGroup'
 import { agentsOf, departmentsOf } from '../lib/departments'
 import { companyLabel, isPersonal } from '../lib/company'
 import { useWorking } from '../state/live'
+import { NeedsYouCards } from '../components/agents/NeedsYouCards'
 import { agentAutonomy, useDeskWho } from '../state/desk'
 import { messageAgent } from '../state/conversations'
 import { addDepartmentMenu, departmentContextMenu, departmentsOn, enterCompany, navigate, openAgentSeat, openDepartment, openNewCompany, setCompanyPaused, updateSettings, useStore } from '../state/store'
@@ -36,12 +37,18 @@ export function TeamView(): React.JSX.Element {
         <Toolbar title="Agents">
           <IconButton icon="copy" label="Copy as Command" title="Copy as Command: the agents as principia lines" onClick={() => void copyMenu(agentCommands(scope ?? PERSONAL_COMPANY_ID))} />
         </Toolbar>
-        <EmptyState icon="agents" text="Your team lives in departments: a Marketing writer, a Support responder, a Builder for your code. Turn on companies and departments to hire them.">
-          <Button variant="primary" onClick={() => void updateSettings({ experimental: { companies: true, departments: true } })}>
-            Turn on departments
-          </Button>
-          <Button onClick={() => void navigate({ name: 'chats' })}>See live chats</Button>
-        </EmptyState>
+        <div className="scroll view__body">
+          {/* the cards with no chat to sit in (a paired terminal's, a proposal whose session ended) */}
+          <div className="team5">
+            <NeedsYouCards scope={scope ?? null} />
+          </div>
+          <EmptyState icon="agents" text="Your team lives in departments: a Marketing writer, a Support responder, a Builder for your code. Turn on companies and departments to hire them.">
+            <Button variant="primary" onClick={() => void updateSettings({ experimental: { companies: true, departments: true } })}>
+              Turn on departments
+            </Button>
+            <Button onClick={() => void navigate({ name: 'chats' })}>See live chats</Button>
+          </EmptyState>
+        </div>
       </div>
     )
   const meta = `${seats.length} agent${seats.length === 1 ? '' : 's'} · ${working.agents} working${scope ? '' : ' · all companies'}`
@@ -69,6 +76,7 @@ export function TeamView(): React.JSX.Element {
       </Toolbar>
       <div className="scroll view__body">
         <div className="team5">
+          <NeedsYouCards scope={scope ?? null} />
           {shown.map((c) => (
             <CompanyTeam key={c.id} company={c} grouped={!scope} />
           ))}

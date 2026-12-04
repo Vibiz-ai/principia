@@ -8,7 +8,7 @@
 import { randomBytes } from 'node:crypto'
 import { HiveError } from '../../shared/errors'
 import type { InvokeChannel } from '../../shared/ipc'
-import { byChannel, byPath, channelOf, closestPaths, compositeOf, isUiOnly, pathKey } from '../../shared/commands/registry'
+import { byChannel, byPath, channelOf, closestPaths, compositeOf, isUiOnly, isUiOnlyWrite, pathKey } from '../../shared/commands/registry'
 import type { ApprovalKind, CallEnvelope, CallMeta, CallResult, Caller, CommandSpec } from '../../shared/commands/types'
 import { callerCompany, callerLabel, FOUNDER_PHONE, FOUNDER_UI, REQUEST_ID_RE } from '../../shared/commands/types'
 import { COMMAND_SCHEMA, COMMAND_SCHEMA_STRING, parseSchema } from '../../shared/commands/version'
@@ -166,6 +166,19 @@ export function isPairedTerminal(who: { caller: Caller; token: TokenInfo | null 
   return !!who.token && who.caller.kind === 'founder' && who.caller.via === 'cli'
 }
 
+const isWindow = (c: Caller): boolean => c.kind === 'founder' && c.via === 'ui'
+
+/**
+ * §12.4: what the window's writes keep in cmd_requests. Only the status: the answer itself went to the window and is
+ * not kept for `request show` or a replay, so a paired terminal (whose token any process of the user can read) cannot
+ * fetch what only the window may see (a phone pairing link, a secret's metadata). An error keeps its code and message.
+ */
+export function statusOnly(r: CallResult): CallResult {
+  if (!r.ok || !('result' in r)) return r
+  return { ...r, result: null, meta: { ...r.meta, warning: WINDOW_RESULT_NOT_KEPT } } as CallResult
+}
+export const WINDOW_RESULT_NOT_KEPT = 'A Mac window action: only its status is kept, not its answer.'
+
 export class CommandLayer {
   /** §2 step 6: per token, 30 calls/s burst and 600/min */
   private burst = new KeyedRateLimit(30, 1000)
@@ -201,6 +214,7 @@ export class CommandLayer {
     const write = !!spec && spec.risk !== 'read'
     const command = spec ? pathKey(spec.path) : channel
     const ctx: CallContext = { caller: FOUNDER_UI, command, requestId: null, depth: 0, tokenId: null, ownerId: null, auditId: null }
+    if (!write && !spec && isUiOnlyWrite(channel)) return this.uiOnlyWrite(channel, req, ctx, run)
     if (!write) return runInCall(ctx, run)
     // the same steps call() takes for the founder (§13.6): scope (the founder's is the business the request names),
     // a request id recorded like the CLI's (`request show <id>`), the audit row with its undo. Not paged: the window's
@@ -220,7 +234,7 @@ export class CommandLayer {
     const meta: CallMeta = { command, requestId, caller: callerLabel(FOUNDER_UI), schema: COMMAND_SCHEMA_STRING }
     const record = (status: 'done' | 'failed', r: CallResult): void => {
       try {
-        this.d.requests.finish('founder', requestId, status, r)
+        this.d.requests.finish('founder', requestId, status, statusOnly(r))
       } catch (e) {
         this.d.log?.warn('commands: request record failed', { e: String(e) })
       }
@@ -240,6 +254,26 @@ export class CommandLayer {
       const err = HiveError.from(e)
       this.safeAudit({ caller: FOUNDER_UI, spec, channel, req, outcome: 'error', errorCode: err.code, t0, requestId, companyId })
       record('failed', { ok: false, error: { code: err.code, message: err.message }, meta } as CallResult)
+      throw e
+    }
+  }
+
+  /** A window-only write (UI_ONLY_WRITES): no command spec, so no undo or scope; audited under its channel (§13.6). */
+  private async uiOnlyWrite<T>(channel: string, req: unknown, ctx: CallContext, run: () => Promise<T> | T): Promise<T> {
+    const t0 = this.now()
+    // a pasted image's bytes are not activity: its size is
+    const args =
+      req && typeof req === 'object' && !Array.isArray(req)
+        ? Object.fromEntries(Object.entries(req as Record<string, unknown>).map(([k, v]) => [k, v instanceof Uint8Array ? { bytes: v.byteLength } : v]))
+        : req
+    try {
+      const result = await runInCall(ctx, run)
+      // onboarding:launch names the business it created only in its answer
+      const made = result && typeof result === 'object' ? (result as { companyId?: unknown }).companyId : undefined
+      this.safeAudit({ caller: FOUNDER_UI, spec: null, channel, command: channel, req: args, outcome: 'ok', t0, ...(typeof made === 'string' ? { companyId: made } : {}) })
+      return result
+    } catch (e) {
+      this.safeAudit({ caller: FOUNDER_UI, spec: null, channel, command: channel, req: args, outcome: 'error', errorCode: HiveError.from(e).code, t0 })
       throw e
     }
   }
@@ -458,7 +492,7 @@ export class CommandLayer {
     const finish = (status: 'done' | 'failed' | 'waiting' | 'denied' | 'expired', r: CallResult, approvalId?: string | null): CallResult => {
       if (requestId) {
         try {
-          this.d.requests.finish(principal, requestId, status, r, approvalId)
+          this.d.requests.finish(principal, requestId, status, isWindow(who.caller) ? statusOnly(r) : r, approvalId)
         } catch (e) {
           this.d.log?.warn('commands: request record failed', { e: String(e) })
         }

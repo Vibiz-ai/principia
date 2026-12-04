@@ -697,7 +697,7 @@ export function Sidebar(): React.JSX.Element {
               <button type="button" className="sidebar__section-link" title="Open Projects (⌘3)" onClick={() => void navigate(viewFor('projects'))}>
                 Projects
               </button>
-              <IconButton icon="plus" label={focusedCompany ? `Add Repository to ${focusedCompany.name}… (⌘O)` : 'Add Repository… (⌘O)'} onClick={() => void addRepos()} />
+              <IconButton icon="plus" label={focusedCompany ? `Add Project to ${focusedCompany.name}… (⌘O)` : 'Add Project… (⌘O)'} onClick={() => void addRepos()} />
             </div>
             {repos.length > 10 && (
               <div className="sidebar__filter">

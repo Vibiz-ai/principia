@@ -184,14 +184,14 @@ function PaletteInner({ mode, launchCompanyId }: { mode: PaletteMode; launchComp
     if (mode === 'runWorkflow') return wfItems
     if (multi) out.push(...companyItems)
     out.push(
-      { id: 'a:newSession', group: 'Actions', label: 'New Session…', icon: 'terminal', kbd: '⌘N', run: () => setTimeout(() => openPalette('newSession'), 0) },
+      { id: 'a:newSession', group: 'Actions', label: 'New Chat in Project…', icon: 'terminal', kbd: '⌘N', run: () => setTimeout(() => openPalette('newSession'), 0) },
       chatItem,
       // CHAT-UI.md: the focused Claude chat's Chat | Terminal switch
       ...((c) => (c ? [{ id: 'a:chatMode', group: 'Actions', label: c.label, icon: 'terminal', kbd: '⌃`', keywords: 'terminal chat switch toggle view', run: c.run }] : []))(chatModeCommand(sessions.find((x) => x.id === getState().focusedSession))),
       ...(active !== 'all' ? [{ id: 'a:newTask', group: 'Actions', label: 'New task…', hint: 'Board › quick create', keywords: 'new task create add todo issue bug ticket', icon: 'tasks', run: () => openBoard(active, { quick: { title: '', nonce: Date.now() } }) } satisfies Item] : []),
       { id: 'a:newWf', group: 'Actions', label: 'New Workflow', icon: 'workflows', kbd: '⌘⇧N', run: () => void navigate({ name: 'editor', workflowId: null, nonce: Date.now() }) },
       { id: 'a:newSch', group: 'Actions', label: 'New Schedule', icon: 'schedules', run: () => void navigate({ name: 'schedules', seed: {}, nonce: Date.now() }) },
-      { id: 'a:addRepo', group: 'Actions', label: 'Add Repository…', icon: 'folder', kbd: '⌘O', run: () => void addRepos() },
+      { id: 'a:addRepo', group: 'Actions', label: 'Add Project…', icon: 'folder', kbd: '⌘O', run: () => void addRepos() },
       // the company's own pause comes before the global one (design §8: Pause/Resume company in ⌘K)
       ...(scope && companies.some((c) => c.id === scope && !isPersonal(c))
         ? (() => {

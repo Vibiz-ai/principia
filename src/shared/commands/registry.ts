@@ -119,6 +119,25 @@ export const UI_ONLY = {
 } as const satisfies Partial<Record<InvokeChannel, string>>
 export type UiOnlyChannel = keyof typeof UI_ONLY
 
+/**
+ * The UI_ONLY channels that change data. No CLI command names them, yet §13.6 acceptance 3 says every window action
+ * that changes data is in `activity list` as founder/ui: CommandLayer.ui() audits these under the channel's name.
+ */
+export const UI_ONLY_WRITES: ReadonlySet<UiOnlyChannel> = new Set<UiOnlyChannel>([
+  'company:save',
+  'company:reorder',
+  'company:setLogo',
+  'departments:reorder',
+  'sessions:saveImage',
+  'onboarding:launch',
+  'onboarding:discard',
+  'linear:connect',
+  'linear:sync',
+  'linear:setAutosync',
+  'linear:disconnect'
+])
+export const isUiOnlyWrite = (channel: string): boolean => UI_ONLY_WRITES.has(channel as UiOnlyChannel)
+
 // ---------- compile-time check: every channel is a command target or UI_ONLY ----------
 type TargetOf<S> = S extends TypedSpec<infer T> ? T : never
 type Covered = Extract<TargetOf<(typeof ALL)[number]>, InvokeChannel> | UiOnlyChannel

@@ -15,6 +15,7 @@ import type { Approvals, ApprovalRow } from './approvals'
 import { viewOf } from './approvals'
 import { auditForGeneral, type Audit, type AuditEntry } from './audit'
 import type { Composite, CompositeCtx } from './dispatch'
+import { statusOnly } from './dispatch'
 import type { Limits } from './limits'
 import type { Requests } from './requests'
 import { ownerIdsOf } from './scope'
@@ -140,7 +141,11 @@ export function makeComposites(d: CompositeDeps): Record<string, Composite> {
       const principals = ctx.caller.kind === 'founder' ? ['founder'] : [...new Set([...ownerIdsOf(ctx.caller), ...(ctx.token ? [ctx.token.ownerId ?? ctx.token.id, ctx.token.id] : []), callerLabel(ctx.caller)].filter((x): x is string => !!x))]
       for (const p of principals) {
         const r = d.requests.get(p, id)
-        if (r) return { requestId: r.requestId, command: r.command, status: r.status, outcome: r.outcome, approvalId: r.approvalId, createdAt: r.createdAt, finishedAt: r.finishedAt }
+        if (!r) continue
+        // §12.4: a window action's answer is the window's only (rows kept before statusOnly() stored it whole)
+        const windowRow = r.outcome?.meta?.caller === 'founder/ui'
+        const outcome = windowRow && !(ctx.caller.kind === 'founder' && ctx.caller.via === 'ui') && r.outcome ? statusOnly(r.outcome) : r.outcome
+        return { requestId: r.requestId, command: r.command, status: r.status, outcome, approvalId: r.approvalId, createdAt: r.createdAt, finishedAt: r.finishedAt }
       }
       throw new HiveError('not_found', 'No request with that id')
     },
