@@ -19,7 +19,7 @@ import { statusOnly } from './dispatch'
 import type { Limits } from './limits'
 import type { Requests } from './requests'
 import { ownerIdsOf } from './scope'
-import { makeCliComposites, type CliHost } from './composite/cli'
+import { COMMAND_DONE_EVENT, makeCliComposites, type CliHost } from './composite/cli'
 import { makeRuntimeComposites, type RuntimeHost } from './composite/runtime'
 import { makeBusinessComposites, type BusinessHost, type CliDevicesHost } from './composite/business'
 import { makeExtrasComposites, type ExtrasHost } from './composite/extras'
@@ -161,6 +161,29 @@ export function makeComposites(d: CompositeDeps): Record<string, Composite> {
       return { companyId, limits: v, live: d.limits.liveAgentStarted(companyId), spentTodayUsd: Number(d.limits.spentToday(companyId).toFixed(4)) }
     },
 
+    'spend.limits.set': (args, ctx) => {
+      const companyId = str(args.companyId) ?? ctx.decision.companyId ?? null
+      const RANGE = { depth: [1, 10], concurrency: [1, 50], spendUsdPerDay: [0, 10_000] } as const
+      const patch: { depth?: number | null; concurrency?: number | null; spendUsdPerDay?: number | null } = {}
+      for (const k of Object.keys(RANGE) as (keyof typeof RANGE)[]) {
+        const v = args[k]
+        if (v === undefined) continue
+        if (v === null) {
+          patch[k] = null
+          continue
+        }
+        const n = typeof v === 'number' ? v : Number(v)
+        const [lo, hi] = RANGE[k]
+        if (!Number.isFinite(n) || n < lo || n > hi || (k !== 'spendUsdPerDay' && !Number.isInteger(n))) throw new HiveError('bad_request', `--${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)} is ${k === 'spendUsdPerDay' ? 'a number' : 'a whole number'} from ${lo} to ${hi}`)
+        patch[k] = n
+      }
+      const reset = args.reset === true
+      if (reset && !companyId) throw new HiveError('bad_request', '--reset drops one business\'s own limits: name it with --business')
+      if (!reset && !Object.keys(patch).length) throw new HiveError('bad_request', 'Say what to change: --depth, --concurrency or --spend-usd-per-day (or --reset with --business)')
+      const limits = d.limits.set(companyId, patch, reset)
+      return { companyId, limits }
+    },
+
     'agent-context': (args, ctx) => agentContext(ctx, d, { noun: str(args.noun), schemas: args.schemas === true, command: str(args.command) })
   }
 }
@@ -208,7 +231,7 @@ export function agentContext(
     commandCount: commands.length,
     ...(o.noun || o.command ? { totalCommandCount: visible.length } : {}),
     commands,
-    events: EVENT_NAMES.filter((e) => !WATCH_EXCLUDED.has(e)),
+    events: [...EVENT_NAMES.filter((e) => !WATCH_EXCLUDED.has(e)), COMMAND_DONE_EVENT],
     skill: { name: 'principia', version: COMMAND_SCHEMA_STRING, get: 'principia skills get principia' }
   }
 }

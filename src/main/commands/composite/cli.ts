@@ -8,7 +8,7 @@
 import { HiveError } from '../../../shared/errors'
 import type { ChatItem, ChatTurn } from '../../../shared/chat'
 import type { HqTool } from '../../../shared/hq'
-import type { CompanyTask, GithubTaskPreview } from '../../../shared/company'
+import type { CompanyAgent, CompanyTask, GithubTaskPreview } from '../../../shared/company'
 import type { Repo, RunWorktree, Session } from '../../../shared/types'
 import { COMMAND_SCHEMA_STRING } from '../../../shared/commands/version'
 import { renderSkill, SKILL_NAME } from '../../../shared/commands/skill'
@@ -18,6 +18,9 @@ import { ownerIdsOf } from '../scope'
 import { callerLabel, type Caller } from '../../../shared/commands/types'
 import type { LiveOwner } from '../../../shared/engine'
 import { HIVE_TOOL_COMPOSITE, hiveToolOf } from '../../../shared/commands/hiveTools'
+import { byPath } from '../../../shared/commands/registry'
+import { refusal } from '../../../shared/commands/access'
+import { decodeCursor, limitOf } from '../paging'
 
 /** mcpAliases.ts HIVE_LINE_KEY: a gated tool line's cross-checks */
 const HIVE_LINE = '__line'
@@ -74,6 +77,10 @@ const num = (v: unknown): number | undefined => (typeof v === 'number' && Number
 const missing = (what: string): HiveError => new HiveError('not_implemented', `${what} is not available in this Principia`)
 
 const BUSY: readonly ChatTurn[] = ['starting', 'working']
+/** §9: watch's line for a finished write recorded in the caller's business (whichever door it came by) */
+export const COMMAND_DONE_EVENT = 'command:done'
+/** `search <q>` runs these, in this order (search chats … search memory) */
+export const SEARCH_SOURCES = ['chats', 'tasks', 'forum', 'slack', 'memory'] as const
 const MAX_ANSWER = 4000
 export const CHAT_RESULT_MAX_WAIT_S = 600
 export const WAIT_DEFAULT_S = 600
@@ -327,6 +334,24 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
           /* one bad event never ends the stream */
         }
       })
+      // §9: a business's own events, whichever door they came by: every finished write recorded for this business (a
+      // task created in it from the window, the CLI or another agent) is a `command:done` line, even when the window's
+      // own event (data:changed) names no business. Never its args.
+      const offAudit = ctx.layer.d.audit.onRecorded?.((n) => {
+        try {
+          if (n.outcome !== 'ok') return
+          const spec = byPath(n.command)
+          if (!spec || spec.risk === 'read') return
+          if (want && !want.includes(COMMAND_DONE_EVENT)) return
+          const co = n.companyId ?? 'global'
+          if (!eventVisible(caller, COMMAND_DONE_EVENT, co)) return
+          if (only && co !== only) return
+          stream.write({ at: n.at, event: COMMAND_DONE_EVENT, companyId: co, payload: { command: n.command, by: n.callerKind, activityId: n.id } })
+        } catch {
+          /* one bad notice never ends the stream */
+        }
+      })
+      stream.onClose(() => offAudit?.())
       stream.onClose(end)
       // a revoked or expired token ends its streams too (it was checked once, when the stream began)
       const tokenId = ctx.token?.id
@@ -357,7 +382,66 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
       return { for: f, met: true, ...last.state }
     },
 
+    // ---------- agents ----------
+    // §11 `agent show <agent>`: the seat (companyAgents:list) and, when one runs, its live chat's root agent (agents:get)
+    'agent.show': async (args, ctx) => {
+      const q = need(args.agent ?? args.id, 'agent')
+      const companyId = str(args.companyId) ?? ctx.decision.companyId ?? undefined
+      const vis = ctx.decision.visible
+      const all = ((await invoke(ctx, 'companyAgents:list', companyId ? { companyId, includeArchived: true } : { includeArchived: true })) as CompanyAgent[]).filter((a) => !vis || vis.has(a.companyId))
+      const lower = q.toLowerCase()
+      const byId = all.filter((a) => a.id === q)
+      const exact = byId.length ? byId : all.filter((a) => a.name.toLowerCase() === lower)
+      const hits = exact.length ? exact : all.filter((a) => a.name.toLowerCase().includes(lower))
+      if (!hits.length) throw new HiveError('not_found', `No agent called "${q}"${companyId ? '' : ' (name the business with --business)'}`)
+      if (hits.length > 1) throw new HiveError('bad_request', `"${q}" matches ${hits.map((a) => a.name).join(', ')}: name one (or use its agt_ id)`)
+      const seat = hits[0]!
+      let chat: string | null = null
+      try {
+        const r = ctx.layer.d.db.prepare("SELECT id FROM sessions WHERE company_agent_id = ? ORDER BY (status = 'running') DESC, started_at DESC LIMIT 1").get(seat.id) as { id: string } | undefined
+        chat = r?.id ?? null
+      } catch {
+        chat = null
+      }
+      let live: unknown = null
+      if (chat) {
+        try {
+          const roots = (await invoke(ctx, 'agents:list', { sessionId: chat, rootsOnly: true, limit: 1 })) as { id: string }[]
+          if (Array.isArray(roots) && roots[0]) live = await invoke(ctx, 'agents:get', { id: roots[0].id, eventsLimit: 10 })
+        } catch {
+          live = null
+        }
+      }
+      return { agent: seat, chat, live }
+    },
+
     // ---------- terminals ----------
+    // §11 `terminal wait <id> --for exit|idle`: wait's chat poll on one terminal (exit = its process ended)
+    'terminal.wait': async (args, ctx) => {
+      const id = need(args.id, 'id')
+      const f = str(args.for) ?? 'exit'
+      if (f !== 'exit' && f !== 'idle') throw new HiveError('bad_request', '--for is exit or idle')
+      if (!host.session) throw missing('Terminals')
+      const timeoutS = Math.min(Math.max(num(args.timeout) ?? WAIT_DEFAULT_S, 0), WAIT_MAX_S)
+      const deadline = now() + timeoutS * 1000
+      const state = (): { met: boolean; state: Record<string, unknown> } => {
+        const s = host.session?.(id) ?? null
+        if (!s) throw new HiveError('not_found', 'Terminal not found')
+        const root = host.rootAgentOf?.(id) ?? null
+        const exited = s.status !== 'running'
+        const st = { terminal: id, session: s.status, agent: root?.status ?? null }
+        return { met: f === 'exit' ? exited : exited || root?.status === 'idle', state: st }
+      }
+      let last = state()
+      while (!last.met) {
+        if (now() >= deadline) throw new HiveError('wait_timeout', `Still waiting after ${timeoutS}s: ${JSON.stringify(last.state)}`)
+        if (ctx.signal?.aborted) throw gone(ctx.signal)
+        await sleep(Math.min(500, Math.max(0, deadline - now())), ctx.signal)
+        if (ctx.signal?.aborted) throw gone(ctx.signal)
+        last = state()
+      }
+      return { for: f, met: true, ...last.state }
+    },
     'terminal.read': (args, ctx) => {
       const id = need(args.id, 'id')
       if (!host.terminalText) throw missing('Terminals')
@@ -507,6 +591,43 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
     },
 
     // ---------- search ----------
+    // §11 `search <q>`: each search the caller may run, through the layer as the same caller (its scope and filters
+    // apply to each), merged into one list; a source that refuses or is off is named in `skipped`, never an error
+    'search.all': async (args, ctx) => {
+      const query = need(args.query, 'query')
+      const companyId = str(args.companyId)
+      // enough rows from each source for the page asked for (the layer pages the merged list)
+      let offset = 0
+      try {
+        offset = decodeCursor(ctx.env.cursor, 'search', args)
+      } catch {
+        offset = 0
+      }
+      const per = Math.min(offset + limitOf(ctx.spec, ctx.env.limit), 500)
+      const rows: Record<string, unknown>[] = []
+      const skipped: { source: string; reason: string }[] = []
+      for (const source of SEARCH_SOURCES) {
+        const spec = byPath(['search', source])
+        if (!spec || refusal(spec, ctx.caller)) {
+          skipped.push({ source, reason: 'not yours to search' })
+          continue
+        }
+        const r = await ctx.layer.call(
+          { v: 1, command: ['search', source], args: { query, ...(source === 'memory' ? { scope: 'all' } : {}), ...(companyId ? { companyId } : {}) }, limit: per },
+          { kind: 'caller', caller: ctx.caller, tokenId: ctx.tokenId ?? null, ...(ctx.token ? { ownerId: ctx.token.ownerId, depth: ctx.token.depth } : {}), ...(ctx.signal ? { signal: ctx.signal } : {}) }
+        )
+        if (!r.ok) {
+          skipped.push({ source, reason: r.error.message.slice(0, 200) })
+          continue
+        }
+        const v = 'result' in r ? r.result : null
+        // a list, or one wrapped as items / hits (search chats) / results
+        const wrapped = v && typeof v === 'object' && !Array.isArray(v) ? (['items', 'hits', 'results'].map((k) => (v as Record<string, unknown>)[k]).find(Array.isArray) as unknown[] | undefined) : undefined
+        const list = Array.isArray(v) ? v : (wrapped ?? [])
+        for (const x of list) rows.push(x && typeof x === 'object' && !Array.isArray(x) ? { source, ...(x as Record<string, unknown>) } : { source, value: x })
+      }
+      return { items: rows, skipped }
+    },
     'search.tasks': async (args, ctx) => {
       const q = need(args.query, 'query').toLowerCase()
       const companyId = str(args.companyId)

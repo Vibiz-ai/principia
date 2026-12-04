@@ -130,7 +130,24 @@ export interface AuditQuery {
   limit?: number
 }
 
+/** What `watch` hears about a recorded call (§9): never its args. */
+export interface AuditNotice {
+  id: string
+  at: string
+  companyId: string | null
+  command: string
+  callerKind: string
+  outcome: AuditOutcome
+}
+
 export class Audit {
+  private listeners = new Set<(n: AuditNotice) => void>()
+  /** §9: every recorded call, as it is recorded (watch turns finished writes into `command:done` lines) */
+  onRecorded(fn: (n: AuditNotice) => void): () => void {
+    this.listeners.add(fn)
+    return () => void this.listeners.delete(fn)
+  }
+
   constructor(
     private readonly db: DB,
     private readonly redact: (s: string) => string = (s) => s,
@@ -183,6 +200,16 @@ export class Audit {
         e.approvalId ?? null,
         e.undo ? JSON.stringify(e.undo) : null
       )
+    if (this.listeners.size) {
+      const n: AuditNotice = { id, at: new Date(this.now()).toISOString(), companyId: e.companyId, command: e.command, callerKind: e.caller.kind, outcome: e.outcome }
+      for (const fn of this.listeners) {
+        try {
+          fn(n)
+        } catch {
+          /* a listener never breaks the record */
+        }
+      }
+    }
     return id
   }
 

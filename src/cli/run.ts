@@ -298,13 +298,13 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
   if (pathKey(spec.path) === 'keys set') {
     const a = (envelope.args && typeof envelope.args === 'object' ? envelope.args : {}) as Record<string, unknown>
     if ('value' in a) {
-      io.err('principia: a key\'s value is never passed as a flag (anyone can read it in `ps`)\nPipe it in: printf %s "$VALUE" | principia keys set --name NAME')
+      io.err('principia: a key\'s value is never passed as a flag (anyone can read it in `ps`)\nPipe it in: printf %s "$VALUE" | principia keys set NAME')
       return EXIT.usage
     }
     const raw = io.readStdin ? await io.readStdin().catch(() => null) : null
     const value = raw?.replace(/\r?\n$/, '') ?? ''
     if (!value) {
-      io.err('principia: keys set reads the value from stdin\nPipe it in: printf %s "$VALUE" | principia keys set --name NAME')
+      io.err('principia: keys set reads the value from stdin\nPipe it in: printf %s "$VALUE" | principia keys set NAME')
       return EXIT.usage
     }
     envelope.args = { ...a, value }

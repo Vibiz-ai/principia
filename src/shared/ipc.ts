@@ -711,7 +711,8 @@ export interface EventMap extends ChatEventMap, RemoteEventMap, BrowserEventMap,
   /** Window focus / fullscreen, drives .is-inactive / .is-fullscreen on <html>. */
   'window:state': { focused: boolean; fullscreen: boolean }
   /** Coarse invalidation for lists without dedicated events. */
-  'data:changed': { domain: 'company' | 'tasks' | 'departments' | 'repos' | 'profiles' | 'workflows' | 'secrets' | 'schedules' | 'dashboards' }
+  // companyId when the change is one business's (CLI-FIRST.md §9: watch hands it to that business's agents)
+  'data:changed': { domain: 'company' | 'tasks' | 'departments' | 'repos' | 'profiles' | 'workflows' | 'secrets' | 'schedules' | 'dashboards'; companyId?: Id }
   /** CONNECTIONS.md §3.7: a key, connection, account or choice changed (null = recompute every company / service). Coalesced 150 ms. */
   'connections:changed': { companyId: Id | null; serviceId: string | null }
   /** Navigation/commands from app menu, tray, notifications, dock. */

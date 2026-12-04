@@ -1,12 +1,12 @@
 ---
 name: principia
-version: 1.4
+version: 1.5
 description: Use Principia from inside a Principia session with the principia CLI - its businesses, chats, board tasks, agents, projects, worktrees, terminals, workflows, approvals and events. Use when you need to start or check work in a business, file or update a task, read or message another chat, wait for something, or see what you may do here.
 ---
 
 # principia
 
-Principia's command line (command schema 1.4). It is on your PATH inside every Principia session, and it already knows who you are: your session's token is in the environment. Never print, copy or pass PRINCIPIA_TOKEN anywhere.
+Principia's command line (command schema 1.5). It is on your PATH inside every Principia session, and it already knows who you are: your session's token is in the environment. Never print, copy or pass PRINCIPIA_TOKEN anywhere.
 
 ## Start here
 
@@ -50,7 +50,7 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia business dashboard list`: Dashboards of a business
 - `principia business dashboard keys`: Which keys the dashboards use (names only)
 - `principia business dashboard refresh`: Refresh a dashboard
-- `principia business show [--fresh]`: One business in full: what it is, its projects and agents, which Claude / Codex login it uses, and its thelastapi projects live (site, payments, inbox)
+- `principia business show <business> [--fresh]`: One business in full: what it is, its projects and agents, which Claude / Codex login it uses, and its thelastapi projects live (site, payments, inbox)
 - `principia business departments`: Your business's departments and agents (who does what)
 - `principia business file-task <title>`: File a task on your business's board for the right department (start: true starts its agent now)
 - `principia business create-department`: Propose a new department (the founder confirms)
@@ -58,6 +58,7 @@ Agent commands of this version, by noun (the founder's own commands are not list
 ### agent
 
 - `principia agent list`: The agents (seats) of a business
+- `principia agent show <agent>`: One agent (seat) of a business with its live chat, if one runs
 - `principia agent ask <agentId> <text>`: Send work to an agent in its own chat
 - `principia agent open`: Open (or start) an agent's own chat
 - `principia agent live list`: Live agents (running, waiting, idle)
@@ -144,6 +145,8 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia terminal create`: Open a terminal (a shell, or an agent CLI) in a business
 - `principia terminal read <id>`: The last lines a terminal printed (--limit lines, --cursor for older)
 - `principia terminal send <id> <text> [--enter] [--interrupt]`: Type text into a terminal (--enter presses Return; --interrupt sends Ctrl-C first)
+- `principia terminal wait <id> [--for <v>] [--timeout <v>]`: Wait until a terminal exits (--for exit) or its agent is idle (--for idle)
+- `principia terminal close <id>`: Close a terminal (its process is stopped)
 
 ### workflow
 
@@ -240,6 +243,7 @@ Agent commands of this version, by noun (the founder's own commands are not list
 
 ### search
 
+- `principia search <query>`: Search chats, tasks, the Forum, Slack and memory at once (what you may search)
 - `principia search chats <query>`: Search inside chats (Claude and Codex sessions)
 - `principia search tasks <query> [--status <v>]`: Search task titles and briefs
 - `principia search forum <query>`: Search the Forum

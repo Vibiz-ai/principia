@@ -89,6 +89,18 @@ export const TERMINAL = [
       { name: 'interrupt', type: 'boolean', description: 'Send Ctrl-C before the text' }
     ]
   }),
+  // §9: the wait of one terminal: until its process exits, or its agent goes idle (its turn finished)
+  cmd('terminal wait', '@terminal.wait', 'A', 'M', 'R', 'Wait until a terminal exits (--for exit) or its agent is idle (--for idle)', {
+    positional: ['id'],
+    generalAny: true,
+    flags: [
+      { name: 'id', type: 'string', required: true, description: 'The terminal (session id)' },
+      { name: 'for', type: 'string', enum: ['exit', 'idle'], description: 'What to wait for (default exit)' },
+      { name: 'timeout', type: 'number', description: 'Seconds (default 600, max 3300); exit 7 when it runs out' }
+    ],
+    examples: ['principia terminal wait s_abc --for exit --timeout 120']
+  }),
+  cmd('terminal close', 'sessions:kill', 'A', 'M', 'W', 'Close a terminal (its process is stopped)', { positional: ['id'], generalAny: true }),
   cmd('terminal leftovers', 'processes:leftovers', 'H', 'F', 'R', 'Processes an earlier run left behind'),
   cmd('terminal stop', 'processes:stop', 'H', 'F', 'W', 'Stop leftover processes')
 ]

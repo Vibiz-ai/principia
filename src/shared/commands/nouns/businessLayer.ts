@@ -10,8 +10,10 @@ const PROVIDER = { name: 'provider', type: 'string', required: true, enum: ['cla
 export const BUSINESS_LAYER = [
   cmd('business show', '@business.show', 'A', 'B', 'R', 'One business in full: what it is, its projects and agents, which Claude / Codex login it uses, and its thelastapi projects live (site, payments, inbox)', {
     general: true,
+    // `business show Acme`: the one positional is the business (dispatch lifts it to --business)
+    positional: ['business'],
     flags: [{ name: 'fresh', type: 'boolean', description: 'Read thelastapi now instead of the last minute\'s answer' }],
-    examples: ['principia business show --business Acme --json', 'principia business show   # inside a business session: its own'],
+    examples: ['principia business show Acme --json', 'principia business show --business Acme --json', 'principia business show   # inside a business session: its own'],
     notes: ['thelastapi is read with the vibiz CLI\'s read-only commands and this business\'s own VIBIZ_API_KEY; a project that cannot be read says why in its `error` and the rest still answers.']
   }),
   cmd('business link vibiz', '@business.link.vibiz', 'H', 'F', 'W', 'Link a business to one of its thelastapi projects (by slug)', {

@@ -1073,7 +1073,7 @@ export class CommandLayer {
     const rule = spec ? UNDO[pathKey(spec.path)] : undefined
     if (!rule?.before || !req || typeof req !== 'object') return undefined
     try {
-      return await rule.before(req as Record<string, unknown>, (ch, r) => this.d.invoke(ch as InvokeChannel, r))
+      return await rule.before(req as Record<string, unknown>, (ch, r) => this.d.invoke(ch as InvokeChannel, r), this.d.db)
     } catch {
       return undefined
     }

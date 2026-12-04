@@ -3,6 +3,12 @@ import { cmd, LIST } from '../define'
 
 export const AGENT = [
   cmd('agent list', 'companyAgents:list', 'A', 'B', 'R', 'The agents (seats) of a business', { list: LIST, general: true }),
+  cmd('agent show', '@agent.show', 'A', 'B', 'R', 'One agent (seat) of a business with its live chat, if one runs', {
+    positional: ['agent'],
+    general: true,
+    flags: [{ name: 'agent', type: 'string', required: true, description: 'The agent: its id (agt_…) or its name in the business' }],
+    examples: ['principia agent show "Content writer" --business Acme --json']
+  }),
   cmd('agent save', 'companyAgents:save', 'H', 'F', 'W', 'Create or change an agent'),
   cmd('agent archive', 'companyAgents:archive', 'H', 'F', 'W', 'Archive an agent'),
   cmd('agent pause', 'companyAgents:pause', 'H', 'F', 'W', 'Pause an agent', { undo: 'agent resume' }),

@@ -48,6 +48,47 @@ export class Limits {
     return { depth: pick('depth'), concurrency: pick('concurrency'), spendUsdPerDay: pick('spendUsdPerDay') }
   }
 
+  /** settings `commandLimits` as stored (no defaults merged) */
+  raw(): LimitSettings {
+    try {
+      const r = this.db.prepare("SELECT value FROM settings WHERE key = 'commandLimits'").get() as { value: string } | undefined
+      const v = r ? (JSON.parse(r.value) as unknown) : {}
+      return v && typeof v === 'object' && !Array.isArray(v) ? (v as LimitSettings) : {}
+    } catch {
+      return {}
+    }
+  }
+
+  /**
+   * §8.2 `spend limits set` (founder): the defaults (companyId null) or one business's own. A null value drops that
+   * one (the default applies again); `reset` drops all of a business's own. Returns the values that apply now.
+   */
+  set(companyId: string | null, patch: { [K in keyof LimitValues]?: number | null }, reset = false): LimitValues {
+    const s = this.raw()
+    const apply = (target: Partial<LimitValues>): Partial<LimitValues> => {
+      const out: Partial<LimitValues> = { ...target }
+      for (const k of ['depth', 'concurrency', 'spendUsdPerDay'] as const) {
+        const v = patch[k]
+        if (v === null) delete out[k]
+        else if (typeof v === 'number') out[k] = v
+      }
+      return out
+    }
+    let next: LimitSettings
+    if (companyId) {
+      const per = { ...(s.perCompany ?? {}) }
+      const mine = apply(reset ? {} : (per[companyId] ?? {}))
+      if (Object.keys(mine).length) per[companyId] = mine
+      else delete per[companyId]
+      next = { ...s, perCompany: per }
+    } else {
+      const { perCompany, ...defaults } = s
+      next = { ...apply(defaults), ...(perCompany ? { perCompany } : {}) }
+    }
+    this.db.prepare("INSERT INTO settings(key, value) VALUES ('commandLimits', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(next))
+    return this.values(companyId)
+  }
+
   /** live sessions + queued/running runs that an agent started in this business */
   liveAgentStarted(companyId: string): number {
     const s = this.db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE status = 'running' AND cmd_started_by IS NOT NULL AND company_id = ?").get(companyId) as { n: number }
