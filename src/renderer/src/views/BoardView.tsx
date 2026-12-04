@@ -207,7 +207,7 @@ function Board({ fixedDepartmentId, embedded }: { fixedDepartmentId?: Id; embedd
   const editor = creating && <TaskEditor board trackerFields={!!links} companies={companies} tasks={tasks} defaultCompanyId={companyId ?? companies[0]?.id} defaultDepartmentId={depFilter} lockCompany={!!companyId} onClose={() => setCreating(false)} onSaved={(task) => { setCreating(false); if (embedded) openBoard(task.companyId, { taskId: task.id }); else { setSelected(task.id); setSearch('') } reload() }} />
   if (embedded) return <div className="board board--embedded">{!nothing && filterBar}{error && <div className="company-error" role="alert">{error}<Button size="sm" onClick={reload}>Retry</Button></div>}<div className="board-main">{body}</div>{editor}</div>
   return <div className="view company-view board">
-    <Toolbar title="Board" sub={<span className="company-toolbar-meta">{!code && company ? 'Your team’s to-do list · ' : ''}{counts.working} working{counts.elsewhere > 0 ? ` · ${counts.elsewhere} in progress ${counts.inLinear ? 'in Linear' : 'with no agent on it'}` : ''} · {counts.needs} {counts.needs === 1 ? 'needs' : 'need'} you</span>}>
+    <Toolbar title="Tasks" sub={<span className="company-toolbar-meta">{!code && company ? 'Your team’s to-do list · ' : ''}{counts.working} working{counts.elsewhere > 0 ? ` · ${counts.elsewhere} in progress ${counts.inLinear ? 'in Linear' : 'with no agent on it'}` : ''} · {counts.needs} {counts.needs === 1 ? 'needs' : 'need'} you</span>}>
       {/* design §5 row 10: the Autopilot switch lives in Automations › Autopilot only (and the company menu) */}
       <Button icon="plus" variant="primary" onClick={newTask}>{companies.length ? 'New task' : 'Create a company'}</Button>
       {company && <IconButton icon="more" label="Board options" title={linear.status?.connected ? linearLine(linear.status) : 'Board options'} onClick={() => void linearMenu()} />}
@@ -323,7 +323,7 @@ function LegacyTasksView(): React.JSX.Element {
   const groups = TASK_STATUSES.map((status) => ({ status, items: filtered.filter((t) => t.status === status) })).filter((g) => g.items.length || board && ['todo', 'in_progress', 'in_review', 'done'].includes(g.status))
   const active = tasks.filter((t) => !['done', 'canceled'].includes(t.status)).length
   return <div className="view company-view">
-    <Toolbar title="Board" sub={<span className="company-toolbar-meta">{active} open</span>}>
+    <Toolbar title="Tasks" sub={<span className="company-toolbar-meta">{active} open</span>}>
       <Button icon="plus" variant="primary" onClick={() => companies.length ? setCreating(true) : openNewCompany()}>{companies.length ? 'New task' : 'Create a company'}</Button>
     </Toolbar>
     <div className="task-filterbar">

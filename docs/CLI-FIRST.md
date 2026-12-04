@@ -1302,6 +1302,56 @@ Acceptance:
    pasted into a paired terminal does the same thing.
 5. The existing render tests are updated, not deleted, and pass.
 
+
+#### 13.6.1 UI as built (where reality differs, and why)
+
+What the window is now:
+
+- **Doors by noun.** ⌘1-⌘8 = Chats, Tasks, Projects, Agents, Workflows, Memory, Keys, Cloud (`lib/nav.ts` PRIMARY;
+  each door carries its CLI noun). The business is the header (the company switcher), Settings is `app`. More holds
+  Files (artifact), Slack, Activity, Spend. `sidebarItems()` is the one list; the app menu, ⌘K and the window title
+  read the same words. Toolbars say the noun too (Tasks, Agents, Memory, not Board, Team, Knowledge).
+- **Tasks** shows the Board again and **Agents** the team; agent and department pages render (they had fallen back to
+  Chats). **Projects** (new, `views/ProjectsView.tsx`) lists repositories with what runs in each and their open
+  worktrees (`worktree list`), with New Chat, Terminal and ⋯; it replaces Settings › Repositories (its "move a project
+  here from another business" is in Add Project…). **Activity** (new, `views/ActivityView.tsx`) is `activity list`
+  with who ran each command (You on the Mac / in a terminal / on the phone, General, an agent, a task, Slack), how it
+  ended, Undo (`activity undo`) and paging; the old Canvas is its Runs tab (⇧⌘A opens Activity).
+- **Merged away / removed duplicate paths:** Settings › Repositories (now Projects), Add-ons as its own nav item (in
+  Workflows; the ⌘K row stays), Canvas as a nav item (Activity › Runs), Team (Agents), Board (Tasks).
+- **Kept as the founder uses them:** General's main chat, Chats in the sidebar (its quick doors are the main nouns),
+  Search (⇧⌘F), cloud chats, thelastapi Connect (Keys › Tools and Settings › Connections).
+- **The command door.** `cmd:run` (src/shared/cmdIpc.ts, src/main/handlers/cmd.ts) runs a command path through
+  `dispatch()` as founder/ui. Renderer `lib/cmd.ts`: `cmd()`, `cmdPage()`, a request id on every write (a retried
+  click replays the first outcome; checked in the built app), `commandLine()` and `copyCommand()`.
+  `formatCommand()` (src/shared/commands/argv.ts) is parseArgv backwards; a test round-trips every registry command.
+- **Copy as Command** is in the chat menu (chat result / send / stop), the project menu (chat start, terminal create,
+  worktree create, worktree list), the task details header (task show) and every Activity row (the recorded call).
+
+Where it differs from §13.6, and why:
+
+1. **The per-channel facade stays for the existing views.** Since the foundation phase every
+   `window.hive.<domain>.<method>` call already ends in `CommandLayer.ui` as founder/ui (§1 rule 2), so the window
+   already calls through the registry and its writes are audited. Moving ~130 view files to `cmd()` would change what
+   they get back: `cmd()` goes through the full pipeline, which pages lists (default 50 rows), while the views expect
+   whole lists. So acceptance 2 is enforced as: every facade call in `src/renderer/src` is a registry command or a
+   `UI_ONLY` channel (`shell/nouns.render.test.ts` scans the source), and the new noun pages (Projects, Activity) use
+   `cmd()` only. Moving the remaining views to `cmd()` (with `--limit` set where they need whole lists) is left.
+2. **The window's reads are not audited on either door** (`safeAudit` skips founder/ui reads), so Activity shows
+   changes, not page loads. Company switches (`app settings set activeCompanyId`) are writes and do show.
+3. **Sidebar sections inside a door** (Chats › Forum, Slack threads; Agents › live view; Projects › diffs, PRs) are
+   not separate rows: the existing pages already hold them (Chats lists conversations, the chat panel shows diffs and
+   PRs). The sidebar's PROJECTS quick list (sessions by repository) stays as a shortcut; its heading opens Projects.
+4. **Business settings** stay in Settings › This company (General, Connections, Danger zone) rather than a Business
+   page of their own.
+5. **Acceptance 4 (QA walks each item in the built app)** was done by the builder with screenshots taken through the
+   renderer's DevTools protocol (`Page.captureScreenshot`), because `screencapture` is not allowed to record the
+   screen here. In a temp-userData instance: a business created and projects and a task added through `cmd:run`;
+   a retried request id replayed; every door, More › Activity (and Runs), Settings, General's chat and Search opened;
+   Activity listed the window's writes as founder/ui; `task show`, `worktree list` and `activity list` run from the
+   paired terminal did the same reads. A `business create` from the paired terminal waits for a Mac card, by design
+   (§12.4).
+
 ---
 
 ## 14. Rules that do not change

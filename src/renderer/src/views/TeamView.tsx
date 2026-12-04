@@ -32,7 +32,7 @@ export function TeamView(): React.JSX.Element {
   if (!on)
     return (
       <div className="view">
-        <Toolbar title="Team" />
+        <Toolbar title="Agents" />
         <EmptyState icon="agents" text="Your team lives in departments: a Marketing writer, a Support responder, a Builder for your code. Turn on companies and departments to hire them.">
           <Button variant="primary" onClick={() => void updateSettings({ experimental: { companies: true, departments: true } })}>
             Turn on departments
@@ -45,7 +45,7 @@ export function TeamView(): React.JSX.Element {
   const short = company?.name.split(/\s+/)[0] ?? ''
   return (
     <div className="view">
-      <Toolbar title="Team" sub={<span className="company-toolbar-meta">{meta}</span>}>
+      <Toolbar title="Agents" sub={<span className="company-toolbar-meta">{meta}</span>}>
         {company && !isPersonal(company) && (
           <>
             {company.pausedAt ? (

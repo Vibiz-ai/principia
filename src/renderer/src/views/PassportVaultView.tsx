@@ -53,7 +53,7 @@ export function PassportVaultView({ view }: { view: PassportViewState }): React.
   if (!companyId) {
     return (
       <div className="view">
-        <Toolbar title="Knowledge" />
+        <Toolbar title="Memory" />
         <div className="scroll view__body">
           <CompanyChooser
             title="Pick a company"

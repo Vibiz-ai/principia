@@ -35,8 +35,8 @@ export function AgentConversation({ agent, crumb = false, nonce }: { agent: Comp
           <span className="convo-title">
             {crumb && (
               <>
-                <button type="button" className="link-btn desk-crumb no-drag" onClick={() => void navigate({ name: 'team' })}>
-                  Team
+                <button type="button" className="link-btn desk-crumb no-drag" onClick={() => void navigate({ name: 'agents' })}>
+                  Agents
                 </button>
                 <span className="convo-title__sep" aria-hidden>
                   ›

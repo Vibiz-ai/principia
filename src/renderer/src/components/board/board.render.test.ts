@@ -116,7 +116,7 @@ describe('BoardView', () => {
     const { TasksView } = await import('../../views/TasksView')
     const html = renderToStaticMarkup(createElement(TasksView))
     // five doors: the page is Board everywhere (nav, title, palette), departments on or off
-    expect(html).toContain('>Board<')
+    expect(html).toContain('>Tasks<') // the toolbar says the CLI noun (CLI-FIRST.md §13.6)
     expect(html).toContain('In review')
     expect(html).not.toContain('Autopilot')
     expect(html).not.toContain('Needs you')
@@ -144,7 +144,7 @@ describe('BoardView', () => {
     await withState(true)
     const { TasksView } = await import('../../views/TasksView')
     const html = renderToStaticMarkup(createElement(TasksView))
-    expect(html).toContain('>Board<')
+    expect(html).toContain('>Tasks<') // the toolbar says the CLI noun (CLI-FIRST.md §13.6)
     for (const lane of ['To do', 'Working', 'Needs you', 'Done']) expect(html).toContain(`aria-label="${lane}"`)
     // design §5 row 10: the switch lives in Automations › Autopilot only; the Board carries no copy of it
     expect(html).not.toContain('role="switch"')
@@ -282,8 +282,8 @@ describe('Department and agent pages with personas', () => {
     await withDefaults({ view: { name: 'agentSeat', id: 'agt_copy' } })
     const { AgentSeatView } = await import('../../views/AgentSeatView')
     const html = renderToStaticMarkup(createElement(AgentSeatView, { id: 'agt_copy' }))
-    // the header: Team › Marcus · Copywriter (no left identity column any more)
-    expect(html).toContain('>Team<')
+    // the header: Agents › Marcus · Copywriter (the CLI noun, CLI-FIRST.md §13.6; no left identity column any more)
+    expect(html).toContain('>Agents<')
     expect(html).toMatch(/convo-title__name">Marcus</)
     expect(html).not.toContain('desk-left')
     // the conversation is Marcus's own live chat; with no chat yet nothing starts from looking: the empty chat and its
