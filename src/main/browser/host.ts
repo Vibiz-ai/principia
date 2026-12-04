@@ -12,7 +12,7 @@ import { BrowserError, CdpDriver, type CdpTransport } from './driver'
 import { handleDownload } from './downloads'
 import { checkUrl, partitionFor, permissionAllowed, type UrlVerdict } from './policy'
 import { ScopedTabs, type ScopedTab } from './scopes'
-import type { CompanyBrowser, ShotResult } from './tools'
+import type { BrowserExtras, CompanyBrowser, CookieView, ShotResult } from './tools'
 
 export interface HostLog {
   info(m: string, meta?: Record<string, unknown>): void
@@ -28,6 +28,10 @@ export interface HostOptions {
   emit(state: BrowserState): void
   confirm(message: string, detail: string): Promise<boolean>
   log: HostLog
+  /** CLI-FIRST.md §12.5: a file into the business's artifacts (the folder of the scope's chat or run, else the business's) */
+  saveArtifact?(companyId: string, scope: BrowserScope, name: string, data: Buffer): { path: string; id: string | null }
+  /** CLI-FIRST.md §12.5: null when this file may be put into a page of this business; otherwise why not */
+  uploadRefusal?(companyId: string, file: string): string | null
 }
 
 interface Tab extends ScopedTab {
@@ -567,7 +571,70 @@ export class BrowserHost {
       checkUrl: (u) => this.check(u),
       screenshot: (o) => this.screenshot(companyId, scope, o),
       writeSnapshot: (t) => this.writeSnapshot(companyId, t),
-      takeDownloadNotes: () => this.takeNotes(companyId, scope)
+      takeDownloadNotes: () => this.takeNotes(companyId, scope),
+      extras: this.extras(companyId, scope)
+    }
+  }
+
+  /** §12.5: the business's cookie jar, its artifacts, a fetch with its cookies, and what may be uploaded. */
+  extras(companyId: string, scope: BrowserScope): BrowserExtras {
+    const ses = (): Session => this.company(companyId).session
+    const matching = async (f: { url?: string; domain?: string }): Promise<Electron.Cookie[]> => ses().cookies.get({ ...(f.url ? { url: f.url } : {}), ...(f.domain ? { domain: f.domain } : {}) })
+    return {
+      cookies: {
+        list: async (f) => (await matching(f)).map(cookieView),
+        set: async (c) => {
+          await ses().cookies.set({ url: c.url, name: c.name, value: c.value, ...(c.domain ? { domain: c.domain } : {}), ...(c.path ? { path: c.path } : {}), ...(c.secure ? { secure: true } : {}), ...(c.httpOnly ? { httpOnly: true } : {}), ...(c.expirationDate ? { expirationDate: c.expirationDate } : {}) })
+        },
+        clear: async (f) => {
+          const all = await matching(f)
+          if (!f.url && !f.domain) {
+            await ses().clearStorageData({ storages: ['cookies'] })
+            return all.length
+          }
+          for (const c of all) await ses().cookies.remove(`http${c.secure ? 's' : ''}://${(c.domain ?? '').replace(/^\./, '')}${c.path ?? '/'}`, c.name).catch(() => undefined)
+          return all.length
+        }
+      },
+      saveArtifact: (name, data) => {
+        if (!this.o.saveArtifact) throw new BrowserError('Artifacts are not available in this browser.')
+        return this.o.saveArtifact(companyId, scope, name, data)
+      },
+      fetch: async (url, maxBytes) => {
+        const res = await ses().fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(120_000) }).catch((e: unknown) => {
+          throw new BrowserError(`Could not download ${url}: ${String(e).split('\n')[0]}`)
+        })
+        if (!res.ok) throw new BrowserError(`The server answered ${res.status} for ${url}.`)
+        const declared = Number(res.headers.get('content-length') ?? '0')
+        if (declared > maxBytes) throw new BrowserError(`That file is ${Math.round(declared / 1024 / 1024)} MB; at most ${Math.round(maxBytes / 1024 / 1024)} MB.`)
+        const chunks: Buffer[] = []
+        let size = 0
+        const reader = res.body?.getReader()
+        if (reader) {
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            size += value.byteLength
+            if (size > maxBytes) {
+              await reader.cancel().catch(() => undefined)
+              throw new BrowserError(`That file is over ${Math.round(maxBytes / 1024 / 1024)} MB.`)
+            }
+            chunks.push(Buffer.from(value))
+          }
+        }
+        const cd = res.headers.get('content-disposition') ?? ''
+        const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd)
+        const name = ((): string | null => {
+          if (!m) return null
+          try {
+            return decodeURIComponent(m[1]!)
+          } catch {
+            return m[1]!
+          }
+        })()
+        return { data: Buffer.concat(chunks), name, mime: res.headers.get('content-type'), finalUrl: res.url || url }
+      },
+      uploadRefusal: (file) => (this.o.uploadRefusal ? this.o.uploadRefusal(companyId, file) : 'Uploads are not available in this browser.')
     }
   }
 
@@ -648,5 +715,19 @@ export class BrowserHost {
       for (const t of c.activityTimers.values()) clearTimeout(t)
       for (const t of c.emitTimers.values()) clearTimeout(t)
     }
+  }
+}
+
+function cookieView(c: Electron.Cookie): CookieView {
+  return {
+    name: c.name,
+    value: c.value,
+    valueLength: c.value.length,
+    domain: c.domain ?? '',
+    path: c.path ?? '/',
+    secure: !!c.secure,
+    httpOnly: !!c.httpOnly,
+    sameSite: c.sameSite ?? null,
+    expires: c.session || !c.expirationDate ? null : new Date(c.expirationDate * 1000).toISOString()
   }
 }

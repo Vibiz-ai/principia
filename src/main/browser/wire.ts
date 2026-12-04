@@ -13,6 +13,9 @@ import { BrowserHost } from './host'
 import { scopeLabel } from './scopes'
 import { BrowserService, bridgeScriptPath } from './service'
 import fs from 'node:fs'
+import { ownerFolder, ownerOfScope, saveArtifact, uploadRefusal } from '../artifactSave'
+import { PERSONAL_COMPANY_ID } from '../../shared/company'
+import { isInside, safeRealpath } from '../pathGuard'
 
 export interface BrowserWiring {
   host: BrowserHost
@@ -44,7 +47,18 @@ export function createBrowser(h: Hive, o: { mainDir: string }): BrowserWiring {
       const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
       return r.response === 0
     },
-    log
+    log,
+    // CLI-FIRST.md §12.5: PDFs and downloads land in the business's artifacts
+    saveArtifact: (companyId, scope, name, data) => {
+      const sink = artifactSink(h)
+      return saveArtifact(sink, { companyId, folder: ownerFolder(sink, companyId, ownerOfScope(scope)), sub: 'browser', name, data })
+    },
+    uploadRefusal: (companyId, file) => uploadRefusal(file, uploadRoots(h, companyId), (real) => {
+      // a file in the artifacts folder must be one of this business's artifacts
+      if (!isInside(real, safeRealpath(h.paths.artifactsRoot))) return true
+      const a = h.store.getArtifactByPath(real) ?? h.store.getArtifactByPath(file)
+      return !!a && (a.companyId ?? PERSONAL_COMPANY_ID) === companyId
+    })
   })
   const bridge = bridgeScriptPath(o.mainDir)
   service = new BrowserService({
@@ -124,4 +138,40 @@ function companyExists(h: Hive, id: string): boolean {
   } catch {
     return false
   }
+}
+
+/** §12.5: where command-made files go and how they are indexed (the business stamped at once). */
+export function artifactSink(h: Hive): import('../artifactSave').ArtifactSink {
+  return {
+    root: h.paths.artifactsRoot,
+    companyOf: (kind, id) => {
+      const row = kind === 'session' ? h.store.getSession(id) : h.store.getRun(id)
+      return row ? ((row as { companyId?: string | null }).companyId ?? PERSONAL_COMPANY_ID) : undefined
+    },
+    index: (abs, companyId) => h.indexer?.indexFile(abs, companyId) ?? null
+  }
+}
+
+/** §12.5: the business's own places a page may be given a file from: its artifacts, its folder, its projects. */
+export function uploadRoots(h: Hive, companyId: string): string[] {
+  const roots = [h.paths.artifactsRoot]
+  try {
+    roots.push(h.company.workspaceDir(companyId))
+  } catch {
+    /* no folder yet */
+  }
+  try {
+    const sql =
+      companyId === PERSONAL_COMPANY_ID
+        ? 'SELECT r.path AS p FROM repos r WHERE NOT EXISTS (SELECT 1 FROM company_repos cr JOIN company_passports cp ON cp.id = cr.company_id WHERE cr.repo_id = r.id AND cp.id != ?)'
+        : 'SELECT r.path AS p FROM repos r JOIN company_repos cr ON cr.repo_id = r.id WHERE cr.company_id = ?'
+    for (const r of h.store.db.prepare(sql).all(companyId) as { p: string }[]) if (r.p) roots.push(r.p)
+    const wts = h.store.db
+      .prepare('SELECT w.path AS p FROM worktrees w WHERE w.repo_id IN (SELECT repo_id FROM company_repos WHERE company_id = ?) OR w.run_id IN (SELECT id FROM runs WHERE company_id = ?)')
+      .all(companyId, companyId) as { p: string }[]
+    for (const r of wts) if (r.p) roots.push(r.p)
+  } catch {
+    /* the folder and artifacts only */
+  }
+  return roots
 }

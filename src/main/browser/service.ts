@@ -105,6 +105,17 @@ export class BrowserService {
     const g = this.lookup(token)
     if (!g) return null
     if (!isBrowserTool(tool)) return Promise.resolve({ content: [{ type: 'text', text: `Unknown tool ${tool}` }], isError: true })
+    // the cookie jar is cleared by the founder only, through `principia browser cookies clear` (an approval)
+    return this.run(g.companyId, g.sessionKey, g.agent, tool, args)
+  }
+
+  /**
+   * CLI-FIRST.md §12.5: one tool call for a company and scope the command layer has already decided (its caller's own
+   * chat or task; never an argument). Same queue as the MCP path: two callers of one chat never interleave.
+   */
+  run(companyId: string, scope: string, agent: string, tool: string, args: unknown): Promise<BrowserToolResult> {
+    if (!isBrowserTool(tool)) return Promise.resolve({ content: [{ type: 'text', text: `Unknown tool ${tool}` }], isError: true })
+    const g = { companyId, sessionKey: scope, agent }
     const b = this.o.backend.forCompany(g.companyId, g.sessionKey)
     const caller = {
       agent: g.agent,
@@ -169,7 +180,9 @@ export class BrowserService {
       }
       const p = this.call(auth[1]!, String(parsed.tool ?? ''), parsed.args ?? {})
       if (!p) return send(401, 'Unknown or expired browser token')
-      send(200, await p)
+      // `data` is the command layer's copy of the answer: MCP tool results carry content only
+      const { data: _data, ...out } = await p
+      send(200, out)
     } catch (e) {
       send(e instanceof BodyTooLarge ? 413 : 500, e instanceof Error ? e.message.split('\n')[0]! : 'Internal error')
     }

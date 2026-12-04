@@ -526,6 +526,58 @@ export class CdpDriver {
     return rows.map((r) => `${r.method} ${r.failed ? `FAILED(${r.failed})` : (r.status ?? '…')} ${r.type || '-'} ${r.url.length > 300 ? `${r.url.slice(0, 300)}…` : r.url}`).join('\n')
   }
 
+  // ---------- CLI-FIRST.md §12.5: the extras ----------
+
+  /** Files into an <input type=file> by ref (paths already checked by the caller). */
+  async setFiles(ref: string, files: string[]): Promise<void> {
+    const t = this.target(ref)
+    await this.init()
+    const kind = await this.callOn<string>(ref, 'function () { return this.tagName === "INPUT" ? String(this.type).toLowerCase() : this.tagName.toLowerCase() }')
+    if (kind !== 'file') throw new BrowserError(`${ref} is not a file input (<input type="file">). Find the file input in the snapshot (often hidden next to the upload button).`)
+    await this.send('DOM.setFileInputFiles', { files, backendNodeId: t.backendNodeId })
+  }
+
+  /** The address a link or image points at (href, src, currentSrc), absolute. */
+  async linkOf(ref: string): Promise<string> {
+    await this.init()
+    const u = await this.callOn<string>(ref, 'function () { const e = this.closest ? (this.closest("a[href]") || this) : this; return String(e.href || e.currentSrc || e.src || e.getAttribute && (e.getAttribute("href") || e.getAttribute("src")) || "") }')
+    if (!u) throw new BrowserError(`${ref} is not a link or an image: give a url instead.`)
+    return u
+  }
+
+  /** The page printed to PDF. */
+  async pdf(o: { landscape?: boolean; background?: boolean } = {}): Promise<Buffer> {
+    await this.init()
+    const r = await this.send('Page.printToPDF', { landscape: o.landscape === true, printBackground: o.background !== false, preferCSSPageSize: true })
+    const data = String(r?.data ?? '')
+    if (!data) throw new BrowserError('The page could not be printed.')
+    return Buffer.from(data, 'base64')
+  }
+
+  /** Emulate a device on this tab (null: back to normal). */
+  async emulate(d: { width: number; height: number; scale: number; mobile: boolean; userAgent: string | null } | null): Promise<void> {
+    await this.init()
+    if (!d) {
+      await this.send('Emulation.clearDeviceMetricsOverride')
+      await this.send('Emulation.setTouchEmulationEnabled', { enabled: false }).catch(() => undefined)
+      if (this.uaOverridden) await this.send('Emulation.setUserAgentOverride', { userAgent: this.baseUa ?? '' }).catch(() => undefined)
+      this.uaOverridden = false
+      return
+    }
+    await this.send('Emulation.setDeviceMetricsOverride', { width: d.width, height: d.height, deviceScaleFactor: d.scale, mobile: d.mobile })
+    await this.send('Emulation.setTouchEmulationEnabled', { enabled: d.mobile, maxTouchPoints: d.mobile ? 5 : 0 }).catch(() => undefined)
+    if (d.userAgent) {
+      if (!this.uaOverridden) this.baseUa = await this.evaluate<string>('navigator.userAgent').catch(() => null)
+      await this.send('Emulation.setUserAgentOverride', { userAgent: d.userAgent })
+      this.uaOverridden = true
+    } else if (this.uaOverridden) {
+      await this.send('Emulation.setUserAgentOverride', { userAgent: this.baseUa ?? '' }).catch(() => undefined)
+      this.uaOverridden = false
+    }
+  }
+  private baseUa: string | null = null
+  private uaOverridden = false
+
   /** CSS viewport size, for cropping element screenshots. */
   async viewport(): Promise<{ width: number; height: number }> {
     return this.evaluate<{ width: number; height: number }>('({ width: window.innerWidth, height: window.innerHeight })')
