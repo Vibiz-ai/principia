@@ -118,7 +118,9 @@ function signalOf(who: Resolved): AbortSignal {
  * keeps its one positional as the prompt (the composite reads it).
  */
 export function liftBusiness(spec: CommandSpec, args: unknown): unknown {
-  if (channelOf(spec) || !spec.flags?.some((f) => f.name === 'business')) return args
+  // a composite's `business` (its own flag, or the one its MCP tool takes for --business: flags.ts inputSchemaOf)
+  if (channelOf(spec) || !spec.flags) return args
+  if (!spec.flags.some((f) => f.name === 'business') && spec.scope !== 'business') return args
   if (!args || typeof args !== 'object' || Array.isArray(args)) return args
   const a = args as Record<string, unknown>
   if (typeof a.business !== 'string' || a.companyId !== undefined) return args
@@ -661,6 +663,8 @@ export class CommandLayer {
   }): Promise<CallResult> {
     const { spec, channel, who, decision, meta } = x
     const ctx: CallContext = { caller: who.caller, command: meta.command, requestId: x.requestId, depth: who.depth, tokenId: who.token?.id ?? who.tokenId ?? null, ownerId: who.ownerId, auditId: null }
+    // an approved card or the founder's --yes is the confirm of an irreversible call: the handler asks no second time
+    if (x.approvalId || (who.caller.kind === 'founder' && x.env.yes)) ctx.confirmed = true
     // a bad cursor or limit is refused before anything runs
     let runReq = x.req
     let native = false

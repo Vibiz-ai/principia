@@ -35,7 +35,15 @@ export function schemaOfFlags(flags: readonly FlagSpec[]): Record<string, unknow
 
 /** The command's input schema: its flags (composite) or its channel's request schema; null when it takes nothing known. */
 export function inputSchemaOf(spec: CommandSpec, requestSchema?: (channel: string) => Record<string, unknown> | null): Record<string, unknown> | null {
-  if (spec.flags) return schemaOfFlags(spec.flags)
+  if (spec.flags) {
+    const schema = schemaOfFlags(spec.flags)
+    // a business-scoped composite takes `--business` (an envelope flag on the CLI): over MCP, where there is no
+    // envelope flag, it is a property of the tool (dispatch's liftBusiness reads it), so General can name the business
+    if (spec.scope === 'business' && !spec.flags.some((f) => f.name === 'business' || f.name === 'companyId')) {
+      ;(schema.properties as Record<string, unknown>).business = { type: 'string', description: 'The business, by name or id (leave it out inside a business: its own)' }
+    }
+    return schema
+  }
   // a hive server tool as a command (hiveTools.ts): the tool's own schema, asked for as `tool:<name>`
   const tool = hiveToolOf(spec.path)
   if (tool) {

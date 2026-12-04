@@ -40,12 +40,15 @@ export async function companyFromBrief(d: FromBriefDeps, req: { name: string; br
   await d.hold(res.journalId)
   const p = planned.plan
   const departmentOf = (key: string | null | undefined): string | null => p.departments.find((x) => x.key === key)?.name ?? null
+  // only what the launch made: with departments off (simplify.ts) its departments and agents steps are skipped, and a
+  // planned agent that was never created must not be named (General would route `business ask --agent` to nobody)
+  const made = (step: string): boolean => res.steps.some((s) => s.name === step && s.status === 'done')
   return {
     company_id: res.companyId,
     name: req.name,
     autopilot: false,
-    departments: p.departments.filter((x) => x.include).map((x) => x.name),
-    agents: p.agents.filter((x) => x.include).map((x) => ({ name: x.name, department: departmentOf(x.departmentKey) })),
+    departments: made('departments') ? p.departments.filter((x) => x.include).map((x) => x.name) : [],
+    agents: made('agents') ? p.agents.filter((x) => x.include).map((x) => ({ name: x.name, department: departmentOf(x.departmentKey) })) : [],
     first_tasks: p.tasks.filter((x) => x.include).map((x) => x.title)
   }
 }

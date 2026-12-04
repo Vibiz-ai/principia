@@ -18,6 +18,11 @@ export interface CallContext {
   /** the caller's owner (its session / step id), stamped on what it starts */
   ownerId: string | null
   auditId: string | null
+  /**
+   * The command layer already confirmed this call (§5): the founder approved its card, or ran it with `--yes`. A
+   * handler's own native confirm is skipped then (a second confirm with no window would freeze main).
+   */
+  confirmed?: boolean
 }
 
 const store = new AsyncLocalStorage<CallContext>()

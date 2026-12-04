@@ -344,7 +344,7 @@ d('projects and worktrees', () => {
 
   it('worktree diff: files with line counts and each file\'s patch', async () => {
     const exec = vi.fn(async (_file: 'git' | 'gh', args: string[]) =>
-      args.includes('--numstat') ? { code: 0, stdout: '3\t1\tsrc/a.ts\n-\t-\timg.png\n', stderr: '' } : { code: 0, stdout: 'diff --git a/src/a.ts b/src/a.ts\n+x\n', stderr: '' }
+      args[0] === 'ls-files' ? { code: 0, stdout: '', stderr: '' } : args.includes('--numstat') ? { code: 0, stdout: '3\t1\tsrc/a.ts\n-\t-\timg.png\n', stderr: '' } : { code: 0, stdout: 'diff --git a/src/a.ts b/src/a.ts\n+x\n', stderr: '' }
     )
     const f = makeFixture({ cli: fakeHost({ exec, worktreeBaseSha: () => 'abc123' }) })
     f.db.prepare("INSERT INTO worktrees (id, run_id, repo_id, repo_path, path, branch, base, status, created_at) VALUES ('wt_one', 'task_parent', NULL, '/r', '/w', 'hive/x', 'origin/main', 'active', '2026-12-01')").run()

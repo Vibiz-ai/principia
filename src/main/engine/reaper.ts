@@ -215,7 +215,9 @@ export interface ProcessTable {
 /** A real controlling terminal (ps prints `??` or `-` for none). */
 export const hasTty = (t: string | undefined | null): t is string => !!t && t !== '??' && t !== '-'
 /** The executables launchd starts itself: apps (Terminal, iTerm, Claude, Raycast…) and the system's own daemons. */
-export const LAUNCHD_STARTED_RE = /\.app\/Contents\/|^\/(System|usr\/sbin|usr\/libexec|sbin)\//
+export const LAUNCHD_STARTED_RE = /\.app\/Contents\/MacOS\/[^/]+$|^\/(System|usr\/sbin|usr\/libexec|sbin)\//
+/** An app's executable run as a plain script interpreter (Electron's node mode): a script, not an app launchd started. */
+const RUNS_AS_NODE_RE = /(^|\s)ELECTRON_RUN_AS_NODE=(?!0|\s|$)/
 
 const PS = '/bin/ps'
 const LSOF = '/usr/sbin/lsof'
@@ -423,8 +425,13 @@ export class Reaper implements ProcessReaper {
     if (chain.some((p) => hasTty(ttys.get(p)))) return null
     const top = byPid.get(chain[chain.length - 1] ?? -1)
     if (!top || top.ppid !== 1 || top.pid === this.selfPid) return null
+    // the peer itself at the top: a CLI (principia runs as Principia.app's / Electron.app's own executable) that was
+    // double-forked out of a session and adopted by launchd. Apps launchd starts run the CLI as their child.
+    if (top.pid === pid) return 'it runs detached, with no terminal and no app above it (as a session that forked away would)'
     const exe = (await this.table.exePath?.(top.pid)) ?? top.command
-    if (LAUNCHD_STARTED_RE.test(exe)) return null
+    // an app's binary running a script (ELECTRON_RUN_AS_NODE) is an interpreter, not an app launchd started
+    const scripted = !!top.env && RUNS_AS_NODE_RE.test(top.env)
+    if (LAUNCHD_STARTED_RE.test(exe) && !scripted) return null
     return 'it runs detached, with no terminal, from a process launchd adopted (as a session that forked away would)'
   }
 

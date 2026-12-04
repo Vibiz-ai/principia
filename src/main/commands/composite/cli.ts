@@ -142,6 +142,9 @@ export function parseNumstat(out: string): { path: string; added: number | null;
     })
 }
 
+/** worktree diff: untracked files diffed one by one, up to this many (the rest are listed by name) */
+const UNTRACKED_DIFF_MAX = 200
+
 /** A unified diff split by file (`diff --git a/x b/x` headers). */
 export function splitPatch(patch: string): Map<string, string> {
   const out = new Map<string, string>()
@@ -452,10 +455,32 @@ export function makeCliComposites(host: CliHost): Record<string, Composite> {
       const num = await host.exec('git', ['diff', '--numstat', base], wt.path, 30_000)
       if (num.code !== 0) throw new HiveError('conflict', `git diff failed: ${num.stderr.trim().slice(0, 300)}`)
       const files = parseNumstat(num.stdout)
-      if (args.stat === true) return files
-      const patch = await host.exec('git', ['diff', '--no-color', base], wt.path, 30_000)
-      const byFile = splitPatch(patch.stdout)
-      return files.map((f) => ({ ...f, patch: byFile.get(f.path) ?? null }))
+      const stat = args.stat === true
+      const patch = stat ? null : await host.exec('git', ['diff', '--no-color', base], wt.path, 30_000)
+      const byFile = patch ? splitPatch(patch.stdout) : new Map<string, string>()
+      const tracked = files.map((f) => (stat ? f : { ...f, patch: byFile.get(f.path) ?? null }))
+      // files the agent created and did not commit: `git diff <base>` never lists them (the index is left alone)
+      const others = await host.exec('git', ['ls-files', '--others', '--exclude-standard', '-z'], wt.path, 30_000)
+      const seen = new Set(files.map((f) => f.path))
+      const fresh = others.code === 0 ? others.stdout.split('\0').filter((p) => p && !seen.has(p)) : []
+      const untracked: unknown[] = []
+      for (const [i, p] of fresh.entries()) {
+        // past the first files only the name: a page of a big tree stays quick (the list still names every one)
+        if (i >= UNTRACKED_DIFF_MAX) {
+          untracked.push(stat ? { path: p, added: null, removed: null, untracked: true } : { path: p, added: null, removed: null, untracked: true, patch: null })
+          continue
+        }
+        const n = await host.exec('git', ['diff', '--no-index', '--numstat', '--', '/dev/null', p], wt.path, 30_000)
+        const [row] = (n.code ?? 2) <= 1 ? parseNumstat(n.stdout) : []
+        const counts = { path: p, added: row ? row.added : null, removed: row ? row.removed : null, untracked: true }
+        if (stat) {
+          untracked.push(counts)
+          continue
+        }
+        const d = await host.exec('git', ['diff', '--no-index', '--no-color', '--', '/dev/null', p], wt.path, 30_000)
+        untracked.push({ ...counts, patch: (d.code ?? 2) <= 1 && d.stdout ? d.stdout : null })
+      }
+      return [...tracked, ...untracked]
     },
     'worktree.prShow': async (args, ctx) => {
       const id = need(args.id, 'id')

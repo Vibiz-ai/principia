@@ -46,7 +46,7 @@ export const TASK = [
   cmd('task accept-route', 'tasks:acceptRoute', 'H', 'F', 'W', 'Accept a suggested route'),
   cmd('task takeover', 'tasks:takeover', 'H', 'F', 'W', 'Take over a task yourself'),
   cmd('task preview-github', 'tasks:previewGithub', 'A', 'B', 'R', 'Preview a GitHub issue as a task'),
-  cmd('task work start', 'taskWork:start', 'A', 'B', 'W', 'Give a task its own worktree'),
+  cmd('task work start', 'taskWork:start', 'A', 'B', 'W', 'Give a task its own worktree', { startsAgent: true }),
   cmd('task work refresh', 'taskWork:refresh', 'A', 'B', 'W', 'Refresh a task\'s worktree state'),
   cmd('task work resolve-gone', 'taskWork:resolveGone', 'A', 'B', 'W', 'Settle a worktree that disappeared'),
   cmd('task work merge', 'taskWork:merge', 'A', 'B', 'X:publish_code', 'Merge a task\'s work into the default branch'),

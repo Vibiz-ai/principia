@@ -50,16 +50,26 @@ describe('§2 step 9 / §5: an approved (or --yes) task work remove runs without
     taskWork: { loss: async () => ({ exists: true, dirty: [], unpushed: [] }), removeWorktree: async () => ({ id: 'task_1' }) }
   } as unknown as Hive
 
-  it.fails('taskWork:remove called with no window (dispatch after an approval) does not open a native dialog', async () => {
+  // fixed: dispatch marks an approved (or --yes) call confirmed (CallContext.confirmed); the handler's confirm is then
+  // skipped, and with no window it never falls back to a windowless NSAlert (nativeConfirm.ts)
+  it('taskWork:remove called with no window (dispatch after an approval) does not open a native dialog', async () => {
+    const { runInCall } = await import('../context')
     registerTaskWorkHandlers(hive)
     const fn = ipc.local.get('taskWork:remove')!
     ipc.dialogCalls = 0
+    const ctx = { caller: { kind: 'agent', companyId: 'co_a', personId: null } as never, command: 'task work remove', requestId: 'qa3remove01', depth: 1, tokenId: null, ownerId: 's_a', auditId: null, confirmed: true }
     const r = await Promise.race([
-      Promise.resolve(fn({ id: 'task_1' }, null)).then(() => 'done'),
+      Promise.resolve(runInCall(ctx, () => fn({ id: 'task_1' }, null))).then(() => 'done'),
       new Promise((res) => setTimeout(() => res('hung on a native dialog'), 200))
     ])
     expect(ipc.dialogCalls).toBe(0)
     expect(r).toBe('done')
+  })
+  it('taskWork:merge / remove with no confirm and no window are refused, never a windowless alert', async () => {
+    registerTaskWorkHandlers(hive)
+    ipc.dialogCalls = 0
+    await expect(Promise.resolve(ipc.local.get('taskWork:remove')!({ id: 'task_1' }, null))).rejects.toMatchObject({ code: 'confirm_required' })
+    expect(ipc.dialogCalls).toBe(0)
   })
 })
 
@@ -69,7 +79,7 @@ describe('§8.2: every command that starts an agent counts against the business\
   // --profile-id prof_…` -> ok: a 5th agent (run r_l3grb05tkp, cmd_started_by = the Acme session) started in a worktree.
   // taskWork:start is what `worktree create` (startsAgent) runs, so the limit is one command away. `agent open`
   // (chat:openAgent: "Open (or start) an agent's own chat") starts a session the same way.
-  it.fails('task work start and agent open are startsAgent (depth, concurrency and spend apply)', async () => {
+  it('task work start and agent open are startsAgent (depth, concurrency and spend apply)', async () => {
     const { byPath } = await import('../../../shared/commands/registry')
     expect(byPath('worktree create')!.startsAgent).toBe(true)
     expect(byPath('task work start')!.startsAgent).toBe(true)
@@ -84,7 +94,7 @@ describe('§13.2.1: General\'s `business setup` says what it made', () => {
   // departments and agents steps are n/a). `principia business ask "Delta QA" "Draft one headline" --agent "Content
   // writer"` then failed: 'Delta QA has no agent called "Content writer"' (code internal). companyFromBrief reports the
   // plan, not what the launch created.
-  it.fails('agents and departments the launch did not create are not reported', async () => {
+  it('agents and departments the launch did not create are not reported', async () => {
     const { companyFromBrief } = await import('../../onboarding/fromBrief')
     const plan = {
       departments: [{ key: 'mkt', name: 'Marketing', include: true }],

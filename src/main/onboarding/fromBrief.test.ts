@@ -25,7 +25,7 @@ vi.mock('../../shared/onboarding', async (load) => {
 
 describe('a company from a conversation', () => {
   it('reads the brief, plans, launches, holds Autopilot off and says what it made', async () => {
-    const d = deps()
+    const d = deps({ steps: [{ name: 'departments', status: 'done', created: [] }, { name: 'agents', status: 'done', created: [] }] as unknown as LaunchResult['steps'] })
     const out = await companyFromBrief(d, { name: 'Sunday Bakery', brief: 'A sourdough bakery', website: 'https://sunday.example' })
     const input = (d.launch.mock.calls[0]![0] as { input: { answers: { name: string; oneLiner: string; siteUrl: string }; mode: string } }).input
     expect(input.answers).toMatchObject({ name: 'Sunday Bakery', oneLiner: 'Sourdough for offices', siteUrl: 'https://sunday.example' })

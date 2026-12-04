@@ -125,10 +125,18 @@ function parseJson(text: string): unknown {
   }
 }
 
+/** A key-shaped word anywhere in a string: vz_…, sk_live_…, whsec_…, and a Bearer credential. */
+const SECRET_IN_TEXT_RE = /\b(?:vz|sk|pk|rk|whsec)_[A-Za-z0-9_-]{8,}|(?<=\bBearer\s+)[A-Za-z0-9._~+/=-]{12,}/g
+
 /** Long or secret-looking strings never come back from a read (a mailbox's own fields are names and counts). */
 function trimValue(v: unknown, depth = 0): unknown {
   if (depth > 6) return null
-  if (typeof v === 'string') return /^(vz_|sk_|pk_|rk_|whsec_)/.test(v) ? '[hidden]' : v.length > 500 ? `${v.slice(0, 500)}…` : v
+  if (typeof v === 'string') {
+    if (/^(vz_|sk_|pk_|rk_|whsec_)/.test(v)) return '[hidden]'
+    // a secret inside a longer string (a header, a curl hint, a URL) is cut out of it
+    const t = v.replace(SECRET_IN_TEXT_RE, '[hidden]')
+    return t.length > 500 ? `${t.slice(0, 500)}…` : t
+  }
   if (Array.isArray(v)) return v.slice(0, 50).map((x) => trimValue(x, depth + 1))
   if (v && typeof v === 'object') {
     const out: Record<string, unknown> = {}
@@ -204,7 +212,8 @@ export class VibizReader {
     const json = (part: VibizPart, s: string | null): unknown => {
       if (s === null) return null
       try {
-        return trimValue(parseJson(s))
+        // the business's own key is cut out of the raw answer first, wherever it sits (a value, a key, inside a string)
+        return trimValue(parseJson(redactKey(s, apiKey)))
       } catch (e) {
         errors.push(`${part}: ${e instanceof Error ? e.message : String(e)}`)
         return null

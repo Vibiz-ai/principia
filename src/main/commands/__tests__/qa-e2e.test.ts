@@ -36,7 +36,7 @@ d('§11 worktree diff: the work an agent did in its worktree is in its diff', ()
   // work through the CLI or MCP (General, the founder's terminal) sees no change at all. composite/cli.ts
   // 'worktree.diff' runs `git diff --numstat <base>` and `git diff <base>`, which never list untracked files: every file
   // an agent creates and has not committed is invisible.
-  it.fails('a new file the agent created (untracked) is listed with its patch', async () => {
+  it('a new file the agent created (untracked) is listed with its patch', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-wt-diff-'))
     try {
       await git(dir, 'init', '-q')
@@ -54,6 +54,7 @@ d('§11 worktree diff: the work an agent did in its worktree is in its diff', ()
       expect(code(r)).toBe('ok')
       const files = (r as { result: { path: string; patch: string | null }[] }).result
       expect(files.map((x) => x.path)).toContain('qa.txt')
+      expect(files.find((x) => x.path === 'qa.txt')!.patch).toContain('+hello')
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

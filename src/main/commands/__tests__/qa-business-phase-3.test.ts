@@ -81,10 +81,10 @@ describe('§3.3 / §12.4: a process that forked away from an agent session canno
   const check = makePeerCheck({ belongsTo: (o, p) => reaper.belongsTo(o, p), underAnyOwner: (p) => reaper.underAnyOwner(p), escapedOwner: (p) => reaper.escapedOwner(p) })
   const founder: TokenInfo = { id: 'tok_f', ownerId: null, caller: FOUNDER_CLI, depth: 0, parentId: null, personId: 'founder', expiresAt: '' }
 
-  it.fails('a detached principia CLI with no terminal and no app above it is not taken for an app launchd started', async () => {
+  it('a detached principia CLI with no terminal and no app above it is not taken for an app launchd started', async () => {
     expect(await reaper.escapedOwner(900)).not.toBeNull()
   })
-  it.fails('so the founder token is refused from it', async () => {
+  it('so the founder token is refused from it', async () => {
     await expect(check(founder, 900)).rejects.toMatchObject({ code: 'peer_refused' })
   })
 })
@@ -95,7 +95,7 @@ describe('§10 / §4: General names the business of `business show` over MCP too
   // {"business":"Acme"} answered "business show does not take --business. It takes: --fresh (bad_request)". Only an
   // undocumented {"companyId":"co_…"} works, so a General chat (local or cloud, which only has the MCP tools) cannot
   // look at one business as the tool describes it. `principia_task_list` and `principia_chat_start` do list companyId.
-  it.fails('the generated input schema of business show lets the caller name the business', () => {
+  it('the generated input schema of business show lets the caller name the business', () => {
     const spec = byPath(['business', 'show'])!
     const schema = inputSchemaOf(spec) as { properties?: Record<string, unknown> } | null
     const props = Object.keys(schema?.properties ?? {})
@@ -108,7 +108,7 @@ describe('§12.1: the business\'s vibiz key never comes back in a read', () => {
   // redacted with redactKey, but payments and inbox JSON go through trimValue only, which hides a string that STARTS
   // with vz_/sk_… or sits under a key named *key/secret/token/password: a key inside a longer string (a header, a curl
   // hint, a URL) comes back as it is, to an agent or General.
-  it.fails('a key inside a longer string of a JSON answer is redacted', async () => {
+  it('a key inside a longer string of a JSON answer is redacted', async () => {
     const key = 'vz_sk_live_qa_000000000000000000'
     const reader = new VibizReader({
       exec: async (argv) => ({ code: 0, stdout: argv.includes('payments') ? JSON.stringify({ hint: `curl -H "Authorization: Bearer ${key}" …` }) : '{}', stderr: '' }),
