@@ -99,6 +99,14 @@ export class Requests {
       .run(status, json, approvalId ?? null, status, new Date(this.now()).toISOString(), principal, requestId)
   }
 
+  /**
+   * A refusal before anything ran (confirm_required, limit_reached): the id is given back, so the same request id can
+   * be retried (`--retry-request <id> --yes`, or after an agent finishes) instead of replaying the refusal.
+   */
+  release(principal: string, requestId: string): void {
+    this.db.prepare("DELETE FROM cmd_requests WHERE principal = ? AND request_id = ? AND status = 'running'").run(principal, requestId)
+  }
+
   get(principal: string, requestId: string): RequestRow | null {
     const r = this.db.prepare('SELECT * FROM cmd_requests WHERE principal = ? AND request_id = ?').get(principal, requestId) as Row | undefined
     return r ? fromRow(r) : null

@@ -21,6 +21,7 @@ export const CHAT = [
   cmd('chat to-chat', 'chat:toChat', 'H', 'F', 'W', 'Open a terminal as a chat'),
   cmd('chat remove', 'sessions:remove', 'H', 'F', 'X:delete', 'Remove a chat and its transcript', { positional: ['id'] }),
   cmd('chat history list', 'history:list', 'A', 'B', 'R', 'Past Claude and Codex conversations', { list: { defaultLimit: 50, maxLimit: 500, native: true } }),
-  cmd('chat history show', 'history:get', 'A', 'B', 'R', 'One past conversation'),
-  cmd('chat history resume', 'history:resume', 'A', 'B', 'W', 'Resume a past conversation', { startsAgent: true })
+  // a conversation id is a UUID: its business is the business of the repo its folder is in (scope.ts 'history')
+  cmd('chat history show', 'history:get', 'A', 'B', 'R', 'One past conversation', { idKinds: { id: 'history' } }),
+  cmd('chat history resume', 'history:resume', 'A', 'B', 'W', 'Resume a past conversation', { startsAgent: true, idKinds: { id: 'history' } })
 ]

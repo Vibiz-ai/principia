@@ -9,6 +9,7 @@ import { app } from 'electron'
 import type { InvokeChannel } from '../../shared/ipc'
 import type { Ask } from '../../shared/live'
 import { newId } from '../../shared/ids'
+import { HiveError } from '../../shared/errors'
 import type { Hive } from '../hive'
 import { invokeLocal, parseRequest, setUiDispatch } from '../ipc'
 import { REQUEST_SCHEMAS } from '../ipcSchemas'
@@ -16,6 +17,9 @@ import { log } from '../log'
 import { PHONE_CHANNELS } from '../remote/api'
 import type { Reaper } from '../engine/reaper'
 import { Approvals, type ApprovalView, type AskSink } from './approvals'
+import { askRootFor } from './askRoot'
+import { makeAgentRoutes } from './agentRoutes'
+import { inAuthorCompany } from '../author/wire'
 import { Audit } from './audit'
 import { makeComposites } from './composites'
 import { CommandLayer } from './dispatch'
@@ -44,7 +48,22 @@ function askSink(h: Hive): AskSink {
       const c = a.caller
       const sessionId = 'sessionId' in c ? (c.sessionId ?? null) : null
       const stepId = 'stepId' in c ? (c.stepId ?? null) : null
-      const root = (sessionId ? h.live.rootOfSession(sessionId) : null) ?? (stepId ? h.live.rootOfStep(stepId) : null)
+      // a shell session has no live agent: the card gets one to hang on (askRoot.ts), so it reaches the Mac and phone
+      const live = h.live
+      const root = askRootFor(
+        {
+          rootOfSession: (id) => live.rootOfSession(id),
+          rootOfStep: (id) => live.rootOfStep(id),
+          getSession: (id) => h.store.getSession(id),
+          insertAgent: (n) => {
+            const made = live.insertAgent(n)
+            h.onLiveEvent({ type: 'agent.updated', agent: made })
+            return made
+          }
+        },
+        sessionId,
+        stepId
+      )
       if (!root) return null
       const ask: Ask = {
         id: newId('ask'),
@@ -139,6 +158,20 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
     audit,
     limits,
     composites: makeComposites({ approvals, audit, requests, limits, appVersion: app.getVersion() }),
+    agentRoutes: makeAgentRoutes({
+      run: (owner, args, signal) => {
+        if (!h.author) throw new HiveError('not_implemented', 'Workflow runs by agents are not available in this Principia')
+        return h.author.run(owner, args, signal)
+      },
+      stepOwner: ({ runId, stepId, taskId }) => {
+        const run = h.store.getRun(runId)
+        if (!run) return null
+        const root = h.live?.rootOfStep(stepId) ?? null
+        return { kind: 'step', sessionId: null, runId, stepId, agentId: root?.id ?? null, ownerKey: taskId ? `task:${taskId}` : `step:${stepId}`, ownerLabel: run.title, adapter: root?.provider ?? 'claude' }
+      },
+      invoke: (channel, req) => invokeLocal(channel, req as never),
+      inCompany: inAuthorCompany
+    }),
     peerCheck: peerStatus === 'ok' && reaper ? makePeerCheck({ belongsTo: (o, p) => reaper.belongsTo(o, p), underAnyOwner: (p) => reaper.underAnyOwner(p) }, { log }) : null,
     companyName: (id) => {
       try {

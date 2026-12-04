@@ -18,7 +18,12 @@ function objectShape(schema: unknown): Record<string, unknown> | null {
  */
 export function companyPath(schema: z.ZodType | undefined): string[] | null {
   const shape = objectShape(schema)
-  if (!shape) return null
+  if (!shape) {
+    // a union of ops (memory vault, memory proposals): top level when its ops take a companyId
+    const options = (schema as Shapeish)?.def?.options
+    if (Array.isArray(options) && options.length && options.some((o) => { const sh = objectShape(o); return !!sh && 'companyId' in sh })) return []
+    return null
+  }
   if ('companyId' in shape) return []
   // one level down only where it is required ({ task: { companyId } } on create, never an update's patch)
   for (const [k, v] of Object.entries(shape)) {

@@ -99,7 +99,9 @@ export function makeComposites(d: CompositeDeps): Record<string, Composite> {
 
     'request.show': (args, ctx) => {
       const id = need(args.id, 'id')
-      const principals = ctx.caller.kind === 'founder' ? ['founder'] : (principalsOf(ctx.caller) ?? ['founder'])
+      // a request is kept under its caller's principal (dispatch principalOf): the founder's, else the owner (session /
+      // step), the token or the caller's label. General reads its own requests too, not the founder's.
+      const principals = ctx.caller.kind === 'founder' ? ['founder'] : [...new Set([...ownerIdsOf(ctx.caller), ...(ctx.token ? [ctx.token.ownerId ?? ctx.token.id, ctx.token.id] : []), callerLabel(ctx.caller)].filter((x): x is string => !!x))]
       for (const p of principals) {
         const r = d.requests.get(p, id)
         if (r) return { requestId: r.requestId, command: r.command, status: r.status, outcome: r.outcome, approvalId: r.approvalId, createdAt: r.createdAt, finishedAt: r.finishedAt }

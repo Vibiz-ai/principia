@@ -30,9 +30,13 @@ export interface ApprovalRow {
   decidedAt: string | null
   decidedBy: string | null
   decidedVia: string | null
+  /** the caller's depth, owner (session / step) and token when it asked (§8.2: approving never resets the depth) */
+  depth: number | null
+  ownerId: string | null
+  tokenId: string | null
 }
 /** What callers and lists see: never the raw args. */
-export type ApprovalView = Omit<ApprovalRow, 'args'>
+export type ApprovalView = Omit<ApprovalRow, 'args' | 'tokenId'>
 
 export const APPROVAL_DEFAULT_MS = 30 * 60_000
 export const APPROVAL_MIN_MS = 60_000
@@ -64,6 +68,9 @@ interface Row {
   decided_at: string | null
   decided_by: string | null
   decided_via: string | null
+  depth?: number | null
+  owner_id?: string | null
+  token_id?: string | null
 }
 const fromRow = (r: Row): ApprovalRow => ({
   id: r.id,
@@ -84,11 +91,15 @@ const fromRow = (r: Row): ApprovalRow => ({
   expiresAt: r.expires_at,
   decidedAt: r.decided_at,
   decidedBy: r.decided_by,
-  decidedVia: r.decided_via
+  decidedVia: r.decided_via,
+  depth: r.depth ?? null,
+  ownerId: r.owner_id ?? null,
+  tokenId: r.token_id ?? null
 })
 export function viewOf(a: ApprovalRow): ApprovalView {
-  const { args: _args, ...v } = a
+  const { args: _args, tokenId: _tok, ...v } = a
   void _args
+  void _tok
   return v
 }
 
@@ -131,6 +142,9 @@ export class Approvals extends EventEmitter {
     kind: ApprovalKind
     summary: string
     timeoutMs?: number
+    depth?: number
+    ownerId?: string | null
+    tokenId?: string | null
   }): ApprovalRow {
     const id = `ap_${randomBytes(8).toString('hex')}`
     const now = this.now()
@@ -154,6 +168,7 @@ export class Approvals extends EventEmitter {
         new Date(now).toISOString(),
         new Date(now + (i.timeoutMs ?? APPROVAL_DEFAULT_MS)).toISOString()
       )
+    this.db.prepare('UPDATE cmd_approvals SET depth = ?, owner_id = ?, token_id = ? WHERE id = ?').run(i.depth ?? null, i.ownerId ?? null, i.tokenId ?? null, id)
     let row = this.get(id)!
     try {
       const askId = this.sink?.open(viewOf(row)) ?? null

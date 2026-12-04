@@ -12,11 +12,12 @@ import { byChannel, byPath, channelOf, closestPaths, compositeOf, isUiOnly, path
 import type { ApprovalKind, CallEnvelope, CallMeta, CallResult, Caller, CommandSpec } from '../../shared/commands/types'
 import { callerCompany, callerLabel, FOUNDER_PHONE, FOUNDER_UI, REQUEST_ID_RE } from '../../shared/commands/types'
 import { COMMAND_SCHEMA, COMMAND_SCHEMA_STRING, parseSchema } from '../../shared/commands/version'
-import { refusal } from '../../shared/commands/access'
+import { effectiveSpec, refusal } from '../../shared/commands/access'
 import { KeyedRateLimit } from '../remote/auth'
 import type { DB } from '../db'
 import { runInCall, type CallContext } from './context'
-import { checkScope, fillCompany, filterVisible, ownerIdsOf, type ScopeDecision, type ScopeHost } from './scope'
+import { checkScope, fillCompany, filterVisible, onlyOwnBusiness, ownerIdsOf, type ScopeDecision, type ScopeHost } from './scope'
+import { guardAgentArgs } from './guards'
 import { argsHash, Requests } from './requests'
 import { Audit, auditArgs, type AuditOutcome, type UndoSpec } from './audit'
 import { Approvals, clampTimeout, type ApprovalRow } from './approvals'
@@ -40,6 +41,12 @@ export interface CompositeCtx {
 }
 export type Composite = (args: Record<string, unknown>, ctx: CompositeCtx) => Promise<unknown> | unknown
 
+/**
+ * What a call by anyone but the founder runs instead of a channel's window handler, when the agent path differs (a
+ * workflow run goes through the author broker's run grants). Gets the parsed, scope-checked request.
+ */
+export type AgentRoute = (req: unknown, ctx: { caller: Caller; depth: number; ownerId: string | null; companyId: string | null }) => Promise<unknown> | unknown
+
 /** Checks that a socket peer may use a token (§3.3); throws peer_refused. Absent: the check is unavailable. */
 export type PeerCheck = (token: TokenInfo, peerPid: number | null | undefined) => Promise<void>
 
@@ -58,6 +65,8 @@ export interface LayerDeps {
   audit: Audit
   limits: Limits
   composites?: Record<string, Composite>
+  /** by channel: the agent path, for callers other than the founder */
+  agentRoutes?: Partial<Record<string, AgentRoute>>
   peerCheck?: PeerCheck | null
   /** the business's display name for cards */
   companyName?(id: string): string | null
@@ -80,6 +89,8 @@ interface Resolved {
   token: TokenInfo | null
   depth: number
   ownerId: string | null
+  /** the token id when the token itself is not at hand (an approved call runs under the asker's token) */
+  tokenId?: string | null
 }
 
 export class CommandLayer {
@@ -107,7 +118,8 @@ export class CommandLayer {
    * window refetches on every data:changed).
    */
   async ui<T>(channel: string, req: unknown, run: () => Promise<T> | T): Promise<T> {
-    const spec = byChannel(channel)
+    const base = byChannel(channel)
+    const spec = base ? effectiveSpec(base, req) : null
     const write = !!spec && spec.risk !== 'read'
     const ctx: CallContext = { caller: FOUNDER_UI, command: spec ? pathKey(spec.path) : channel, requestId: null, depth: 0, tokenId: null, ownerId: null, auditId: null }
     if (!write) return runInCall(ctx, run)
@@ -128,7 +140,8 @@ export class CommandLayer {
   /** The Phone API's fixed channels (REMOTE.md RA3), as the founder. Writes are audited; errors are thrown. */
   async phone(channel: InvokeChannel, req: unknown): Promise<unknown> {
     if (this.d.phoneChannels && !this.d.phoneChannels.has(channel)) throw new HiveError('forbidden', `${channel} is not on the phone`)
-    const spec = byChannel(channel)
+    const base = byChannel(channel)
+    const spec = base ? effectiveSpec(base, req) : null
     const ctx: CallContext = { caller: FOUNDER_PHONE, command: spec ? pathKey(spec.path) : channel, requestId: null, depth: 0, tokenId: null, ownerId: null, auditId: null }
     const write = !!spec && spec.risk !== 'read'
     const t0 = this.now()
@@ -171,7 +184,7 @@ export class CommandLayer {
     meta.caller = callerLabel(who.caller)
 
     // 3. command + audience
-    const spec = this.specOf(env.command)
+    let spec = this.specOf(env.command)
     if (!spec) {
       const typed = Array.isArray(env.command) ? env.command : String(env.command)
       return fail('unknown_command', `Unknown command: ${commandName}`, meta, `Did you mean: ${closestPaths(typed).join(', ')}`)
@@ -183,6 +196,17 @@ export class CommandLayer {
     if (why) {
       this.safeAudit({ caller: who.caller, spec, channel: channelOf(spec), req: env.args, outcome: 'error', errorCode: 'forbidden', t0 })
       return fail('forbidden', why, meta)
+    }
+
+    // a command over a union of ops runs as its op (memory vault setPath is a founder-only write, status a read)
+    const opSpec = effectiveSpec(spec, env.args)
+    if (opSpec !== spec) {
+      spec = opSpec
+      const whyOp = refusal(spec, who.caller)
+      if (whyOp) {
+        this.safeAudit({ caller: who.caller, spec, channel: channelOf(spec), req: env.args, outcome: 'error', errorCode: 'forbidden', t0 })
+        return fail('forbidden', whyOp, meta)
+      }
     }
 
     // 4. args
@@ -203,11 +227,14 @@ export class CommandLayer {
     // 5. scope (audience is part of it)
     let decision: ScopeDecision
     try {
-      decision = checkScope(spec, who.caller, req, this.d.scopeHost, (s) => {
+      const s0 = spec
+      decision = checkScope(s0, who.caller, req, this.d.scopeHost, (s) => {
         const ch = channelOf(s)
         return ch ? this.d.takesCompany(ch) : null
       })
-      req = decision.req
+      // §14: an agent writes in its own voice and never makes the founder's moves
+      req = guardAgentArgs(s0, who.caller, decision.req)
+      decision = { ...decision, req }
     } catch (e) {
       const err = HiveError.from(e)
       this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'error', errorCode: err.code, t0 })
@@ -266,7 +293,9 @@ export class CommandLayer {
       } catch (e) {
         const err = HiveError.from(e)
         this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'error', errorCode: err.code, t0, requestId, companyId: decision.companyId })
-        return finish('failed', fail(err.code, err.message, meta))
+        // nothing ran: the request id is free again, so a retry under it runs once the limit allows
+        this.release(principal, requestId)
+        return fail(err.code, err.message, meta)
       }
     }
 
@@ -274,7 +303,9 @@ export class CommandLayer {
     if (approvalKind) {
       if (who.caller.kind === 'founder') {
         if (who.caller.via === 'cli' && !env.yes) {
-          return finish('failed', fail('confirm_required', `${meta.command} cannot be undone (${approvalKind.replace('_', ' ')}).`, meta, 'Run it again with --yes'))
+          // nothing ran: the same request id with --yes runs it (--retry-request <id> --yes)
+          this.release(principal, requestId)
+          return fail('confirm_required', `${meta.command} cannot be undone (${approvalKind.replace('_', ' ')}).`, meta, 'Run it again with --yes')
         }
       } else {
         const a = this.d.approvals.create({
@@ -287,7 +318,10 @@ export class CommandLayer {
           argsRedacted: this.redactJson(auditArgs(channel, req)),
           kind: approvalKind,
           summary: approvalSummary ?? this.summaryOf(who.caller, spec, req, decision.companyId),
-          timeoutMs: clampTimeout(env.approvalTimeoutS)
+          timeoutMs: clampTimeout(env.approvalTimeoutS),
+          depth: who.depth,
+          ownerId: who.ownerId,
+          tokenId: who.token?.id ?? who.tokenId ?? null
         })
         const waiting: CallResult = { ok: true, status: 'waiting_for_you', approval: { id: a.id, kind: a.kind, summary: a.summary, expiresAt: a.expiresAt, askId: a.askId }, meta }
         finish('waiting', waiting, a.id)
@@ -311,7 +345,8 @@ export class CommandLayer {
     if (!spec) return fail('unknown_command', `Unknown command: ${a.command}`, meta)
     if (a.kind === 'money' && a.companyId) this.d.limits.grantMore(a.companyId)
     const channel = channelOf(spec)
-    const who: Resolved = { caller: a.caller, token: null, depth: 0, ownerId: ownerIdsOf(a.caller)[0] ?? null }
+    // the asker's own depth, owner and token: approving never resets the depth limit (§8.2)
+    const who: Resolved = { caller: a.caller, token: null, tokenId: a.tokenId, depth: a.depth ?? (a.caller.kind === 'founder' ? 0 : 1), ownerId: a.ownerId ?? ownerIdsOf(a.caller)[0] ?? null }
     const decision: ScopeDecision = { companyId: a.companyId, req: a.args, visible: a.companyId && a.caller.kind !== 'general' ? new Set([a.companyId]) : null }
     const r = await this.execute({ spec, channel, req: a.args, who, decision, meta, requestId: a.requestId, env: { v: 1, command: spec.path }, t0: this.now(), approvalId: a.id })
     try {
@@ -335,22 +370,34 @@ export class CommandLayer {
     approvalId?: string | null
   }): Promise<CallResult> {
     const { spec, channel, who, decision, meta } = x
-    const ctx: CallContext = { caller: who.caller, command: meta.command, requestId: x.requestId, depth: who.depth, tokenId: who.token?.id ?? null, ownerId: who.ownerId, auditId: null }
+    const ctx: CallContext = { caller: who.caller, command: meta.command, requestId: x.requestId, depth: who.depth, tokenId: who.token?.id ?? who.tokenId ?? null, ownerId: who.ownerId, auditId: null }
     // a bad cursor or limit is refused before anything runs
+    let runReq = x.req
+    let native = false
     if (spec.list) {
       try {
-        limitOf(spec, x.env.limit)
-        decodeCursor(x.env.cursor, meta.command, x.req)
+        const limit = limitOf(spec, x.env.limit)
+        const offset = decodeCursor(x.env.cursor, meta.command, x.req)
+        // §8.1: a list that pages itself is asked for the rows this page needs (its own default otherwise)
+        if (spec.list.native && channel && (x.env.limit !== undefined || offset > 0)) {
+          const n = this.nativeLimit(channel, x.req, offset + limit)
+          if (n !== null) {
+            runReq = n.req
+            native = true
+          }
+        }
       } catch (e) {
         const err = HiveError.from(e)
         return fail(err.code, err.message, meta)
       }
     }
     const before = await this.undoBefore(spec, x.req)
+    const route = channel && who.caller.kind !== 'founder' ? this.d.agentRoutes?.[channel] : undefined
     let result: unknown
     try {
       result = await runInCall(ctx, async () => {
-        if (channel) return await this.d.invoke(channel, x.req)
+        if (route) return await route(runReq, { caller: who.caller, depth: who.depth, ownerId: who.ownerId, companyId: decision.companyId })
+        if (channel) return await this.d.invoke(channel, runReq)
         const name = compositeOf(spec)!
         const fn = this.d.composites?.[name]
         if (!fn) throw new HiveError('not_implemented', `${meta.command} is not built yet`)
@@ -363,8 +410,11 @@ export class CommandLayer {
       return fail(err.code, err.message, meta, undefined, err.errors)
     }
     // 11. bound the output: visible rows, one page, size caps
-    result = filterVisible(result, decision.visible)
-    const p = page(spec, meta.command, x.req, result, { limit: x.env.limit, cursor: x.env.cursor })
+    result = filterVisible(result, decision.visible, this.d.scopeHost)
+    // app-wide answers say nothing about other businesses to a business caller
+    const own = callerCompany(who.caller)
+    if (own && spec.scope === 'any') result = onlyOwnBusiness(result, own)
+    const p = page(spec, meta.command, x.req, result, { limit: x.env.limit, cursor: x.env.cursor, more: native })
     const b = bound(p.result, who.caller.kind === 'founder' ? FOUNDER_MAX_BYTES : AGENT_MAX_BYTES)
     meta.nextCursor = p.nextCursor
     meta.truncated = b.truncated
@@ -405,6 +455,33 @@ export class CommandLayer {
   }
 
   // ---------- helpers ----------
+
+  private release(principal: string, requestId: string | null): void {
+    if (!requestId) return
+    try {
+      this.d.requests.release(principal, requestId)
+    } catch (e) {
+      this.d.log?.warn('commands: request release failed', { e: String(e) })
+    }
+  }
+
+  /**
+   * A native list's request with `limit: want`, or the largest limit its schema takes (validated by the channel's own
+   * schema); null when the request takes no limit.
+   */
+  private nativeLimit(channel: InvokeChannel, req: unknown, want: number): { req: unknown } | null {
+    if (req !== undefined && (req === null || typeof req !== 'object' || Array.isArray(req))) return null
+    const base = (req ?? {}) as Record<string, unknown>
+    for (const n of [want, 1000, 500, 200, 100, 50]) {
+      if (n > want) continue
+      try {
+        return { req: this.d.parse(channel, { ...base, limit: n }) }
+      } catch {
+        /* over the schema's max: try a smaller one */
+      }
+    }
+    return null
+  }
 
   private specOf(command: CallEnvelope['command']): CommandSpec | null {
     if (Array.isArray(command)) return byPath(command)

@@ -7,8 +7,13 @@ export const MEMORY = [
   cmd('memory entity', 'memory:entity', 'A', 'B', 'R', 'One remembered thing'),
   cmd('memory facts', 'memory:facts', 'A', 'B', 'R', 'Remembered facts', { list: LIST }),
   cmd('memory links', 'memory:links', 'A', 'B', 'R', 'Links between remembered things'),
-  cmd('memory proposals', 'memory:proposals', 'A', 'B', 'R', 'Proposed memory changes'),
-  cmd('memory vault', 'memory:vault', 'A', 'B', 'R', 'The memory vault'),
+  // read for `list`; accepting, rejecting or editing what memory keeps is the founder's (suggestNow is a write)
+  cmd('memory proposals', 'memory:proposals', 'A', 'B', 'R', 'Proposed memory changes', { ops: { key: 'op', read: ['list'], founder: ['accept', 'reject', 'edit'] } }),
+  // read for status / aiSettings; moving the vault, migrating every business and opening Finder or Obsidian on the
+  // founder's screen are the founder's; the AI opt-in and daily cap is spend (a money approval)
+  cmd('memory vault', 'memory:vault', 'A', 'B', 'R', 'The memory vault', {
+    ops: { key: 'op', read: ['status', 'aiSettings'], founder: ['setPath', 'migrate', 'openInObsidian', 'reveal'], agentApproval: { setAi: 'money' } }
+  }),
   cmd('memory note', 'memory:note', 'A', 'B', 'W', 'Write a note to memory'),
   cmd('memory mutate', 'memory:mutate', 'A', 'B', 'W', 'Change memory'),
   cmd('memory revert-run', 'memory:revertRun', 'H', 'F', 'W', 'Undo what one run wrote to memory'),

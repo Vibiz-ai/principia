@@ -342,17 +342,21 @@ export class Reaper implements ProcessReaper {
     if (!this.snap || now - this.snap.at > 2000) this.snap = { at: now, rows: this.table.snapshot(true) }
     return this.snap.rows
   }
-  /** Is `pid` in the tree of this owner (its group, its leader's descendants, its env-tagged and sampled processes)? */
+  /**
+   * §3.3 peer check: is `pid` in the tree of this owner: its leader's process group and the leader's descendants by
+   * parent pid (and descendants the sampler saw there before they re-parented). Never env tags: HIVE_SPAWN_ID and
+   * HIVE_USER_DATA are chosen by whoever starts a process, so a stray process that sets them is still outside.
+   */
   async belongsTo(spawnId: string, pid: number): Promise<boolean> {
     const o = this.owners.get(spawnId)
+    if (!o) return false
+    const q = (): TreeQuery => ({ spawnIds: [], userData: this.userData, rootPids: [o.rootPid], known: this.knownOf(spawnId), selfPid: this.selfPid })
     const rows = await this.rows()
-    const tree = collectTree(rows, { spawnIds: [spawnId], userData: this.userData, rootPids: o ? [o.rootPid] : [], known: this.knownOf(spawnId), selfPid: this.selfPid })
-    if (tree.some((r) => r.pid === pid)) return true
+    if (collectTree(rows, q()).some((r) => r.pid === pid)) return true
     // a process started after the snapshot: walk its parents in a fresh one
     this.snap = null
     const fresh = await this.rows()
-    const tree2 = collectTree(fresh, { spawnIds: [spawnId], userData: this.userData, rootPids: o ? [o.rootPid] : [], known: this.knownOf(spawnId), selfPid: this.selfPid })
-    return tree2.some((r) => r.pid === pid)
+    return collectTree(fresh, q()).some((r) => r.pid === pid)
   }
   /** Is `pid` inside any live owner's tree (or tagged with this userData)? */
   async underAnyOwner(pid: number): Promise<boolean> {

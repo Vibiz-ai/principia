@@ -851,6 +851,41 @@ Differences from the design above, each on purpose:
   binary loads in Node (tests) and Electron. `scripts/mac-sign.mjs` signs it with the other nested binaries (it walks
   every Mach-O file under `Contents`).
 
+#### 13.1.2 Foundation after QA (what the QA and review passes changed)
+
+Tests: `src/main/commands/__tests__/qa-foundation.test.ts` and `qa-foundation-2.test.ts`.
+
+- **Every business-owned id resolves.** Scope also resolves Forum ids (`fmsg_`, `fch_`, `fmb_`, `finv_`), worktrees
+  (`wt_`: their run's or repo's business), Slack drafts (`sdr_`: their session's / run's / workspace's business) and
+  Slack triggers (`stg_`: their workflow's). Ids with no prefix are named by the spec (`idKinds`): a past conversation's
+  UUID belongs to the business of the repo its folder is in (`claude_history.cwd` against `repos.path`), else to
+  General, so `chat history show|resume` from another business is `not_found`, and `chat history list` keeps only rows
+  of the caller's repos. `prof_` stays app-wide; memory ids (`ment_`, `mfa_`, …) live in the store of the business the
+  request names, which is checked. Slack content (`slack messages|thread|channels|users|permalink|drafts|draft …|
+  trigger …`) needs Slack linked to the caller's business (`slack_workspaces.company_id`); `slack status|company` stay.
+- **The peer check trusts the process tree only.** `Reaper.belongsTo` takes the owner's leader, its process group, its
+  descendants by parent pid and what the sampler saw there; never `HIVE_SPAWN_ID`/`HIVE_USER_DATA` env tags (anyone
+  can set them). A token read from `ps -E` is useless outside its own session's tree.
+- **Agents act as themselves.** `forum:*` handlers ask `forum/actor.ts` who acts: the window and the founder's CLI and
+  phone are the owner; anyone else is its agent seat (session / run company agent) and without one may read but never
+  write; an agent's post never answers a task's question or wakes as a person. `guards.ts`: an agent's `task comment`
+  is `by: 'agent'` (`by: 'human'` is refused) and `task update` to `done` / `canceled` is the founder's.
+- **Agent routes.** An agent's `workflow run` goes through `AuthorBroker.run` (`agentRoutes['runs:start']`,
+  `commands/agentRoutes.ts`): a standing grant pinned to the workflow's content runs it, else the broker's card.
+  `workflow run rerun` and `workflow schedule run` by an agent need a `routine` approval.
+- **Ops.** `memory vault` and `memory proposals` run as their op (`spec.ops`, `effectiveSpec`): status / aiSettings /
+  list read; setPath, migrate, reveal, openInObsidian, accept, reject, edit are the founder's; `setAi` (spend) needs a
+  `money` approval from anyone else; every other op is a write (request id, audit, also from the window).
+- **Approvals** keep the asker's depth, owner and token (`cmd_approvals.depth|owner_id|token_id`): approving never
+  resets the depth limit. A caller with no live agent (a shell terminal) gets one idle, seen `session` agent for its
+  card (`askRoot.ts`), so the card reaches Needs you on the Mac and the phone.
+- **Request ids.** A refusal before anything ran (`confirm_required`, `limit_reached`) frees the id: the same id with
+  `--yes`, or after the limit allows, runs. `request show` finds General's (and every caller's) own requests.
+- **Paging.** A cursor carries an anchor (the first row of the first page): lists that grow at the top while paged
+  (`activity list`) never repeat a row. Native lists get `limit` (offset + limit, within their schema's max) and page
+  on from there.
+- **App-wide answers** (`status`, scope `any`) drop other businesses' ids and rows for a business caller.
+
 ### 13.2 CLI
 
 Work: `src/cli/main.ts` (argv from the registry, human and `--json` output, exit codes), `principia-cli` entry,

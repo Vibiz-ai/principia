@@ -40,6 +40,13 @@ export interface CommandSpec {
   startsAgent?: boolean
   /** paged (§8.1); native = the handler takes the limit itself */
   list?: { defaultLimit: number; maxLimit: number; native?: boolean }
+  /** the kind of ids that carry no prefix, by top-level arg key (e.g. `{ id: 'history' }`: a conversation UUID) */
+  idKinds?: Readonly<Record<string, string>>
+  /**
+   * Commands whose request is a union over `key` (memory vault, memory proposals): the ops that only read, the ops only
+   * the founder runs, and the ops that need an approval when anyone else calls. Any op not listed in `read` is a write.
+   */
+  ops?: { key: string; read: readonly string[]; founder?: readonly string[]; agentApproval?: Readonly<Record<string, ApprovalKind>> }
   /** names of positional args, in order (the CLI maps argv onto them) */
   positional?: readonly string[]
   /** the inverse command when one exists (§7) */

@@ -877,5 +877,9 @@ export const COMMANDS_ADDED_COLUMNS: [table: string, column: string, ddl: string
   ['sessions', 'cmd_depth', 'INTEGER'],
   ['runs', 'cmd_started_by', 'TEXT'],
   ['runs', 'cmd_depth', 'INTEGER'],
-  ['asks', 'cmd_approval_id', 'TEXT']
+  ['asks', 'cmd_approval_id', 'TEXT'],
+  // §5/§8.2: an approved call runs as its caller did: at its depth, under its owner and token
+  ['cmd_approvals', 'depth', 'INTEGER'],
+  ['cmd_approvals', 'owner_id', 'TEXT'],
+  ['cmd_approvals', 'token_id', 'TEXT']
 ]

@@ -14,16 +14,24 @@ export const STRING_MAX = 64 * 1024
 
 const qhash = (command: string, req: unknown): string => createHash('sha256').update(`${command}\n${canonical(req)}`).digest('hex').slice(0, 12)
 
-export function encodeCursor(offset: number, command: string, req: unknown): string {
-  return Buffer.from(JSON.stringify({ o: offset, q: qhash(command, req) })).toString('base64url')
+/**
+ * A cursor is an offset plus an anchor: the id of the first row of the first page. Lists that grow at the top while
+ * someone pages (newest-first logs: `activity list` adds a row on every call) shift the offset by how far the anchor
+ * moved, so no row comes twice.
+ */
+export function encodeCursor(offset: number, command: string, req: unknown, anchor?: string | null): string {
+  return Buffer.from(JSON.stringify({ o: offset, q: qhash(command, req), ...(anchor ? { a: anchor } : {}) })).toString('base64url')
 }
 export function decodeCursor(cursor: string | undefined, command: string, req: unknown): number {
-  if (!cursor) return 0
+  return readCursor(cursor, command, req).offset
+}
+function readCursor(cursor: string | undefined, command: string, req: unknown): { offset: number; anchor: string | null } {
+  if (!cursor) return { offset: 0, anchor: null }
   try {
-    const c = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as { o?: unknown; q?: unknown }
+    const c = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as { o?: unknown; q?: unknown; a?: unknown }
     if (typeof c.o !== 'number' || c.o < 0 || !Number.isInteger(c.o)) throw new Error('offset')
     if (c.q !== qhash(command, req)) throw new HiveError('bad_request', 'This cursor belongs to a different query; start again without --cursor')
-    return c.o
+    return { offset: c.o, anchor: typeof c.a === 'string' ? c.a : null }
   } catch (e) {
     if (e instanceof HiveError) throw e
     throw new HiveError('bad_request', 'That cursor is not valid')
@@ -47,15 +55,25 @@ function rowsOf(result: unknown): { rows: unknown[]; wrap: (rows: unknown[]) => 
   return null
 }
 
-/** One page of a list (§8.1). Non-list results pass through. */
-export function page(spec: CommandSpec, command: string, req: unknown, result: unknown, o: { limit?: number; cursor?: string }): { result: unknown; nextCursor: string | null } {
+const rowId = (row: unknown): string | null => (row && typeof row === 'object' && typeof (row as { id?: unknown }).id === 'string' ? (row as { id: string }).id : null)
+
+/**
+ * One page of a list (§8.1). Non-list results pass through. `more`: the handler paged itself (a native list given
+ * offset + limit rows) and may have more than it returned.
+ */
+export function page(spec: CommandSpec, command: string, req: unknown, result: unknown, o: { limit?: number; cursor?: string; more?: boolean }): { result: unknown; nextCursor: string | null } {
   if (!spec.list) return { result, nextCursor: null }
   const r = rowsOf(result)
   if (!r) return { result, nextCursor: null }
   const limit = limitOf(spec, o.limit)
-  const offset = decodeCursor(o.cursor, command, req)
-  const slice = r.rows.slice(offset, offset + limit)
-  const next = offset + limit < r.rows.length ? encodeCursor(offset + limit, command, req) : null
+  const c = readCursor(o.cursor, command, req)
+  // the offset counts from the anchor (the first row of the first page), wherever that row is now
+  const at = c.anchor ? Math.max(0, r.rows.findIndex((x) => rowId(x) === c.anchor)) : 0
+  const anchor = c.anchor ?? rowId(r.rows[0])
+  const start = at + c.offset
+  const slice = r.rows.slice(start, start + limit)
+  const hasMore = start + limit < r.rows.length || (!!o.more && slice.length === limit)
+  const next = hasMore ? encodeCursor(c.offset + limit, command, req, anchor) : null
   return { result: r.wrap(slice), nextCursor: next }
 }
 

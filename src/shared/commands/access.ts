@@ -33,3 +33,22 @@ export function refusal(spec: CommandSpec, caller: Caller): string | null {
   if (caller.kind === 'task' && spec.risk !== 'read' && spec.scope !== 'mine' && noun !== 'task') return 'A task run changes only its own task and its children'
   return null
 }
+
+/**
+ * The spec a request actually runs as (§1.2): commands over a union of ops (memory vault, memory proposals) read for
+ * their read ops and write for the rest; founder-only ops leave the agent audience; some ops need an approval from
+ * anyone else (a spend cap). Specs without `ops` come back unchanged.
+ */
+export function effectiveSpec(spec: CommandSpec, req: unknown): CommandSpec {
+  if (!spec.ops) return spec
+  const op = req && typeof req === 'object' ? (req as Record<string, unknown>)[spec.ops.key] : undefined
+  if (typeof op === 'string' && spec.ops.read.includes(op)) return { ...spec, risk: 'read' }
+  const founder = typeof op === 'string' && !!spec.ops.founder?.includes(op)
+  const approval = typeof op === 'string' ? spec.ops.agentApproval?.[op] : undefined
+  return {
+    ...spec,
+    risk: 'write',
+    ...(founder ? { audience: 'human' as const, scope: 'founder' as const } : {}),
+    ...(approval ? { agentApproval: approval } : {})
+  }
+}

@@ -8,7 +8,7 @@ import type { Caller } from '../../../shared/commands/types'
 import { Approvals, type AskSink } from '../approvals'
 import { Audit } from '../audit'
 import { makeComposites } from '../composites'
-import { CommandLayer, type PeerCheck } from '../dispatch'
+import { CommandLayer, type AgentRoute, type PeerCheck } from '../dispatch'
 import { Limits } from '../limits'
 import { Requests } from '../requests'
 import { dbScopeHost } from '../scope'
@@ -83,7 +83,7 @@ export function parse(channel: InvokeChannel, raw: unknown): unknown {
   return r.data
 }
 
-export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; handlers?: Record<string, FakeHandler>; noSeed?: boolean } = {}): Fixture {
+export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; handlers?: Record<string, FakeHandler>; noSeed?: boolean; agentRoutes?: Record<string, AgentRoute> } = {}): Fixture {
   const db = openDatabase(o.file ?? ':memory:')
   if (!o.noSeed) seed(db)
   const clock = { now: Date.parse(NOW) }
@@ -123,6 +123,7 @@ export function makeFixture(o: { file?: string; peerCheck?: PeerCheck; handlers?
     limits,
     composites: makeComposites({ approvals, audit, requests, limits, appVersion: '0.0.0-test' }),
     peerCheck: o.peerCheck ?? null,
+    ...(o.agentRoutes ? { agentRoutes: o.agentRoutes } : {}),
     companyName: (id) => (id === CO_A ? 'Acme' : id === CO_B ? 'Beta' : null),
     now
   })

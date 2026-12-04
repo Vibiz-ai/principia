@@ -13,12 +13,22 @@ import type { DB } from '../db'
 export type EntityKind =
   | 'company' | 'task' | 'companyAgent' | 'department' | 'session' | 'run' | 'step' | 'workflow' | 'schedule'
   | 'liveAgent' | 'ask' | 'repo' | 'artifact' | 'authorDraft' | 'plan'
+  | 'forumMessage' | 'forumChannel' | 'forumMember' | 'forumInvite' | 'worktree' | 'slackDraft' | 'slackTrigger'
+  /** a past Claude conversation (a UUID, no prefix): named by the spec's idKinds; its business is its folder's */
+  | 'history'
 
-/** id prefix -> kind (src/shared/types.ts ID_PREFIX + the company module's uid prefixes). */
+/**
+ * id prefix -> kind (src/shared/types.ts ID_PREFIX, the company module's uid prefixes, forum/store.ts forumId).
+ * Deliberately not here: prof_ (agent profiles are app-wide, no business), ment_/mfa_/mrel_/mgr_ (memory ids live in
+ * the memory store of the business the request names, and that companyId is checked like every other id).
+ */
 const PREFIX: Record<string, EntityKind> = {
   co: 'company', task: 'task', agt: 'companyAgent', dep: 'department', s: 'session', r: 'run', st: 'step', wf: 'workflow',
-  sch: 'schedule', ag: 'liveAgent', ask: 'ask', repo: 'repo', art: 'artifact', adr: 'authorDraft', plan: 'plan'
+  sch: 'schedule', ag: 'liveAgent', ask: 'ask', repo: 'repo', art: 'artifact', adr: 'authorDraft', plan: 'plan',
+  fmsg: 'forumMessage', fch: 'forumChannel', fmb: 'forumMember', finv: 'forumInvite', wt: 'worktree', sdr: 'slackDraft',
+  stg: 'slackTrigger'
 }
+const KINDS = new Set<string>([...Object.values(PREFIX), 'history'])
 const ID_RE = /^([a-z]+)_[A-Za-z0-9-]+$/
 const ID_KEY = (k: string): boolean => k === 'id' || k === 'ids' || /Ids?$/.test(k)
 
@@ -28,13 +38,19 @@ export function kindOfId(id: string): EntityKind | null {
   return m ? (PREFIX[m[1]!] ?? null) : null
 }
 
-/** Every entity id a request names: keys `id`, `…Id`, `…Ids` at the top level and one object level down. */
-export function idsOf(req: unknown): { key: string; kind: EntityKind; id: string }[] {
+/**
+ * Every entity id a request names: keys `id`, `…Id`, `…Ids` at the top level and one object level down. `idKinds`
+ * (from the spec) names the kind of ids that carry no prefix, e.g. `{ id: 'history' }` for a conversation's UUID.
+ */
+export function idsOf(req: unknown, idKinds?: Readonly<Record<string, string>>): { key: string; kind: EntityKind; id: string }[] {
   const out: { key: string; kind: EntityKind; id: string }[] = []
   const visit = (o: unknown, depth: number): void => {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return
     for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
-      if (ID_KEY(k)) {
+      const named = depth === 0 ? idKinds?.[k] : undefined
+      if (named && KINDS.has(named)) {
+        for (const x of Array.isArray(v) ? v : [v]) if (typeof x === 'string' && x) out.push({ key: k, kind: named as EntityKind, id: x })
+      } else if (ID_KEY(k)) {
         for (const x of Array.isArray(v) ? v : [v]) {
           if (typeof x !== 'string') continue
           const kind = kindOfId(x)
@@ -56,6 +72,10 @@ export interface ScopeHost {
   startedBy(kind: 'session' | 'run', id: string): string | null
   /** the live agent's session / run */
   ownerOfLiveAgent(id: string): { sessionId: string | null; runId: string | null } | undefined
+  /** the businesses the connected Slack workspace(s) are linked to (doc §11: "the business Slack is linked to") */
+  slackCompanies?(): Set<string>
+  /** the business of a repo row (history list rows carry their repo) */
+  companyOfRepo?(repoId: string): string | undefined
 }
 
 /** ScopeHost over hive.db (SQL only; tests use an in-memory db). */
@@ -82,14 +102,42 @@ export function dbScopeHost(db: DB): ScopeHost {
     repo: "SELECT COALESCE((SELECT company_id FROM company_repos WHERE repo_id = repos.id), 'co_personal') AS c FROM repos WHERE id = ?",
     artifact: 'SELECT company_id AS c FROM artifacts WHERE id = ?',
     authorDraft: 'SELECT company_id AS c FROM author_drafts WHERE id = ?',
-    plan: 'SELECT company_id AS c FROM company_plans WHERE id = ?'
+    plan: 'SELECT company_id AS c FROM company_plans WHERE id = ?',
+    forumMessage: 'SELECT company_id AS c FROM forum_messages WHERE id = ?',
+    forumChannel: 'SELECT company_id AS c FROM forum_channels WHERE id = ?',
+    forumMember: 'SELECT company_id AS c FROM forum_members WHERE id = ?',
+    forumInvite: 'SELECT company_id AS c FROM forum_invites WHERE id = ?',
+    worktree: `SELECT COALESCE((SELECT company_id FROM runs WHERE id = w.run_id),
+      (SELECT company_id FROM company_repos WHERE repo_id = w.repo_id), '${PERSONAL_COMPANY_ID}') AS c FROM worktrees w WHERE w.id = ?`,
+    slackDraft: `SELECT COALESCE((SELECT company_id FROM sessions WHERE id = d.session_id), (SELECT company_id FROM runs WHERE id = d.run_id),
+      (SELECT r.company_id FROM run_steps s JOIN runs r ON r.id = s.run_id WHERE s.id = d.step_id),
+      (SELECT company_id FROM slack_workspaces WHERE team_id = d.team_id)) AS c FROM slack_drafts d WHERE d.id = ?`,
+    slackTrigger: `SELECT COALESCE((SELECT company_id FROM workflows WHERE id = t.workflow_id),
+      (SELECT company_id FROM slack_workspaces WHERE company_id IS NOT NULL LIMIT 1)) AS c FROM slack_triggers t WHERE t.id = ?`,
+    // a conversation's business is the business of the repo its folder is in (the longest repo path wins); a folder
+    // in no business's repo is General's. Codex conversations are not indexed here: they read as General's too.
+    history: `SELECT (SELECT cr.company_id FROM repos r JOIN company_repos cr ON cr.repo_id = r.id
+      WHERE h.cwd = r.path OR substr(h.cwd, 1, length(r.path) + 1) = r.path || '/' ORDER BY length(r.path) DESC LIMIT 1) AS c
+      FROM claude_history h WHERE h.session_id = ? ORDER BY h.mtime_ms DESC LIMIT 1`
   }
-  return {
+  const host: ScopeHost = {
     companyOf(kind, id) {
       if (id === PERSONAL_COMPANY_ID && kind === 'company') return PERSONAL_COMPANY_ID
       const r = one(SQL[kind], id)
-      if (!r) return undefined
+      // an unknown conversation id is General's (nobody else's): business callers get not_found, General goes on
+      if (!r) return kind === 'history' ? PERSONAL_COMPANY_ID : undefined
       return r.c ?? PERSONAL_COMPANY_ID
+    },
+    slackCompanies() {
+      try {
+        const rows = db.prepare('SELECT company_id AS c FROM slack_workspaces').all() as { c: string | null }[]
+        return new Set(rows.map((r) => r.c || PERSONAL_COMPANY_ID))
+      } catch {
+        return new Set()
+      }
+    },
+    companyOfRepo(repoId) {
+      return host.companyOf('repo', repoId)
     },
     taskTree(root) {
       const tree = new Set<string>([root])
@@ -119,6 +167,7 @@ export function dbScopeHost(db: DB): ScopeHost {
       }
     }
   }
+  return host
 }
 
 /** The caller's own owner ids (its session / step / run), used for `mine` and for stamping what it starts. */
@@ -136,6 +185,9 @@ export interface ScopeDecision {
   /** filter list results to these businesses (null: no filter) */
   visible: Set<string> | null
 }
+
+/** slack commands any business may run: is Slack connected, and to which business (no Slack content) */
+const SLACK_OPEN = new Set(['status', 'company'])
 
 const forbidden = (m: string): HiveError => new HiveError('forbidden', m)
 const notFound = (): HiveError => new HiveError('not_found', 'Not found')
@@ -156,7 +208,7 @@ export function checkScope(spec: CommandSpec, caller: Caller, req: unknown, host
   if (spec.scope === 'any') return { companyId: null, req, visible: null }
 
   // resolve every id in the request to its business (from hive.db, never from the request)
-  const ids = idsOf(req)
+  const ids = idsOf(req, spec.idKinds)
   const companies = new Set<string>()
   for (const x of ids) {
     const co = host.companyOf(x.kind, x.id)
@@ -172,6 +224,8 @@ export function checkScope(spec: CommandSpec, caller: Caller, req: unknown, host
   // agent, task, slack: their own business only; another business's id reads as not found
   const own = callerCompany(caller)!
   for (const co of companies) if (co !== own) throw notFound()
+  // Slack's messages, channels and drafts belong to the business Slack is linked to (§11); only status says more
+  if (spec.path[0] === 'slack' && !SLACK_OPEN.has(spec.path[1] ?? '') && host.slackCompanies && !host.slackCompanies().has(own)) throw notFound()
   if (spec.scope === 'mine') {
     for (const x of ids) if (x.kind !== 'company' && !ownsEntity(caller, x.kind, x.id, host)) throw notFound()
   }
@@ -233,21 +287,48 @@ export function ownsEntity(caller: Caller, kind: EntityKind, id: string, host: S
 }
 
 /**
- * Lists: drop rows of businesses the caller does not see (a top-level array, or `{ items: [...] }`). Rows without a
- * companyId stay (app-wide rows); defense in depth under the request's companyId filter.
+ * Lists: drop rows of businesses the caller does not see (a top-level array, or `{ items: [...] }`). A row's business
+ * is its companyId, a business row's own id, else its repo's business (history rows); a row with a folder (`cwd`) but
+ * neither is General's. Rows with none of these stay (app-wide rows); defense in depth under the request's filter.
  */
-export function filterVisible(result: unknown, visible: Set<string> | null): unknown {
+export function filterVisible(result: unknown, visible: Set<string> | null, host?: Pick<ScopeHost, 'companyOfRepo'>): unknown {
   if (!visible) return result
   const keep = (row: unknown): boolean => {
     if (!row || typeof row !== 'object') return true
-    const r = row as { companyId?: unknown; id?: unknown }
+    const r = row as { companyId?: unknown; id?: unknown; repoId?: unknown; cwd?: unknown }
     // a business row itself (business list) is its own company
-    const co = r.companyId ?? (typeof r.id === 'string' && kindOfId(r.id) === 'company' ? r.id : undefined)
+    let co = r.companyId ?? (typeof r.id === 'string' && kindOfId(r.id) === 'company' ? r.id : undefined)
+    if (co === undefined && typeof r.repoId === 'string' && host?.companyOfRepo) co = host.companyOfRepo(r.repoId) ?? PERSONAL_COMPANY_ID
+    if (co === undefined && 'cwd' in r && 'repoId' in r) co = PERSONAL_COMPANY_ID
     return typeof co !== 'string' || visible.has(co)
   }
   if (Array.isArray(result)) return result.filter(keep)
   if (result && typeof result === 'object' && Array.isArray((result as { items?: unknown }).items)) {
-    return { ...(result as object), items: (result as { items: unknown[] }).items.filter(keep) }
+    const items = (result as { items: unknown[] }).items
+    const kept = items.filter(keep)
+    const out: Record<string, unknown> = { ...(result as object), items: kept }
+    if (kept.length !== items.length && typeof out.total === 'number') out.total = kept.length
+    return out
   }
   return result
+}
+
+/**
+ * App-wide answers (scope `any`, e.g. `status`) for a business caller: nothing about other businesses. Drops object
+ * keys that are another business's id (activeByCompany, nextFireByCompany, …) and rows of another business, at any
+ * depth.
+ */
+export function onlyOwnBusiness(v: unknown, own: string, depth = 0): unknown {
+  if (depth > 12 || !v || typeof v !== 'object') return v
+  if (Array.isArray(v)) {
+    return v
+      .filter((x) => !(x && typeof x === 'object' && typeof (x as { companyId?: unknown }).companyId === 'string' && (x as { companyId: string }).companyId !== own))
+      .map((x) => onlyOwnBusiness(x, own, depth + 1))
+  }
+  const out: Record<string, unknown> = {}
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (k !== own && kindOfId(k) === 'company') continue
+    out[k] = onlyOwnBusiness(x, own, depth + 1)
+  }
+  return out
 }

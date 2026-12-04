@@ -1,0 +1,35 @@
+/**
+ * CLI-FIRST.md §14: the command layer never removes an agent rule. Some channels were written for the founder's window
+ * and take the founder's voice from the request (a comment `by: 'human'`) or allow moves only the founder makes (a
+ * task to done or canceled; taskTools: "Only the founder marks it done"). For every caller but the founder the request
+ * is pinned to the agent's voice here, before the handler runs. The Forum pins its author in its handlers
+ * (handlers/forum.ts, forum/actor.ts).
+ */
+import { HiveError } from '../../shared/errors'
+import { pathKey } from '../../shared/commands/registry'
+import type { Caller, CommandSpec } from '../../shared/commands/types'
+
+/** Task moves only the founder makes. */
+export const FOUNDER_TASK_STATUSES = new Set(['done', 'canceled'])
+
+const forbidden = (m: string): HiveError => new HiveError('forbidden', m)
+
+/** Returns the request to run (possibly pinned), or throws forbidden. The founder's requests pass unchanged. */
+export function guardAgentArgs(spec: CommandSpec, caller: Caller, req: unknown): unknown {
+  if (caller.kind === 'founder' || !req || typeof req !== 'object') return req
+  const r = req as Record<string, unknown>
+  switch (pathKey(spec.path)) {
+    case 'task comment':
+      if (r.by === 'human') throw forbidden('An agent comments in its own voice; by "human" is the founder\'s')
+      return { ...r, by: 'agent' }
+    case 'task update': {
+      const patch = (r.patch ?? {}) as Record<string, unknown>
+      if (typeof patch.status === 'string' && FOUNDER_TASK_STATUSES.has(patch.status)) {
+        throw forbidden(`Only the founder moves a task to ${patch.status}; move it to in_review when the work is built and checked`)
+      }
+      return req
+    }
+    default:
+      return req
+  }
+}

@@ -56,6 +56,10 @@ export function ownerKeyFor(s: { id: Id; adapter: AdapterId; agentSessionId: str
  * awaits. Unset = a renderer-side read (lists everything, as the UI does).
  */
 const authorCompany = new AsyncLocalStorage<Id>()
+/** CLI-FIRST.md: the command layer's agent routes call the broker inside the caller's business, as handleCall does. */
+export function inAuthorCompany<T>(companyId: Id | null, fn: () => Promise<T>): Promise<T> {
+  return authorCompany.run(companyId || PERSONAL_COMPANY_ID, fn)
+}
 
 export function wireAuthoring(h: Hive, opts: { mainDir: string; reaper: ProcessReaper | null }): void {
   const git = gitRunner(() => baseChildEnv())
