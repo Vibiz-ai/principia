@@ -26,6 +26,7 @@ import { HiveError } from '../../shared/errors'
 import { newId } from '../../shared/ids'
 import { PERSONAL_COMPANY_ID } from '../../shared/company'
 import type { DB } from './index'
+import { spawnStamp } from '../commands/context'
 import {
   RUN_SELECT,
   SCHEDULE_SELECT,
@@ -172,6 +173,17 @@ const placed = (ids: string[], id: string, targetId: string, placement: 'before'
 
 export interface SessionInsert extends Session {
   logPath: string
+}
+
+/** CLI-FIRST.md §8.2: a session or run created inside an agent's call carries who started it and its depth. */
+export function stampSpawn(db: DB, table: 'sessions' | 'runs', id: string): void {
+  const st = spawnStamp()
+  if (!st?.startedBy) return
+  try {
+    db.prepare(`UPDATE ${table} SET cmd_started_by = ?, cmd_depth = ? WHERE id = ?`).run(st.startedBy, st.depth, id)
+  } catch {
+    /* an older schema without the columns: nothing to stamp */
+  }
 }
 
 export class Store {
@@ -439,6 +451,7 @@ export class Store {
           @endedAt, @artifactsDir, @logPath, @fromRunId, @agentSessionId, COALESCE(@companyId, ${REPO_COMPANY('@repoId')})${used.map(([, k]) => `, @${k}`).join('')})`
       )
       .run((({ departmentId, companyAgentId, location, ...rest }) => ({ ...rest, companyId: s.companyId ?? null, ...(departmentId ? { departmentId } : {}), ...(companyAgentId ? { companyAgentId } : {}), ...(location ? { location } : {}) }))(s))
+    stampSpawn(this.db, 'sessions', s.id)
   }
   updateSession(id: Id, patch: Partial<Omit<Session, 'id'>>): Session {
     const { set, params } = buildPatch(patch as Record<string, unknown>, {

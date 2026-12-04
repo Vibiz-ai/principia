@@ -160,6 +160,8 @@ export class Hive {
   updates: import('./updates').UpdateService | null = null
   /** BROWSER.md: the company browser (views + agent endpoint); null = unavailable */
   browser: import('./browser/wire').BrowserWiring | null = null
+  /** CLI-FIRST.md: the command layer (registry, tokens, approvals, audit, socket); null until it is up */
+  commands: import('./commands/wire').CommandWiring | null = null
   private cloudWiring: CloudWiring | null = null
   /** CLOUD.md §4.1: this Mac's link to a Principia Cloud workspace (built on first use; idle until paired). */
   get cloud(): CloudWiring {

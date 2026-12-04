@@ -5,6 +5,7 @@ import { HiveError } from '../../shared/errors'
 import { newId } from '../../shared/ids'
 import type { DB } from './index'
 import { LiveStore } from './liveStore'
+import { stampSpawn } from './store'
 import { SlackTriggerStore } from '../connectors/slack/triggerStore'
 import {
   RUN_SELECT,
@@ -151,6 +152,7 @@ export function createEngineStore(
       })
       // DEPARTMENTS.md §1.2: the board joins task runs through runs.task_id / agent_id
       if (task?.taskId && taskLinks) db.prepare('UPDATE runs SET task_id = ?, agent_id = ? WHERE id = ?').run(task.taskId, task.agentId ?? null, run.id)
+      stampSpawn(db, 'runs', run.id)
     },
     updateRun(id, patch) {
       const p: Record<string, unknown> = { ...patch }

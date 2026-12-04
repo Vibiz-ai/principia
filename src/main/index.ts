@@ -28,6 +28,7 @@ import { Hive } from './hive'
 import { createGuardedExit } from './exitGuard'
 import { emit, setEventTargets, setTrustedSender } from './ipc'
 import { registerAllHandlers } from './handlers'
+import { registerCommandLayer } from './commands/wire'
 import { importWorkflowFromDialog } from './handlers/workflows'
 import { closeLog, initLog, log, setLogRedactor } from './log'
 import { offerMoveToApplicationsNow } from './appLocation'
@@ -629,6 +630,13 @@ if (!app.requestSingleInstanceLock()) {
     })
     app.on('will-quit', () => h.updates?.stop())
     registerAllHandlers(h)
+    // CLI-FIRST.md: the command layer over every handler (window, phone, local socket); failure = Principia as before
+    registerCommandLayer(h)
+      .then((w) => {
+        h.commands = w
+        app.on('will-quit', () => void w.close())
+      })
+      .catch((e) => log.error('command layer unavailable', { e: String(e) }))
     // DEPARTMENTS.md §3: the board dispatcher starts after registerCompanyHandlers ran CompanyStore.reconcile()
     try {
       h.startDispatcher()

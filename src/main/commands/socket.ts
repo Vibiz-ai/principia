@@ -1,0 +1,157 @@
+/**
+ * CLI-FIRST.md §3.3: the local socket. Unix domain socket <userData>/run/principia.sock (dir 0700, socket 0600); when
+ * that path is too long for sun_path it lives in $TMPDIR. JSON lines: one envelope per line, one result line back. No
+ * TCP port. Each connection's peer pid (native/peercred) is handed to dispatch for the token's peer check.
+ */
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import type { CallEnvelope, CallResult } from '../../shared/commands/types'
+import { COMMAND_SCHEMA_STRING } from '../../shared/commands/version'
+import type { PeerCred } from './peer'
+
+export const MAX_REQUEST_BYTES = 256 * 1024
+/** macOS sun_path is 104 bytes */
+const SUN_PATH_MAX = 100
+
+export function socketPathFor(userData: string, tmp = os.tmpdir()): string {
+  const p = path.join(userData, 'run', 'principia.sock')
+  if (Buffer.byteLength(p) <= SUN_PATH_MAX) return p
+  const h = createHash('sha256').update(userData).digest('hex').slice(0, 8)
+  return path.join(tmp, `principia-${h}`, 'principia.sock')
+}
+
+export type Handle = (env: CallEnvelope, peerPid: number | null | undefined) => Promise<CallResult>
+
+export interface CommandSocket {
+  path: string
+  close(): Promise<void>
+}
+
+function fdOf(sock: net.Socket): number | null {
+  const fd = (sock as unknown as { _handle?: { fd?: number } })._handle?.fd
+  return typeof fd === 'number' && fd >= 0 ? fd : null
+}
+
+export async function startCommandSocket(o: { path: string; handle: Handle; peerCred?: PeerCred | null; log?: { warn(m: string, meta?: Record<string, unknown>): void } }): Promise<CommandSocket> {
+  const dir = path.dirname(o.path)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  fs.chmodSync(dir, 0o700)
+  try {
+    fs.unlinkSync(o.path)
+  } catch {
+    /* none left over */
+  }
+  const server = net.createServer((sock) => {
+    // the peer, once per connection (undefined: the check is unavailable)
+    let peerPid: number | null | undefined
+    if (o.peerCred) {
+      const fd = fdOf(sock)
+      let peer: { pid: number; uid: number } | null
+      try {
+        peer = fd === null ? null : o.peerCred.peer(fd)
+      } catch {
+        peer = null
+      }
+      // §3.3: the peer's uid must be ours, always
+      if (peer && typeof process.getuid === 'function' && peer.uid !== process.getuid()) {
+        o.log?.warn('commands: socket peer of another user refused', { uid: peer.uid })
+        sock.destroy()
+        return
+      }
+      peerPid = peer?.pid ?? null
+    }
+    let buf = ''
+    let chain = Promise.resolve()
+    const reply = (r: unknown): void => {
+      if (!sock.destroyed) sock.write(`${JSON.stringify(r)}\n`)
+    }
+    sock.setEncoding('utf8')
+    sock.on('data', (chunk: string) => {
+      buf += chunk
+      if (Buffer.byteLength(buf) > MAX_REQUEST_BYTES && !buf.includes('\n')) {
+        reply({ ok: false, error: { code: 'bad_request', message: 'Request too large (256 KiB max)' }, meta: { command: '', requestId: null, caller: 'unknown', schema: COMMAND_SCHEMA_STRING } })
+        sock.destroy()
+        return
+      }
+      let nl: number
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim()
+        buf = buf.slice(nl + 1)
+        if (!line) continue
+        chain = chain.then(async () => {
+          let env: CallEnvelope
+          try {
+            env = JSON.parse(line) as CallEnvelope
+          } catch {
+            reply({ ok: false, error: { code: 'bad_request', message: 'Not JSON' }, meta: { command: '', requestId: null, caller: 'unknown', schema: COMMAND_SCHEMA_STRING } })
+            return
+          }
+          try {
+            reply(await o.handle(env, peerPid))
+          } catch (e) {
+            reply({ ok: false, error: { code: 'internal', message: e instanceof Error ? e.message : String(e) }, meta: { command: '', requestId: null, caller: 'unknown', schema: COMMAND_SCHEMA_STRING } })
+          }
+        })
+      }
+    })
+    sock.on('error', () => sock.destroy())
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(o.path, () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  try {
+    fs.chmodSync(o.path, 0o600)
+  } catch (e) {
+    o.log?.warn('commands: socket chmod failed', { e: String(e) })
+  }
+  return {
+    path: o.path,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        try {
+          fs.unlinkSync(o.path)
+        } catch {
+          /* gone */
+        }
+      })
+  }
+}
+
+/** A minimal client (tests, the CLI phase): one envelope -> one result. */
+export function callSocket(socketPath: string, env: CallEnvelope, timeoutMs = 30_000): Promise<CallResult> {
+  return new Promise((resolve, reject) => {
+    const s = net.createConnection(socketPath)
+    let buf = ''
+    const t = setTimeout(() => {
+      s.destroy()
+      reject(new Error('timeout'))
+    }, timeoutMs)
+    s.setEncoding('utf8')
+    s.on('connect', () => s.write(`${JSON.stringify(env)}\n`))
+    s.on('data', (c: string) => {
+      buf += c
+      const nl = buf.indexOf('\n')
+      if (nl >= 0) {
+        clearTimeout(t)
+        s.end()
+        try {
+          resolve(JSON.parse(buf.slice(0, nl)) as CallResult)
+        } catch (e) {
+          reject(e)
+        }
+      }
+    })
+    s.on('error', (e) => {
+      clearTimeout(t)
+      reject(e)
+    })
+  })
+}

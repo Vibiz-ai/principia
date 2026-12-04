@@ -791,3 +791,91 @@ CREATE TABLE IF NOT EXISTS phone_devices (        -- (M)
 );
 CREATE INDEX IF NOT EXISTS phone_devices_active ON phone_devices(revoked_at);
 `
+
+/**
+ * CLI-FIRST.md §3-§8: the command layer. Session tokens (hashes only), idempotent requests, ask-first approvals and the
+ * audit log. Still schema v2 (like every table since: older builds ignore them and keep opening the db).
+ */
+export const DDL_COMMANDS = /* sql */ `
+CREATE TABLE IF NOT EXISTS cmd_tokens (
+  id           TEXT PRIMARY KEY,                  -- 'tok_…' (not the secret)
+  hash         TEXT NOT NULL UNIQUE,              -- sha256(token), hex
+  owner_id     TEXT,                              -- s_… / st_… / r_…; NULL for the founder's CLI token
+  caller_json  TEXT,                              -- frozen at first use (owner resolved), never changed after
+  person_id    TEXT NOT NULL DEFAULT 'founder',
+  depth        INTEGER NOT NULL DEFAULT 1,
+  parent_id    TEXT,
+  issued_at    TEXT NOT NULL,
+  expires_at   TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS cmd_tokens_owner ON cmd_tokens(owner_id, revoked_at);
+
+CREATE TABLE IF NOT EXISTS cmd_requests (
+  principal    TEXT NOT NULL,                     -- 'founder' or the token's owner
+  request_id   TEXT NOT NULL,
+  command      TEXT NOT NULL,
+  args_hash    TEXT NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('running','done','failed','waiting','denied','expired')),
+  outcome_json TEXT,
+  approval_id  TEXT,
+  person_id    TEXT NOT NULL DEFAULT 'founder',
+  created_at   TEXT NOT NULL,
+  finished_at  TEXT,
+  PRIMARY KEY (principal, request_id)
+);
+CREATE INDEX IF NOT EXISTS cmd_requests_created ON cmd_requests(created_at);
+
+CREATE TABLE IF NOT EXISTS cmd_approvals (
+  id           TEXT PRIMARY KEY,                  -- 'ap_…'
+  request_id   TEXT NOT NULL,
+  principal    TEXT NOT NULL,
+  person_id    TEXT NOT NULL DEFAULT 'founder',
+  caller_json  TEXT NOT NULL,
+  company_id   TEXT,
+  command      TEXT NOT NULL,
+  args_json    TEXT NOT NULL,                     -- what runs on approve (never shown)
+  args_redacted TEXT NOT NULL,                    -- what the card shows
+  kind         TEXT NOT NULL,
+  summary      TEXT NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('pending','approved','denied','expired','failed')),
+  ask_id       TEXT,
+  outcome_json TEXT,
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT NOT NULL,
+  decided_at   TEXT,
+  decided_by   TEXT,
+  decided_via  TEXT
+);
+CREATE INDEX IF NOT EXISTS cmd_approvals_status ON cmd_approvals(status, expires_at);
+
+CREATE TABLE IF NOT EXISTS cmd_audit (
+  id            TEXT PRIMARY KEY,                 -- 'au_…'
+  at            TEXT NOT NULL,
+  person_id     TEXT NOT NULL DEFAULT 'founder',
+  caller_kind   TEXT NOT NULL,
+  caller_id     TEXT NOT NULL,
+  company_id    TEXT,
+  command       TEXT NOT NULL,
+  channel       TEXT,
+  args_redacted TEXT,
+  request_id    TEXT,
+  outcome       TEXT NOT NULL CHECK (outcome IN ('ok','error','waiting','denied','expired','replayed')),
+  error_code    TEXT,
+  duration_ms   INTEGER NOT NULL DEFAULT 0,
+  approval_id   TEXT,
+  undo_json     TEXT,
+  undone_by     TEXT
+);
+CREATE INDEX IF NOT EXISTS cmd_audit_at ON cmd_audit(at);
+CREATE INDEX IF NOT EXISTS cmd_audit_company ON cmd_audit(company_id, at);
+`
+/** CLI-FIRST.md §8.2: who started a session or run (a caller label, NULL = the founder) and at what depth. */
+export const COMMANDS_ADDED_COLUMNS: [table: string, column: string, ddl: string][] = [
+  ['sessions', 'cmd_started_by', 'TEXT'],
+  ['sessions', 'cmd_depth', 'INTEGER'],
+  ['runs', 'cmd_started_by', 'TEXT'],
+  ['runs', 'cmd_depth', 'INTEGER'],
+  ['asks', 'cmd_approval_id', 'TEXT']
+]

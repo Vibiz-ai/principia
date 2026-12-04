@@ -1,0 +1,150 @@
+/**
+ * CLI-FIRST.md §1 rule 3: commands that are not one channel. Foundation set: approvals, activity (audit + undo),
+ * request show, spend limits and agent-context. Visibility follows §4: the founder sees everything, General the
+ * headlines, everyone else their own.
+ */
+import { createHash } from 'node:crypto'
+import { HiveError } from '../../shared/errors'
+import { refusal } from '../../shared/commands/access'
+import { COMMANDS, commandsFingerprint, pathKey } from '../../shared/commands/registry'
+import type { Caller, CallResult } from '../../shared/commands/types'
+import { callerCompany, callerLabel, FOUNDER_CLI } from '../../shared/commands/types'
+import { COMMAND_SCHEMA_STRING } from '../../shared/commands/version'
+import { EVENT_NAMES } from '../../shared/ipc'
+import type { Approvals, ApprovalRow } from './approvals'
+import { viewOf } from './approvals'
+import type { Audit, AuditEntry } from './audit'
+import type { Composite, CompositeCtx } from './dispatch'
+import type { Limits } from './limits'
+import type { Requests } from './requests'
+import { ownerIdsOf } from './scope'
+
+export const commandsHash = (): string => createHash('sha256').update(commandsFingerprint()).digest('hex').slice(0, 16)
+
+/** Events the CLI's watch may stream (§9): the UI's own stream minus window-only and bulky ones. */
+export const WATCH_EXCLUDED = new Set(['pty:data', 'chat:ops', 'window:state', 'ui:command', 'chime:play', 'activity:changed'])
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
+const need = (v: unknown, what: string): string => {
+  const s = str(v)
+  if (!s) throw new HiveError('bad_request', `${what} is required`)
+  return s
+}
+
+/** The principals (request/approval owners) a caller may see; null = all. */
+function principalsOf(c: Caller): string[] | null {
+  if (c.kind === 'founder' || c.kind === 'general') return null
+  const own = ownerIdsOf(c)
+  return own.length ? own : [callerLabel(c)]
+}
+function canSeeApproval(c: Caller, a: ApprovalRow): boolean {
+  const p = principalsOf(c)
+  return !p || p.includes(a.principal)
+}
+function canSeeAudit(c: Caller, e: AuditEntry): boolean {
+  if (c.kind === 'founder') return true
+  if (c.kind === 'general') return true
+  return e.callerId === callerLabel(c)
+}
+
+export interface CompositeDeps {
+  approvals: Approvals
+  audit: Audit
+  requests: Requests
+  limits: Limits
+  appVersion: string
+}
+
+export function makeComposites(d: CompositeDeps): Record<string, Composite> {
+  return {
+    'approval.list': (args, ctx) => {
+      const status = (str(args.status) ?? 'pending') as 'pending' | 'all'
+      return d.approvals.list({ status, principals: principalsOf(ctx.caller) ?? undefined, companyId: str(args.companyId) ?? null }).map(viewOf)
+    },
+    'approval.show': (args, ctx) => {
+      const a = d.approvals.get(need(args.id, 'id'))
+      if (!a || !canSeeApproval(ctx.caller, a)) throw new HiveError('not_found', 'Approval not found')
+      return viewOf(a)
+    },
+    'approval.approve': async (args, ctx) => viewOf(await d.approvals.decide(need(args.id, 'id'), 'approve', ctx.caller.kind === 'founder' ? ctx.caller.via : 'cli')),
+    'approval.deny': async (args, ctx) => viewOf(await d.approvals.decide(need(args.id, 'id'), 'deny', ctx.caller.kind === 'founder' ? ctx.caller.via : 'cli')),
+
+    'activity.list': (args, ctx) => {
+      const own = ctx.caller.kind === 'founder' || ctx.caller.kind === 'general' ? undefined : [callerLabel(ctx.caller)]
+      return d.audit.list({
+        companyId: str(args.companyId) ?? null,
+        caller: str(args.caller),
+        command: str(args.command),
+        since: str(args.since),
+        ...(own ? { callerIds: own } : {}),
+        limit: 2000
+      })
+    },
+    'activity.show': (args, ctx) => {
+      const e = d.audit.get(need(args.id, 'id'))
+      if (!e || !canSeeAudit(ctx.caller, e)) throw new HiveError('not_found', 'Activity not found')
+      return e
+    },
+    'activity.undo': async (args, ctx) => {
+      const e = d.audit.get(need(args.id, 'id'))
+      if (!e) throw new HiveError('not_found', 'Activity not found')
+      if (e.outcome !== 'ok') throw new HiveError('conflict', 'Only a call that ran can be undone')
+      if (!e.undo) throw new HiveError('conflict', `${e.command} cannot be undone`)
+      if (e.undoneBy) throw new HiveError('conflict', 'Already undone')
+      const r: CallResult = await ctx.layer.call({ v: 1, command: e.undo.path, args: e.undo.args, yes: true }, { kind: 'caller', caller: ctx.caller.kind === 'founder' ? ctx.caller : FOUNDER_CLI })
+      if (!r.ok) throw new HiveError('conflict', `Undo failed: ${r.error.message}`)
+      if (r.meta.auditId) d.audit.markUndone(e.id, r.meta.auditId)
+      return { undone: e.id, by: r.meta.auditId ?? null, command: e.undo.path.join(' '), result: 'result' in r ? r.result : null }
+    },
+
+    'request.show': (args, ctx) => {
+      const id = need(args.id, 'id')
+      const principals = ctx.caller.kind === 'founder' ? ['founder'] : (principalsOf(ctx.caller) ?? ['founder'])
+      for (const p of principals) {
+        const r = d.requests.get(p, id)
+        if (r) return { requestId: r.requestId, command: r.command, status: r.status, outcome: r.outcome, approvalId: r.approvalId, createdAt: r.createdAt, finishedAt: r.finishedAt }
+      }
+      throw new HiveError('not_found', 'No request with that id')
+    },
+
+    'spend.limits': (args, ctx) => {
+      const companyId = str(args.companyId) ?? callerCompany(ctx.caller) ?? ctx.decision.companyId
+      const v = d.limits.values(companyId)
+      if (!companyId) return { limits: v }
+      return { companyId, limits: v, live: d.limits.liveAgentStarted(companyId), spentTodayUsd: Number(d.limits.spentToday(companyId).toFixed(4)) }
+    },
+
+    'agent-context': (_args, ctx) => agentContext(ctx, d)
+  }
+}
+
+/** §10: exactly what this caller may run (audience and scope applied). */
+export function agentContext(ctx: Pick<CompositeCtx, 'caller' | 'token'>, d: Pick<CompositeDeps, 'limits' | 'appVersion'>): unknown {
+  const c = ctx.caller
+  const viaCli: Caller = c.kind === 'founder' && c.via === 'ui' ? FOUNDER_CLI : c
+  const commands = COMMANDS.filter((s) => s.audience !== 'ui' && !refusal(s, viaCli)).map((s) => ({
+    command: pathKey(s.path),
+    path: s.path,
+    summary: s.summary,
+    usage: `principia ${pathKey(s.path)}${(s.positional ?? []).map((p) => ` <${p}>`).join('')} [--json]${s.risk !== 'read' ? ' [--request-id <id>]' : ''}${s.list ? ' [--limit n] [--cursor c]' : ''}`,
+    positionalArgs: s.positional ?? [],
+    risk: s.risk,
+    approval: s.approval ?? (c.kind !== 'founder' ? (s.agentApproval ?? null) : null),
+    scope: s.scope,
+    startsAgent: !!s.startsAgent,
+    examples: s.examples ?? [],
+    notes: s.notes ?? []
+  }))
+  const companyId = callerCompany(c)
+  return {
+    schemaVersion: COMMAND_SCHEMA_STRING,
+    app: { version: d.appVersion },
+    commandsHash: commandsHash(),
+    caller: { kind: c.kind, id: callerLabel(c), business: companyId ? { id: companyId } : null, depth: ctx.token?.depth ?? 0, expiresAt: ctx.token?.expiresAt ?? null },
+    limits: d.limits.values(companyId),
+    commandCount: commands.length,
+    commands,
+    events: EVENT_NAMES.filter((e) => !WATCH_EXCLUDED.has(e)),
+    skill: { name: 'principia', version: COMMAND_SCHEMA_STRING }
+  }
+}

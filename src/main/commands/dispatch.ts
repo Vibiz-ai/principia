@@ -1,0 +1,506 @@
+/**
+ * CLI-FIRST.md §2: ONE call path. Every client ends here:
+ *   caller -> audience -> args (zod) -> scope -> rate -> idempotency -> limits -> approval -> handler
+ *   -> bounded output -> audit -> envelope
+ * The Mac window calls through `ui()` as founder/ui (its results and errors unchanged), the phone through `phone()` as
+ * founder/phone, the socket (CLI, later MCP) through `call()` with a session token. No Electron imports.
+ */
+import { randomBytes } from 'node:crypto'
+import { HiveError } from '../../shared/errors'
+import type { InvokeChannel } from '../../shared/ipc'
+import { byChannel, byPath, channelOf, closestPaths, compositeOf, isUiOnly, pathKey } from '../../shared/commands/registry'
+import type { ApprovalKind, CallEnvelope, CallMeta, CallResult, Caller, CommandSpec } from '../../shared/commands/types'
+import { callerCompany, callerLabel, FOUNDER_PHONE, FOUNDER_UI, REQUEST_ID_RE } from '../../shared/commands/types'
+import { COMMAND_SCHEMA, COMMAND_SCHEMA_STRING, parseSchema } from '../../shared/commands/version'
+import { refusal } from '../../shared/commands/access'
+import { KeyedRateLimit } from '../remote/auth'
+import type { DB } from '../db'
+import { runInCall, type CallContext } from './context'
+import { checkScope, fillCompany, filterVisible, ownerIdsOf, type ScopeDecision, type ScopeHost } from './scope'
+import { argsHash, Requests } from './requests'
+import { Audit, auditArgs, type AuditOutcome, type UndoSpec } from './audit'
+import { Approvals, clampTimeout, type ApprovalRow } from './approvals'
+import { Limits } from './limits'
+import { Tokens, type TokenInfo } from './tokens'
+import { AGENT_MAX_BYTES, bound, decodeCursor, FOUNDER_MAX_BYTES, limitOf, page } from './paging'
+import { UNDO } from './undo'
+
+/** How a call arrived. `caller` = in-process clients that already know who calls (tests, MCP in main, Slack runs). */
+export type Transport =
+  | { kind: 'socket'; token: string | null; peerPid?: number | null }
+  | { kind: 'caller'; caller: Caller; tokenId?: string | null; depth?: number; ownerId?: string | null }
+  | { kind: 'founder-cli' }
+
+export interface CompositeCtx {
+  caller: Caller
+  token: TokenInfo | null
+  layer: CommandLayer
+  spec: CommandSpec
+  decision: ScopeDecision
+}
+export type Composite = (args: Record<string, unknown>, ctx: CompositeCtx) => Promise<unknown> | unknown
+
+/** Checks that a socket peer may use a token (§3.3); throws peer_refused. Absent: the check is unavailable. */
+export type PeerCheck = (token: TokenInfo, peerPid: number | null | undefined) => Promise<void>
+
+export interface LayerDeps {
+  db: DB
+  /** the registered handler, validated (invokeLocal) */
+  invoke(channel: InvokeChannel, req: unknown): Promise<unknown>
+  /** zod parse of a channel's request (parseRequest) */
+  parse(channel: InvokeChannel, raw: unknown): unknown
+  /** where this channel's request takes a companyId ([] top level, ['task'] one down), or null */
+  takesCompany(channel: InvokeChannel): string[] | null
+  scopeHost: ScopeHost
+  tokens: Tokens
+  approvals: Approvals
+  requests: Requests
+  audit: Audit
+  limits: Limits
+  composites?: Record<string, Composite>
+  peerCheck?: PeerCheck | null
+  /** the business's display name for cards */
+  companyName?(id: string): string | null
+  redact?(s: string): string
+  now?(): number
+  /** channels the phone may reach (remote/api.ts PHONE_CHANNELS) */
+  phoneChannels?: ReadonlySet<string>
+  log?: { warn(m: string, meta?: Record<string, unknown>): void; error?(m: string, meta?: Record<string, unknown>): void }
+}
+
+const fail = (code: string, message: string, meta: CallMeta, hint?: string, errors?: unknown): CallResult => ({
+  ok: false,
+  error: { code, message, ...(hint ? { hint } : {}), ...(errors ? { errors } : {}) },
+  meta
+})
+export const newRequestId = (): string => `r_${randomBytes(9).toString('base64url')}`
+
+interface Resolved {
+  caller: Caller
+  token: TokenInfo | null
+  depth: number
+  ownerId: string | null
+}
+
+export class CommandLayer {
+  /** §2 step 6: per token, 30 calls/s burst and 600/min */
+  private burst = new KeyedRateLimit(30, 1000)
+  private minute = new KeyedRateLimit(600, 60_000)
+  private readonly now: () => number
+
+  constructor(readonly d: LayerDeps) {
+    this.now = d.now ?? Date.now
+    d.approvals.setRunner((a) => this.runApproved(a))
+    // denied or expired with nobody waiting: the request row and the audit say so (request show)
+    d.approvals.on('changed', (v: { id: string; status: string }) => {
+      if (v.status !== 'denied' && v.status !== 'expired') return
+      const a = d.approvals.get(v.id)
+      if (a) this.recordApprovalOutcome(a)
+    })
+  }
+
+  // ---------- the Mac window (founder/ui) ----------
+
+  /**
+   * Electron IPC re-pointed here (§1 rule 2). The request was validated by handle(); `run` is the handler with its
+   * sender. Results and errors are exactly the handler's. Writes are audited (with their undo); reads are not (the
+   * window refetches on every data:changed).
+   */
+  async ui<T>(channel: string, req: unknown, run: () => Promise<T> | T): Promise<T> {
+    const spec = byChannel(channel)
+    const write = !!spec && spec.risk !== 'read'
+    const ctx: CallContext = { caller: FOUNDER_UI, command: spec ? pathKey(spec.path) : channel, requestId: null, depth: 0, tokenId: null, ownerId: null, auditId: null }
+    if (!write) return runInCall(ctx, run)
+    const t0 = this.now()
+    const before = await this.undoBefore(spec, req)
+    try {
+      const result = await runInCall(ctx, run)
+      this.safeAudit({ caller: FOUNDER_UI, spec, channel, req, outcome: 'ok', t0, undo: this.undoOf(spec, req, before) })
+      return result
+    } catch (e) {
+      this.safeAudit({ caller: FOUNDER_UI, spec, channel, req, outcome: 'error', errorCode: HiveError.from(e).code, t0 })
+      throw e
+    }
+  }
+
+  // ---------- the phone (founder/phone) ----------
+
+  /** The Phone API's fixed channels (REMOTE.md RA3), as the founder. Writes are audited; errors are thrown. */
+  async phone(channel: InvokeChannel, req: unknown): Promise<unknown> {
+    if (this.d.phoneChannels && !this.d.phoneChannels.has(channel)) throw new HiveError('forbidden', `${channel} is not on the phone`)
+    const spec = byChannel(channel)
+    const ctx: CallContext = { caller: FOUNDER_PHONE, command: spec ? pathKey(spec.path) : channel, requestId: null, depth: 0, tokenId: null, ownerId: null, auditId: null }
+    const write = !!spec && spec.risk !== 'read'
+    const t0 = this.now()
+    try {
+      const r = await runInCall(ctx, () => this.d.invoke(channel, req))
+      if (write) this.safeAudit({ caller: FOUNDER_PHONE, spec, channel, req, outcome: 'ok', t0 })
+      return r
+    } catch (e) {
+      if (write) this.safeAudit({ caller: FOUNDER_PHONE, spec, channel, req, outcome: 'error', errorCode: HiveError.from(e).code, t0 })
+      throw e
+    }
+  }
+
+  // ---------- every other client: the full pipeline ----------
+
+  async call(env: CallEnvelope, transport: Transport): Promise<CallResult> {
+    const t0 = this.now()
+    const commandName = Array.isArray(env.command) ? env.command.join(' ') : String(env.command ?? '')
+    const meta: CallMeta = { command: commandName, requestId: env.requestId ?? null, caller: 'unknown', schema: COMMAND_SCHEMA_STRING, warning: null }
+
+    // 1. envelope + version
+    if (!env || env.v !== 1) return fail('bad_request', 'Unknown envelope version', meta)
+    if (env.schema) {
+      const s = parseSchema(env.schema)
+      if (!s) return fail('version_mismatch', `Schema "${env.schema}" is not a version`, meta)
+      if (s.major !== COMMAND_SCHEMA.major) {
+        return fail('version_mismatch', `This client speaks commands v${s.major}; Principia speaks v${COMMAND_SCHEMA.major}.`, meta, s.major > COMMAND_SCHEMA.major ? 'Update Principia.' : 'Update the principia CLI (it ships with the app).')
+      }
+      if (s.minor !== COMMAND_SCHEMA.minor) meta.warning = `Client schema ${env.schema}, Principia ${COMMAND_SCHEMA_STRING}: some commands may differ.`
+    }
+
+    // 2. caller
+    let who: Resolved
+    try {
+      who = await this.resolve(transport, env)
+    } catch (e) {
+      const err = HiveError.from(e)
+      return fail(err.code, err.message, meta)
+    }
+    meta.caller = callerLabel(who.caller)
+
+    // 3. command + audience
+    const spec = this.specOf(env.command)
+    if (!spec) {
+      const typed = Array.isArray(env.command) ? env.command : String(env.command)
+      return fail('unknown_command', `Unknown command: ${commandName}`, meta, `Did you mean: ${closestPaths(typed).join(', ')}`)
+    }
+    meta.command = pathKey(spec.path)
+
+    // audience and the coarse scope matrix, before the args are read (§4)
+    const why = refusal(spec, who.caller)
+    if (why) {
+      this.safeAudit({ caller: who.caller, spec, channel: channelOf(spec), req: env.args, outcome: 'error', errorCode: 'forbidden', t0 })
+      return fail('forbidden', why, meta)
+    }
+
+    // 4. args
+    const channel = channelOf(spec)
+    let req: unknown
+    try {
+      // a business caller's own business goes in before validation (some requests require one)
+      const own = callerCompany(who.caller)
+      const at = channel && own ? this.d.takesCompany(channel) : null
+      const raw = at && own && env.args !== undefined ? fillCompany(env.args, at, own) : at && own && at.length === 0 ? { companyId: own } : env.args
+      req = channel ? this.d.parse(channel, raw === undefined ? undefined : raw) : (raw ?? {})
+    } catch (e) {
+      const err = HiveError.from(e)
+      this.safeAudit({ caller: who.caller, spec, channel, req: env.args, outcome: 'error', errorCode: err.code, t0 })
+      return fail(err.code, err.message, meta, `principia ${meta.command} --help`, err.errors)
+    }
+
+    // 5. scope (audience is part of it)
+    let decision: ScopeDecision
+    try {
+      decision = checkScope(spec, who.caller, req, this.d.scopeHost, (s) => {
+        const ch = channelOf(s)
+        return ch ? this.d.takesCompany(ch) : null
+      })
+      req = decision.req
+    } catch (e) {
+      const err = HiveError.from(e)
+      this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'error', errorCode: err.code, t0 })
+      return fail(err.code, err.message, meta)
+    }
+
+    // 6. rate
+    const rateKey = who.token?.id ?? who.caller.kind
+    if (who.token && (!this.burst.take(rateKey) || !this.minute.take(rateKey))) {
+      return fail('rate_limited', 'Too many calls; slow down (30 a second, 600 a minute)', meta)
+    }
+
+    // 7. idempotency (writes)
+    const principal = this.principalOf(who)
+    let requestId: string | null = null
+    if (spec.risk !== 'read') {
+      requestId = env.requestId ?? newRequestId()
+      if (!REQUEST_ID_RE.test(requestId)) return fail('bad_request', 'A request id is 8 to 64 letters, digits, - or _', meta)
+      meta.requestId = requestId
+      const hash = argsHash(meta.command, req)
+      try {
+        const b = this.d.requests.begin(principal, requestId, meta.command, hash, who.caller.personId)
+        if (b.kind === 'existing') {
+          const row = b.row
+          if (row.status === 'running') return { ok: true, status: 'in_progress', meta }
+          this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'replayed', t0, requestId, companyId: decision.companyId })
+          if (row.outcome) return { ...row.outcome, meta: { ...row.outcome.meta, replayed: true } } as CallResult
+          return fail('internal', 'This request has no recorded outcome', meta)
+        }
+      } catch (e) {
+        const err = HiveError.from(e)
+        return fail(err.code, err.message, meta)
+      }
+    }
+    const finish = (status: 'done' | 'failed' | 'waiting' | 'denied' | 'expired', r: CallResult, approvalId?: string | null): CallResult => {
+      if (requestId) {
+        try {
+          this.d.requests.finish(principal, requestId, status, r, approvalId)
+        } catch (e) {
+          this.d.log?.warn('commands: request record failed', { e: String(e) })
+        }
+      }
+      return r
+    }
+
+    // 8. limits (agents starting agents)
+    let approvalKind: ApprovalKind | null = spec.approval ?? (who.caller.kind !== 'founder' ? (spec.agentApproval ?? null) : null)
+    let approvalSummary: string | null = null
+    if (spec.startsAgent && who.caller.kind !== 'founder') {
+      try {
+        const v = this.d.limits.check(decision.companyId, who.depth, decision.companyId ? (this.d.companyName?.(decision.companyId) ?? undefined) : undefined)
+        if (v.kind === 'approval') {
+          approvalKind = 'money'
+          approvalSummary = v.summary
+        }
+      } catch (e) {
+        const err = HiveError.from(e)
+        this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'error', errorCode: err.code, t0, requestId, companyId: decision.companyId })
+        return finish('failed', fail(err.code, err.message, meta))
+      }
+    }
+
+    // 9. approval
+    if (approvalKind) {
+      if (who.caller.kind === 'founder') {
+        if (who.caller.via === 'cli' && !env.yes) {
+          return finish('failed', fail('confirm_required', `${meta.command} cannot be undone (${approvalKind.replace('_', ' ')}).`, meta, 'Run it again with --yes'))
+        }
+      } else {
+        const a = this.d.approvals.create({
+          requestId: requestId!,
+          principal,
+          caller: who.caller,
+          companyId: decision.companyId,
+          command: meta.command,
+          args: req,
+          argsRedacted: this.redactJson(auditArgs(channel, req)),
+          kind: approvalKind,
+          summary: approvalSummary ?? this.summaryOf(who.caller, spec, req, decision.companyId),
+          timeoutMs: clampTimeout(env.approvalTimeoutS)
+        })
+        const waiting: CallResult = { ok: true, status: 'waiting_for_you', approval: { id: a.id, kind: a.kind, summary: a.summary, expiresAt: a.expiresAt, askId: a.askId }, meta }
+        finish('waiting', waiting, a.id)
+        this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'waiting', t0, requestId, companyId: decision.companyId, approvalId: a.id })
+        const waitS = Math.min(3300, Math.max(0, Number(env.wait ?? 0)))
+        if (!waitS) return waiting
+        const decided = await this.d.approvals.waitFor(a.id, waitS * 1000)
+        return decided ? this.outcomeOfApproval(decided, meta) : waiting
+      }
+    }
+
+    // 10-14. execute, bound, record
+    const r = await this.execute({ spec, channel, req, who, decision, meta, requestId, env, t0 })
+    return finish(r.ok ? 'done' : 'failed', r)
+  }
+
+  /** §5: the founder approved: run the stored call once, under the original caller and request id. */
+  private async runApproved(a: ApprovalRow): Promise<CallResult> {
+    const spec = byPath(a.command)
+    const meta: CallMeta = { command: a.command, requestId: a.requestId, caller: callerLabel(a.caller), schema: COMMAND_SCHEMA_STRING }
+    if (!spec) return fail('unknown_command', `Unknown command: ${a.command}`, meta)
+    if (a.kind === 'money' && a.companyId) this.d.limits.grantMore(a.companyId)
+    const channel = channelOf(spec)
+    const who: Resolved = { caller: a.caller, token: null, depth: 0, ownerId: ownerIdsOf(a.caller)[0] ?? null }
+    const decision: ScopeDecision = { companyId: a.companyId, req: a.args, visible: a.companyId && a.caller.kind !== 'general' ? new Set([a.companyId]) : null }
+    const r = await this.execute({ spec, channel, req: a.args, who, decision, meta, requestId: a.requestId, env: { v: 1, command: spec.path }, t0: this.now(), approvalId: a.id })
+    try {
+      this.d.requests.finish(a.principal, a.requestId, r.ok ? 'done' : 'failed', r, a.id)
+    } catch {
+      /* the approval keeps the outcome too */
+    }
+    return r
+  }
+
+  private async execute(x: {
+    spec: CommandSpec
+    channel: InvokeChannel | null
+    req: unknown
+    who: Resolved
+    decision: ScopeDecision
+    meta: CallMeta
+    requestId: string | null
+    env: CallEnvelope
+    t0: number
+    approvalId?: string | null
+  }): Promise<CallResult> {
+    const { spec, channel, who, decision, meta } = x
+    const ctx: CallContext = { caller: who.caller, command: meta.command, requestId: x.requestId, depth: who.depth, tokenId: who.token?.id ?? null, ownerId: who.ownerId, auditId: null }
+    // a bad cursor or limit is refused before anything runs
+    if (spec.list) {
+      try {
+        limitOf(spec, x.env.limit)
+        decodeCursor(x.env.cursor, meta.command, x.req)
+      } catch (e) {
+        const err = HiveError.from(e)
+        return fail(err.code, err.message, meta)
+      }
+    }
+    const before = await this.undoBefore(spec, x.req)
+    let result: unknown
+    try {
+      result = await runInCall(ctx, async () => {
+        if (channel) return await this.d.invoke(channel, x.req)
+        const name = compositeOf(spec)!
+        const fn = this.d.composites?.[name]
+        if (!fn) throw new HiveError('not_implemented', `${meta.command} is not built yet`)
+        return await fn((x.req ?? {}) as Record<string, unknown>, { caller: who.caller, token: who.token, layer: this, spec, decision })
+      })
+    } catch (e) {
+      const err = HiveError.from(e)
+      if (err.code === 'internal') this.d.log?.error?.(`[commands] ${meta.command}: ${err.message}`)
+      this.safeAudit({ caller: who.caller, spec, channel, req: x.req, outcome: 'error', errorCode: err.code, t0: x.t0, requestId: x.requestId, companyId: decision.companyId, approvalId: x.approvalId })
+      return fail(err.code, err.message, meta, undefined, err.errors)
+    }
+    // 11. bound the output: visible rows, one page, size caps
+    result = filterVisible(result, decision.visible)
+    const p = page(spec, meta.command, x.req, result, { limit: x.env.limit, cursor: x.env.cursor })
+    const b = bound(p.result, who.caller.kind === 'founder' ? FOUNDER_MAX_BYTES : AGENT_MAX_BYTES)
+    meta.nextCursor = p.nextCursor
+    meta.truncated = b.truncated
+    meta.auditId = this.safeAudit({
+      caller: who.caller,
+      spec,
+      channel,
+      req: x.req,
+      outcome: 'ok',
+      t0: x.t0,
+      requestId: x.requestId,
+      companyId: decision.companyId,
+      approvalId: x.approvalId,
+      undo: this.undoOf(spec, x.req, before)
+    })
+    return { ok: true, result: b.result === undefined ? null : b.result, meta }
+  }
+
+  private outcomeOfApproval(a: ApprovalRow, meta: CallMeta): CallResult {
+    if (a.status === 'denied') return fail('approval_denied', 'The founder said no; nothing was done.', meta)
+    if (a.status === 'expired') return fail('approval_expired', `Nobody answered in time; nothing was done.`, meta)
+    if (a.outcome) return a.outcome
+    return { ok: true, status: 'waiting_for_you', approval: { id: a.id, kind: a.kind, summary: a.summary, expiresAt: a.expiresAt, askId: a.askId }, meta }
+  }
+
+  /** An approval decided while nobody waited: the request row says what happened (request show). */
+  recordApprovalOutcome(a: ApprovalRow): void {
+    if (a.status !== 'denied' && a.status !== 'expired') return
+    const meta: CallMeta = { command: a.command, requestId: a.requestId, caller: callerLabel(a.caller), schema: COMMAND_SCHEMA_STRING }
+    const r = this.outcomeOfApproval(a, meta)
+    try {
+      this.d.requests.finish(a.principal, a.requestId, a.status, r, a.id)
+      const spec = byPath(a.command)
+      this.safeAudit({ caller: a.caller, spec, channel: spec ? channelOf(spec) : null, req: a.args, outcome: a.status, t0: this.now(), requestId: a.requestId, companyId: a.companyId, approvalId: a.id })
+    } catch (e) {
+      this.d.log?.warn('commands: approval outcome record failed', { e: String(e) })
+    }
+  }
+
+  // ---------- helpers ----------
+
+  private specOf(command: CallEnvelope['command']): CommandSpec | null {
+    if (Array.isArray(command)) return byPath(command)
+    const s = String(command ?? '')
+    if (s.includes(':')) return isUiOnly(s) ? null : byChannel(s)
+    return byPath(s)
+  }
+
+  private async resolve(t: Transport, env: CallEnvelope): Promise<Resolved> {
+    if (t.kind === 'caller') return { caller: t.caller, token: null, depth: t.depth ?? (t.caller.kind === 'founder' ? 0 : 1), ownerId: t.ownerId ?? ownerIdsOf(t.caller)[0] ?? null }
+    if (t.kind === 'founder-cli') return { caller: { kind: 'founder', via: 'cli', personId: 'founder' }, token: null, depth: 0, ownerId: null }
+    const tok = t.token ?? env.token ?? null
+    if (!tok) throw new HiveError('token_expired', 'No Principia token. Run this inside a Principia session (PRINCIPIA_TOKEN), or pair this terminal.')
+    const info = this.d.tokens.verify(tok)
+    if (this.d.peerCheck) await this.d.peerCheck(info, t.peerPid)
+    return { caller: info.caller, token: info, depth: info.depth, ownerId: info.ownerId }
+  }
+
+  private principalOf(who: Resolved): string {
+    if (who.caller.kind === 'founder') return 'founder'
+    return who.ownerId ?? who.token?.id ?? callerLabel(who.caller)
+  }
+
+  private summaryOf(caller: Caller, spec: CommandSpec, req: unknown, companyId: string | null): string {
+    const biz = companyId ? (this.d.companyName?.(companyId) ?? companyId) : null
+    const who = caller.kind === 'general' ? 'General' : caller.kind === 'slack' ? `A Slack run${biz ? ` in ${biz}` : ''}` : caller.kind === 'task' ? `A task agent${biz ? ` in ${biz}` : ''}` : `An agent${biz ? ` in ${biz}` : ''}`
+    const ids = req && typeof req === 'object' ? Object.values(req as Record<string, unknown>).filter((v) => typeof v === 'string' && v.length < 80).slice(0, 2) : []
+    return `${who} wants to ${spec.summary.charAt(0).toLowerCase()}${spec.summary.slice(1)}${ids.length ? ` (${ids.join(', ')})` : ''}`
+  }
+
+  private redactJson(v: unknown): string {
+    let s: string
+    try {
+      s = JSON.stringify(v ?? null)
+    } catch {
+      s = '[unserializable]'
+    }
+    return (this.d.redact ?? ((x: string) => x))(s).slice(0, 4000)
+  }
+
+  private async undoBefore(spec: CommandSpec | null, req: unknown): Promise<unknown> {
+    const rule = spec ? UNDO[pathKey(spec.path)] : undefined
+    if (!rule?.before || !req || typeof req !== 'object') return undefined
+    try {
+      return await rule.before(req as Record<string, unknown>, (ch, r) => this.d.invoke(ch as InvokeChannel, r))
+    } catch {
+      return undefined
+    }
+  }
+  private undoOf(spec: CommandSpec | null, req: unknown, before: unknown): UndoSpec | null {
+    const rule = spec ? UNDO[pathKey(spec.path)] : undefined
+    if (!rule) return null
+    try {
+      return rule.inverse((req ?? {}) as Record<string, unknown>, before)
+    } catch {
+      return null
+    }
+  }
+
+  private safeAudit(e: {
+    caller: Caller
+    spec: CommandSpec | null
+    channel: string | null
+    req: unknown
+    outcome: AuditOutcome
+    t0: number
+    errorCode?: string | null
+    requestId?: string | null
+    companyId?: string | null
+    approvalId?: string | null
+    undo?: UndoSpec | null
+  }): string | null {
+    try {
+      return this.d.audit.record({
+        caller: e.caller,
+        companyId: e.companyId !== undefined ? e.companyId : this.companyGuess(e.req),
+        command: e.spec ? pathKey(e.spec.path) : (e.channel ?? 'unknown'),
+        channel: e.channel,
+        args: e.req,
+        requestId: e.requestId ?? null,
+        outcome: e.outcome,
+        errorCode: e.errorCode ?? null,
+        durationMs: this.now() - e.t0,
+        approvalId: e.approvalId ?? null,
+        undo: e.undo ?? null
+      })
+    } catch (err) {
+      this.d.log?.warn('commands: audit failed', { e: String(err) })
+      return null
+    }
+  }
+  private companyGuess(req: unknown): string | null {
+    try {
+      return checkScope({ path: ['x'], summary: '', target: { composite: 'x' }, audience: 'agent', scope: 'any', risk: 'read' }, FOUNDER_UI, req, this.d.scopeHost, () => null).companyId
+    } catch {
+      return null
+    }
+  }
+}

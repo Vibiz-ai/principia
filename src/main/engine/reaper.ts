@@ -305,7 +305,61 @@ export class Reaper implements ProcessReaper {
 
   /** Env every spawn of `spawnId` carries (merged last into the child env). */
   tag(spawnId: string): Record<string, string> {
-    return { [SPAWN_ENV]: spawnId, [USER_DATA_ENV]: this.userData }
+    const extra: Record<string, string> = {}
+    for (const t of this.taggers) {
+      try {
+        Object.assign(extra, t(spawnId))
+      } catch (e) {
+        this.o.log?.warn('reaper: tagger failed', { spawnId, e: String(e) })
+      }
+    }
+    return { ...extra, [SPAWN_ENV]: spawnId, [USER_DATA_ENV]: this.userData }
+  }
+
+  /** CLI-FIRST.md §3.2: more env for every spawn (the owner's Principia token), and a hook when an owner ends. */
+  private taggers: ((spawnId: string) => Record<string, string>)[] = []
+  private endHooks: ((spawnId: string) => void)[] = []
+  addTagger(fn: (spawnId: string) => Record<string, string>): void {
+    this.taggers.push(fn)
+  }
+  onOwnerEnd(fn: (spawnId: string) => void): void {
+    this.endHooks.push(fn)
+  }
+  private ended(spawnId: string): void {
+    for (const f of this.endHooks) {
+      try {
+        f(spawnId)
+      } catch {
+        /* never block a reap */
+      }
+    }
+  }
+
+  /** §3.3: a process snapshot shared by peer checks for 2 s. */
+  private snap: { at: number; rows: Promise<ProcRow[]> } | null = null
+  private rows(): Promise<ProcRow[]> {
+    const now = Date.now()
+    if (!this.snap || now - this.snap.at > 2000) this.snap = { at: now, rows: this.table.snapshot(true) }
+    return this.snap.rows
+  }
+  /** Is `pid` in the tree of this owner (its group, its leader's descendants, its env-tagged and sampled processes)? */
+  async belongsTo(spawnId: string, pid: number): Promise<boolean> {
+    const o = this.owners.get(spawnId)
+    const rows = await this.rows()
+    const tree = collectTree(rows, { spawnIds: [spawnId], userData: this.userData, rootPids: o ? [o.rootPid] : [], known: this.knownOf(spawnId), selfPid: this.selfPid })
+    if (tree.some((r) => r.pid === pid)) return true
+    // a process started after the snapshot: walk its parents in a fresh one
+    this.snap = null
+    const fresh = await this.rows()
+    const tree2 = collectTree(fresh, { spawnIds: [spawnId], userData: this.userData, rootPids: o ? [o.rootPid] : [], known: this.knownOf(spawnId), selfPid: this.selfPid })
+    return tree2.some((r) => r.pid === pid)
+  }
+  /** Is `pid` inside any live owner's tree (or tagged with this userData)? */
+  async underAnyOwner(pid: number): Promise<boolean> {
+    const rows = await this.rows()
+    const rootPids = [...this.owners.values()].map((o) => o.rootPid)
+    const known = [...this.owners.keys()].flatMap((id) => this.knownOf(id))
+    return collectTree(rows, { spawnIds: 'any', userData: this.userData, rootPids, known, selfPid: this.selfPid }).some((r) => r.pid === pid)
   }
 
   /** An owner started: remember its leader and sample its descendants while it runs. */
@@ -364,6 +418,7 @@ export class Reaper implements ProcessReaper {
       const known = [...this.knownOf(spawnId), ...(opts.pre ?? []).map((r) => ({ pid: r.pid, command: r.command }))]
       this.owners.delete(spawnId)
       this.stopSamplerIfIdle()
+      this.ended(spawnId)
       const q: TreeQuery = { spawnIds: [spawnId], userData: this.userData, rootPids, known, selfPid: this.selfPid }
       const first = collectTree(await this.table.snapshot(true), q)
       if (!first.length) return 0

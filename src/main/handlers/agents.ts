@@ -3,6 +3,8 @@ import type { AgentDetail, AgentStatus } from '../../shared/live'
 import { HiveError } from '../../shared/errors'
 import type { Hive } from '../hive'
 import { handle, onSend } from '../ipc'
+import { commandLayer } from '../commands/hooks'
+import { currentCall } from '../commands/context'
 
 const LIVE: AgentStatus[] = ['starting', 'working', 'needs_you', 'idle']
 
@@ -47,6 +49,16 @@ export function registerAgentHandlers(h: Hive): void {
       if (!h.slack) throw new HiveError('internal', 'Slack is not available')
       if (a.optionId !== 'send' && a.optionId !== 'discard') throw new HiveError('bad_request', 'Choose Send or Discard')
       await h.slack.draftDecide(ask.slackDraftId, a.optionId, a.message)
+      h.statusChanged()
+      return h.live.getAsk(ask.id) ?? ask
+    }
+    // CLI-FIRST.md §5: a command approval card = approve (the waiting command runs once) or deny
+    if (ask.kind === 'command' && ask.cmdApprovalId) {
+      const layer = commandLayer()
+      if (!layer) throw new HiveError('internal', 'Commands are not available')
+      if (a.optionId !== 'approve' && a.optionId !== 'deny') throw new HiveError('bad_request', 'Choose Approve or Deny')
+      const via = currentCall()?.caller
+      await layer.d.approvals.decide(ask.cmdApprovalId, a.optionId, via?.kind === 'founder' ? via.via : 'ui')
       h.statusChanged()
       return h.live.getAsk(ask.id) ?? ask
     }

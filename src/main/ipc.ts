@@ -21,6 +21,16 @@ const registered = new Set<InvokeChannel>()
 const local = new Map<InvokeChannel, Handler<InvokeChannel>>()
 let isTrustedSender: (wc: WebContents) => boolean = () => true
 
+/**
+ * CLI-FIRST.md §1 rule 2: the window's calls go through the command layer as founder/ui. `run` is the handler with
+ * its sender; the layer returns (or throws) exactly what it does, and records the writes. Unset: straight through.
+ */
+type UiDispatch = <T>(channel: InvokeChannel, req: unknown, run: () => Promise<T> | T) => Promise<T>
+let uiDispatch: UiDispatch | null = null
+export function setUiDispatch(fn: UiDispatch | null): void {
+  uiDispatch = fn
+}
+
 /** Only the main window's webContents may call in (defense in depth; there is no other renderer). */
 export function setTrustedSender(fn: (wc: WebContents) => boolean): void {
   isTrustedSender = fn
@@ -46,7 +56,8 @@ export function handle<C extends InvokeChannel>(channel: C, fn: Handler<C>): voi
     try {
       if (!isTrustedSender(event.sender)) throw new HiveError('forbidden', 'Unknown sender')
       const req = parseRequest(channel, raw)
-      return { ok: true, data: await fn(req, event.sender) }
+      const run = () => fn(req, event.sender)
+      return { ok: true, data: uiDispatch ? await uiDispatch(channel, req, run) : await run() }
     } catch (e) {
       const err = HiveError.from(e)
       if (err.code === 'internal') log.error(`[ipc] ${channel}: ${err.message}`, { stack: e instanceof Error ? e.stack : undefined })

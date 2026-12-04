@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3'
-import { AUTHORING_ADDED_COLUMNS, COMPANY_ADDED_COLUMNS, DDL_AUTHORING, DDL_COMPANY, DDL_COMPANY_INDEXES, DDL_ORCHESTRATOR, DDL_PHONE, DDL_SLACK, DDL_V1, DDL_V2_SCHEDULE_EVENTS, DDL_V2_TABLES, PRAGMAS, SCHEMA_VERSION, SLACK_ADDED_COLUMNS, V2_ADDED_COLUMNS } from './schema'
+import { AUTHORING_ADDED_COLUMNS, COMMANDS_ADDED_COLUMNS, COMPANY_ADDED_COLUMNS, DDL_AUTHORING, DDL_COMMANDS, DDL_COMPANY, DDL_COMPANY_INDEXES, DDL_ORCHESTRATOR, DDL_PHONE, DDL_SLACK, DDL_V1, DDL_V2_SCHEDULE_EVENTS, DDL_V2_TABLES, PRAGMAS, SCHEMA_VERSION, SLACK_ADDED_COLUMNS, V2_ADDED_COLUMNS } from './schema'
 import { backupBeforeCompanyMigration, migrateCompanyData } from './companyMigration'
 import { migrateSlackData } from './slackMigration'
 import { ensureForumSchema } from '../forum/schema'
@@ -96,6 +96,11 @@ function healV2Columns(db: DB): void {
   db.exec(DDL_ORCHESTRATOR)
   // REMOTE.md RA2: paired phones (token hashes only), still schema v2
   db.exec(DDL_PHONE)
+  // CLI-FIRST.md §3-§8: the command layer's tables + who started a session/run, still schema v2
+  db.exec(DDL_COMMANDS)
+  for (const [table, column, ddl] of COMMANDS_ADDED_COLUMNS) {
+    if (!hasColumn(db, table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`)
+  }
   removeAgentLimits(db)
 }
 
