@@ -86,6 +86,7 @@ function host(g: () => Fixture, o: { sim?: Simctl | null; tool?: (tool: BrowserT
 }
 
 function setup(o: Parameters<typeof host>[1] = {}): { g: Fixture; h: FakeHost } {
+  // eslint-disable-next-line prefer-const -- assigned after the closure that reads it is built
   let g!: Fixture
   const h = host(() => g, o)
   g = makeFixture({ extras: h })

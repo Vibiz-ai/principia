@@ -17,6 +17,7 @@ const d = nativeOk ? describe : describe.skip
 
 d('principia login / logout', () => {
   it('pairs, works as the founder, and logs out', async () => {
+    // eslint-disable-next-line prefer-const -- assigned after the closure that reads it is built
     let pairing!: Pairing
     const f = makeFixture({ people: true, cliDevices: ({ tokens }) => ({ tokens, pairing, cliTarget: () => null }) })
     pairing = new Pairing({ tokens: f.tokens, refuse: async () => null })
