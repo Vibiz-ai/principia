@@ -53,6 +53,11 @@ function isSwitch(spec: CommandSpec, name: string, types?: FlagTypes): boolean {
   return types?.get(key) === 'boolean'
 }
 
+function flagType(spec: CommandSpec, name: string, types?: FlagTypes): string | undefined {
+  const key = camel(name)
+  return spec.flags?.find((x) => x.name === key)?.type ?? types?.get(key)
+}
+
 export function parseArgv(argv: readonly string[], o: { flagTypes?: FlagTypes } = {}): ParsedArgv {
   const words: string[] = []
   let i = 0
@@ -103,7 +108,8 @@ export function parseArgv(argv: readonly string[], o: { flagTypes?: FlagTypes } 
       continue
     }
     if (name.startsWith('no-') && raw === undefined) put(args, camel(name.slice(3)), false)
-    else put(args, camel(name), raw === undefined ? true : value(raw))
+    // a flag declared as text stays text (`--code 0370` is a code, not the number 370)
+    else put(args, camel(name), raw === undefined ? true : flagType(m.spec, name, o.flagTypes) === 'string' ? raw : value(raw))
   }
   const names = m.spec.positional ?? []
   if (positionals.length > names.length && !names.length) throw new ArgvError(`${m.spec.path.join(' ')} takes no positional arguments`, 'Use --name value flags or --args JSON')

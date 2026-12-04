@@ -11,6 +11,7 @@ import type { CallEnvelope, CallResult, CommandSpec } from '../shared/commands/t
 import { EXIT, exitCodeOf } from '../shared/commands/types'
 import { COMMAND_SCHEMA, COMMAND_SCHEMA_STRING, parseSchema } from '../shared/commands/version'
 import { isLocalServe } from './serve'
+import { afterLogout, runLogin, type LoginIo } from './login'
 
 export interface CliIo {
   env: Record<string, string | undefined>
@@ -28,6 +29,10 @@ export interface CliIo {
   mcp?(socket: string, token: string | null): Promise<number>
   /** `principia serve` and `serve service …` (src/cli/serve.ts): run by the CLI itself, never over the socket */
   serve?(args: readonly string[]): Promise<number>
+  /** §12.4: the founder token file of this terminal (`principia login` / `logout`) */
+  login?: LoginIo
+  /** §12.2: runs a provider's sign-in in this terminal (`business login`), stdio inherited; resolves with its exit code */
+  runInteractive?(argv: readonly string[], env: Record<string, string>): Promise<number>
 }
 
 const HELP_FLAGS = new Set(['--help', '-h', 'help'])
@@ -93,6 +98,7 @@ function topHelp(): string {
   lines.push(
     '',
     'Run Principia without its window: principia serve (--detach), or as a login service: principia serve service install',
+    'Your own terminal: principia login (pairs it as you; the Mac shows a code to approve), principia logout ends it.',
     'Start with: principia agent-context --json   (exactly what you may run here)',
     'Every command: --json (the full answer), --help. Writes: --request-id / --retry-request <id>. Lists: --limit, --cursor.',
     'Exit codes: 0 ok, 1 error, 2 usage, 3 waiting for the founder, 4 version mismatch, 5 forbidden, 6 not reachable, 7 wait timed out, 8 denied or expired.'
@@ -191,6 +197,13 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
   const token = io.env.PRINCIPIA_TOKEN?.trim() || (!inside ? (io.founderToken?.() ?? null) : null)
 
   if (isLocalServe(args) && io.serve) return io.serve(args)
+  // §12.4: pairing has no token yet; it is the CLI's own two calls (login, login wait)
+  if (args[0] === 'login' && !args.some((a) => HELP_SWITCHES.has(a))) return runLogin(args.slice(1), io, socket)
+  if (args[0] === 'logout' && !token) {
+    io.login?.removeToken()
+    io.out('This terminal is not paired.')
+    return EXIT.ok
+  }
 
   if (args[0] === 'mcp') {
     if (!socket) {
@@ -297,7 +310,26 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
       return code
     }
     const r = await io.call(socket, env, timeoutFor(spec, env))
+    const key = pathKey(spec.path)
+    if (key === 'logout') {
+      // an ended token is still a sign-out (afterLogout says so); any other failure says why
+      if (r.ok || json || (r.error.code !== 'token_expired' && r.error.code !== 'forbidden')) printResult(io, r, json)
+      if (r.ok && !json) io.out('Signed out: this terminal is no longer paired.')
+      return afterLogout(io, r, json)
+    }
     printResult(io, r, json)
+    // §12.2: `business login claude` signs the business in right here, in the founder's terminal
+    if (key === 'business login' && r.ok && !r.status && !json && io.runInteractive) {
+      const v = r.result as { argv?: string[]; env?: Record<string, string>; run?: boolean; provider?: string } | null
+      if (v?.run !== false && Array.isArray(v?.argv) && v.argv.length && v.env) {
+        io.err(`Signing this business in to ${v.provider}: ${v.argv.join(' ')}`)
+        const code = await io.runInteractive(v.argv, v.env)
+        if (code !== 0) {
+          io.err(`principia: the sign-in exited ${code}; run it again with principia business login ${v.provider}`)
+          return EXIT.error
+        }
+      }
+    }
     return exitCodeOf(r)
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)

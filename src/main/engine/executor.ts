@@ -1061,6 +1061,12 @@ export class Execution {
         ...(this.ctx.reaper?.tag(stepId) ?? {})
       }, this.secretOverride(), this.run.companyId)
       if (s.extraEnv) Object.assign(env, s.extraEnv)
+      // CLI-FIRST.md §12.2: the run's business signs Claude / Codex in with its own login, when it has one
+      try {
+        Object.assign(env, this.ctx.businessLoginEnv?.(this.run.companyId ?? null, s.adapterId) ?? {})
+      } catch {
+        /* the system login */
+      }
       // AUTOPILOT.md §6: a money autopilot's step never holds the ads account's own keys (only the gateway does)
       if (money) for (const k of Object.keys(env)) if (ADS_KEY_NAME.test(k)) delete env[k]
       // ORCHESTRATOR.md §1.2: the step's report file, for agents that write files more reliably than they format

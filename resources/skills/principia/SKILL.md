@@ -1,12 +1,12 @@
 ---
 name: principia
-version: 1.2
+version: 1.3
 description: Use Principia from inside a Principia session with the principia CLI - its businesses, chats, board tasks, agents, projects, worktrees, terminals, workflows, approvals and events. Use when you need to start or check work in a business, file or update a task, read or message another chat, wait for something, or see what you may do here.
 ---
 
 # principia
 
-Principia's command line (command schema 1.2). It is on your PATH inside every Principia session, and it already knows who you are: your session's token is in the environment. Never print, copy or pass PRINCIPIA_TOKEN anywhere.
+Principia's command line (command schema 1.3). It is on your PATH inside every Principia session, and it already knows who you are: your session's token is in the environment. Never print, copy or pass PRINCIPIA_TOKEN anywhere.
 
 ## Start here
 
@@ -50,6 +50,7 @@ Agent commands of this version, by noun (the founder's own commands are not list
 - `principia business dashboard list`: Dashboards of a business
 - `principia business dashboard keys`: Which keys the dashboards use (names only)
 - `principia business dashboard refresh`: Refresh a dashboard
+- `principia business show [--fresh]`: One business in full: what it is, its projects and agents, which Claude / Codex login it uses, and its thelastapi projects live (site, payments, inbox)
 - `principia business departments`: Your business's departments and agents (who does what)
 - `principia business file-task <title>`: File a task on your business's board for the right department
 - `principia business create-department`: Propose a new department (the founder confirms)

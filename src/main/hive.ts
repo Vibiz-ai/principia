@@ -65,6 +65,8 @@ export const QUIT_SHUTDOWN_CAP_MS = 15_000
 
 export class Hive {
   private companyStore: HookedCompanyStore | null = null
+  /** CLI-FIRST.md §12.2: each business's own Claude / Codex login (set in index.ts) */
+  businessLogins: import('./business/logins').BusinessLogins | null = null
   /** DEPARTMENTS.md §3: the store tells the dispatcher about every task write (routing on create, wakes on comments). */
   get company(): CompanyStore {
     return (this.companyStore ??= new HookedCompanyStore(this.store, this.paths?.companiesRoot ? { companiesRoot: this.paths.companiesRoot } : {}))

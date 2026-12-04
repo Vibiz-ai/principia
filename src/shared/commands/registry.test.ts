@@ -127,3 +127,10 @@ describe('argv', () => {
     expect(exitCodeOf({ ok: false, error: { code: 'approval_denied', message: '' }, meta })).toBe(8)
   })
 })
+
+describe('argv: text flags stay text', () => {
+  it('--code 0370 is the code, not the number 370', async () => {
+    const { parseArgv } = await import('./argv')
+    expect(parseArgv(['app', 'cli-devices', 'approve', 'pair_1', '--code', '0370']).envelope.args).toMatchObject({ id: 'pair_1', code: '0370' })
+  })
+})

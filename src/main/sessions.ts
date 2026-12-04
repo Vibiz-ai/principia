@@ -77,7 +77,12 @@ export interface SessionDeps {
   /** Pre-accepts Claude Code's folder-trust prompt for Hive-owned / user-added folders (see claudeTrust.ts). */
   trustFolder?(cwd: string, env: Record<string, string>): void
   /** Whether the agent CLI has a stored conversation for this id. Unknown/absent = assume it exists. */
-  conversationExists?(adapter: AgentProfile['adapter'], agentSessionId: string): boolean
+  conversationExists?(adapter: AgentProfile['adapter'], agentSessionId: string, companyId?: Id | null): boolean
+  /**
+   * CLI-FIRST.md §12.2: the business's own Claude / Codex login (`{ CLAUDE_CONFIG_DIR }` / `{ CODEX_HOME }`) when it has
+   * one, else {} (the system login). Local spawns only: a cloud chat signs in on the cloud.
+   */
+  businessLoginEnv?(companyId: Id | null, adapter: AgentProfile['adapter']): Record<string, string>
   /** Shared memory (CONTRACT §11): grants for sessions whose mode is not 'off'. Absent = memory off. */
   memory?: {
     grant(req: MemoryGrantRequest): MemoryGrant | null
@@ -409,6 +414,15 @@ export class SessionManager {
       profile,
       hive: { ARTIFACTS_DIR: artifactsDir, HIVE_SESSION_ID: id, HIVE_USER_DATA: this.d.paths.userData, ...(this.d.reaper?.tag(id) ?? {}) }
     })
+    // CLI-FIRST.md §12.2: the business's own Claude / Codex login, when it has one (a cloud chat signs in there)
+    const cloudSpawn = req.location === 'cloud' || (!!req.resumeAgentSessionId && !!this.d.cloudConversation?.(req.resumeAgentSessionId))
+    if (!cloudSpawn) {
+      try {
+        Object.assign(env, this.d.businessLoginEnv?.(companyId, profile.adapter) ?? {})
+      } catch {
+        /* the system login */
+      }
+    }
     // CLI-FIRST.md §3.2: the `principia` command first on PATH (its token is already in the env, never in argv)
     withCliOnPath(env)
     // WORKTREE.md §3: a session in a task worktree gets the same shims and hooksPath as the task's headless turns
@@ -838,7 +852,7 @@ export class SessionManager {
     const conv = s.agentSessionId
     // docs/CLOUD-CHATS.md: a cloud chat's history is on its machine, not here; the cloud resumes it when it has it
     const cloud = s.location === 'cloud'
-    const resumable = !!conv && (cloud || (this.d.conversationExists?.(s.adapter, conv) ?? true))
+    const resumable = !!conv && (cloud || (this.d.conversationExists?.(s.adapter, conv, s.companyId || null) ?? true))
     // AGENT CHAT: the agent's chat comes back as itself (its brief rebuilt from the seat, same conversation)
     if (s.companyAgentId) {
       const a = this.d.agentChat?.(s.companyAgentId)

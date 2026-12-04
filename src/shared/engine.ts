@@ -136,6 +136,8 @@ export interface EngineContext {
    * harvester parses `<passport-notes>` from `output`. Must not throw or block; errors are logged and ignored.
    */
   onStepOutput?(e: StepOutputEvent): void
+  /** CLI-FIRST.md §12.2: `{ CLAUDE_CONFIG_DIR }` / `{ CODEX_HOME }` of the business's own login, else {} (the system login) */
+  businessLoginEnv?(companyId: Id | null, adapter: string): Record<string, string>
   paths: EnginePaths
   store: EngineStore
   /** Login-shell environment (resolved PATH, HOME, LANG...). No secrets. Fresh copy per call. */

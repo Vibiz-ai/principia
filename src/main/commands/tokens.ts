@@ -40,6 +40,19 @@ interface Row {
   expires_at: string
   last_used_at: string | null
   revoked_at: string | null
+  label?: string | null
+  sliding_ms?: number | null
+}
+
+/** §12.4: a paired terminal's founder token lives 30 days from its last use (sliding), with no 12 h idle cap. */
+export const DEVICE_SLIDING_MS = 30 * 86400_000
+export interface CliDevice {
+  id: string
+  label: string
+  issuedAt: string
+  lastUsedAt: string | null
+  expiresAt: string
+  revokedAt: string | null
 }
 
 const B32 = 'abcdefghijklmnopqrstuvwxyz234567'
@@ -110,6 +123,39 @@ export class Tokens {
     return this.insert(opts.ownerId ?? null, caller, caller.personId, opts.depth ?? 1, opts.parentId ?? null, opts.ttlMs)
   }
 
+  /**
+   * §12.4: the founder's token for a paired terminal: caller founder/cli, no owner (so the peer check refuses it inside
+   * any session), named by `label`, alive 30 days from its last use.
+   */
+  mintDevice(label: string, personId: PersonId = 'founder', slidingMs = DEVICE_SLIDING_MS): { token: string; id: string } {
+    const caller: Caller = { kind: 'founder', via: 'cli', personId }
+    const t = this.insert(null, caller, personId, 0, null, slidingMs)
+    this.db.prepare('UPDATE cmd_tokens SET label = ?, sliding_ms = ? WHERE id = ?').run(label.slice(0, 120), slidingMs, t.id)
+    return t
+  }
+
+  /** The paired terminals (live first, then the ones that ended in the last 30 days). */
+  devices(): CliDevice[] {
+    const rows = this.db.prepare('SELECT * FROM cmd_tokens WHERE sliding_ms IS NOT NULL ORDER BY revoked_at IS NOT NULL, issued_at DESC').all() as Row[]
+    const now = this.now()
+    return rows.map((r) => ({
+      id: r.id,
+      label: r.label ?? 'Terminal',
+      issuedAt: r.issued_at,
+      lastUsedAt: r.last_used_at,
+      expiresAt: r.expires_at,
+      revokedAt: r.revoked_at ?? (Date.parse(r.expires_at) <= now ? r.expires_at : null)
+    }))
+  }
+
+  /** Signs a paired terminal out; false when it is no paired terminal (a session token is not revoked from here). */
+  revokeDevice(id: string): boolean {
+    const r = this.row(id)
+    if (!r || r.sliding_ms == null) return false
+    this.revoke(id)
+    return true
+  }
+
   private insert(ownerId: string | null, caller: Caller | null, personId: PersonId, depth: number, parentId: string | null, ttlMs = TOKEN_MAX_MS): { token: string; id: string } {
     const token = TOKEN_PREFIX + base32(randomBytes(32))
     const id = `tok_${base32(randomBytes(8))}`
@@ -136,7 +182,8 @@ export class Tokens {
       throw new HiveError('token_expired', 'This Principia token expired')
     }
     const last = Date.parse(r.last_used_at ?? r.issued_at)
-    if (now - last > TOKEN_IDLE_MS) {
+    const sliding = r.sliding_ms ?? null
+    if (!sliding && now - last > TOKEN_IDLE_MS) {
       this.revoke(r.id)
       throw new HiveError('token_expired', 'This Principia token expired after 12 hours unused')
     }
@@ -153,11 +200,16 @@ export class Tokens {
       // frozen: resolved once, never changed
       this.db.prepare('UPDATE cmd_tokens SET caller_json = ? WHERE id = ? AND caller_json IS NULL').run(JSON.stringify(caller), r.id)
     }
+    let wrote = false
     if (now - (this.lastWrite.get(r.id) ?? 0) > USE_WRITE_MS) {
+      wrote = true
       this.lastWrite.set(r.id, now)
       this.db.prepare('UPDATE cmd_tokens SET last_used_at = ? WHERE id = ?').run(new Date(now).toISOString(), r.id)
+      // §12.4: a paired terminal's token lives on while it is used (30 days from the last use)
+      if (sliding) this.db.prepare('UPDATE cmd_tokens SET expires_at = ? WHERE id = ? AND revoked_at IS NULL').run(new Date(now + sliding).toISOString(), r.id)
     }
-    return { id: r.id, ownerId: r.owner_id, caller, depth: r.depth, parentId: r.parent_id, personId: r.person_id, expiresAt: r.expires_at }
+    const expiresAt = sliding && wrote ? new Date(now + sliding).toISOString() : r.expires_at
+    return { id: r.id, ownerId: r.owner_id, caller, depth: r.depth, parentId: r.parent_id, personId: r.person_id, expiresAt }
   }
 
   /** Is this token still good (not revoked, not expired)? For long-lived calls (watch) that checked it once at the start. */

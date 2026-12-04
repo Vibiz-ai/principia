@@ -285,4 +285,16 @@ describe.runIf(process.platform === 'darwin')('reaper through the executor', () 
     expect(step.output).toBe(`id=${step.id} ud=${ctx.root}`)
     await engine.shutdown()
   })
+
+  it('CLI-FIRST.md §12.2: a step spawns with its business\'s own login env (asked with the run\'s business and adapter)', async () => {
+    const ctx = fakeCtx()
+    const asked: unknown[] = []
+    ctx.businessLoginEnv = (companyId, adapter) => (asked.push([companyId, adapter]), { CLAUDE_CONFIG_DIR: '/biz/claude' })
+    const engine = await engineFor(ctx)
+    const wf = addWorkflow(ctx, { name: 'login', description: '', inputs: [], nodes: [{ id: 'env', type: 'shell', label: 'env', after: [], cwd: null, timeoutMin: 1, command: 'echo "cfg=$CLAUDE_CONFIG_DIR"' }] })
+    const run = await waitRun(ctx, engine.runs.start({ kind: 'workflow', workflowId: wf.id, inputs: {} }, { trigger: 'manual' }).id)
+    expect(ctx.store.stepsOf(run.id)[0]!.output).toBe('cfg=/biz/claude')
+    expect(asked.length).toBeGreaterThan(0)
+    await engine.shutdown()
+  })
 })

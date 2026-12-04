@@ -55,6 +55,42 @@ async function main(): Promise<void> {
       return s.done
     },
     founderToken: () => founderToken(env),
+    login: {
+      saveToken: (token) => {
+        const dir = path.join(userDataOf(env), 'cli')
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+        fs.chmodSync(dir, 0o700)
+        const file = path.join(dir, 'founder.token')
+        const tmp = `${file}.${process.pid}.tmp`
+        fs.writeFileSync(tmp, `${token}\n`, { mode: 0o600 })
+        fs.renameSync(tmp, file)
+        return file
+      },
+      removeToken: () => {
+        const file = path.join(userDataOf(env), 'cli', 'founder.token')
+        const had = fs.existsSync(file)
+        fs.rmSync(file, { force: true })
+        return had
+      },
+      label: () => {
+        let tty = ''
+        try {
+          tty = process.stdin.isTTY ? path.basename(fs.readlinkSync('/dev/fd/0')) : ''
+        } catch {
+          tty = ''
+        }
+        return `${os.userInfo().username}@${os.hostname().replace(/\.local$/, '')}${tty ? ` (${tty})` : ''}${env.TERM_PROGRAM ? `, ${env.TERM_PROGRAM}` : ''}`
+      }
+    },
+    runInteractive: (argv, extra) =>
+      new Promise((resolve) => {
+        const c = spawn(argv[0]!, argv.slice(1), { env: { ...env, ...extra }, stdio: 'inherit' })
+        c.on('exit', (code) => resolve(code ?? 1))
+        c.on('error', (e) => {
+          process.stderr.write(`principia: ${argv[0]} could not start (${e.message}). Is it installed?\n`)
+          resolve(127)
+        })
+      }),
     serve: (args) => {
       const userData = userDataOf(env)
       return runServe(args, {

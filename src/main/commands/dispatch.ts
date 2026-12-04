@@ -25,6 +25,7 @@ import { Limits } from './limits'
 import { Tokens, type TokenInfo } from './tokens'
 import { AGENT_MAX_BYTES, bound, cursorAfterBound, decodeCursor, FOUNDER_MAX_BYTES, limitOf, page } from './paging'
 import { UNDO } from './undo'
+import type { People } from './people'
 import type { FieldKind } from './schemaShape'
 import type { Repo } from '../../shared/types'
 import { PERSONAL_COMPANY_ID } from '../../shared/company'
@@ -97,6 +98,8 @@ export interface LayerDeps {
   now?(): number
   /** channels the phone may reach (remote/api.ts PHONE_CHANNELS) */
   phoneChannels?: ReadonlySet<string>
+  /** §12.3: the people who may act; every call checks (person, caller). Absent: the founder only (tests). */
+  people?: People
   log?: { warn(m: string, meta?: Record<string, unknown>): void; error?(m: string, meta?: Record<string, unknown>): void }
 }
 
@@ -317,6 +320,8 @@ export class CommandLayer {
       // §14: an agent writes in its own voice and never makes the founder's moves
       req = guardAgentArgs(s0, who.caller, decision.req)
       decision = { ...decision, req }
+      // §12.3: the person this caller acts for reaches only their own businesses (the founder: every one)
+      this.d.people?.check(who.caller.personId, decision.companyId)
     } catch (e) {
       const err = HiveError.from(e)
       this.safeAudit({ caller: who.caller, spec, channel, req, outcome: 'error', errorCode: err.code, t0 })

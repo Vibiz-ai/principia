@@ -875,6 +875,26 @@ CREATE TABLE IF NOT EXISTS cmd_audit (
 );
 CREATE INDEX IF NOT EXISTS cmd_audit_at ON cmd_audit(at);
 CREATE INDEX IF NOT EXISTS cmd_audit_company ON cmd_audit(company_id, at);
+
+-- §12.1: a business linked to its thelastapi (vibiz) projects (read through the vibiz CLI, never written)
+CREATE TABLE IF NOT EXISTS cmd_links (
+  company_id   TEXT NOT NULL,
+  kind         TEXT NOT NULL,                     -- 'vibiz'
+  ref          TEXT NOT NULL,                     -- the vibiz project's slug
+  added_at     TEXT NOT NULL,
+  added_by     TEXT NOT NULL,                     -- caller label
+  PRIMARY KEY (company_id, kind, ref)
+);
+
+-- §12.3: the people who may act. One row today (the founder); company_ids NULL = every business.
+CREATE TABLE IF NOT EXISTS people (
+  id           TEXT PRIMARY KEY,                  -- 'founder', later 'pe_…'
+  name         TEXT NOT NULL,
+  role         TEXT NOT NULL DEFAULT 'founder',
+  company_ids  TEXT,                              -- JSON array of business ids; NULL = all
+  created_at   TEXT NOT NULL
+);
+INSERT OR IGNORE INTO people(id, name, role, company_ids, created_at) VALUES ('founder', 'Founder', 'founder', NULL, '1970-01-01T00:00:00.000Z');
 `
 /** CLI-FIRST.md §8.2: who started a session or run (a caller label, NULL = the founder) and at what depth. */
 export const COMMANDS_ADDED_COLUMNS: [table: string, column: string, ddl: string][] = [
@@ -893,5 +913,12 @@ export const COMMANDS_ADDED_COLUMNS: [table: string, column: string, ddl: string
   ['sessions', 'interrupted_open', 'INTEGER'],
   ['sessions', 'wake_state', 'TEXT'],
   ['sessions', 'wake_note', 'TEXT'],
-  ['sessions', 'resumed_as', 'TEXT']
+  ['sessions', 'resumed_as', 'TEXT'],
+  // §12.4: a paired terminal's founder token (a label to list it by; expiry slides by sliding_ms on use, no idle cap)
+  ['cmd_tokens', 'label', 'TEXT'],
+  ['cmd_tokens', 'sliding_ms', 'INTEGER'],
+  // §5 / §13.4: the phone's APNs device token (push for approval cards); cleared on sign-out with the device
+  ['phone_devices', 'push_token', 'TEXT'],
+  ['phone_devices', 'push_env', 'TEXT'],
+  ['phone_devices', 'push_at', 'TEXT']
 ]

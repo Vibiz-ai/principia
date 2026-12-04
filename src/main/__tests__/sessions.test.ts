@@ -149,6 +149,30 @@ d('SessionManager', () => {
     expect(trusted).toEqual([path.join(tmp, 'scratch'), repo.path])
   })
 
+  it('CLI-FIRST.md §12.2: a business with its own Claude login spawns with that config dir; none, the system one', () => {
+    const asked: unknown[] = []
+    const m = new SessionManager({
+      ...deps,
+      businessLoginEnv: (companyId, adapter) => {
+        asked.push([companyId, adapter])
+        return adapter === 'claude' ? { CLAUDE_CONFIG_DIR: '/biz/accounts/claude' } : ({} as Record<string, string>)
+      }
+    })
+    m.create({ adapter: 'claude', cols: 80, rows: 24 })
+    expect(FakePty.last.opts.env.CLAUDE_CONFIG_DIR).toBe('/biz/accounts/claude')
+    expect(asked).toEqual([[null, 'claude']])
+    mgr.create({ adapter: 'claude', cols: 80, rows: 24 })
+    expect(FakePty.last.opts.env.CLAUDE_CONFIG_DIR).toBeUndefined()
+    // a broken lookup never fails the spawn
+    const b = new SessionManager({
+      ...deps,
+      businessLoginEnv: () => {
+        throw new Error('no folder')
+      }
+    })
+    expect(b.create({ adapter: 'claude', cols: 80, rows: 24 }).status).toBe('running')
+  })
+
   it('Chat session: scratch cwd, env per A6, ARTIFACTS_DIR, agentSessionId', () => {
     const s = mgr.create({ adapter: 'claude', cols: 100, rows: 30 })
     expect(s).toMatchObject({ status: 'running', cwd: path.join(tmp, 'scratch'), title: 'Chat · Claude', agentSessionId: 'uuid-new', repoId: null })

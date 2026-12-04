@@ -61,6 +61,7 @@ import { UpdateService, appCannotSelfUpdate, type Updater } from './updates'
 import { updatesOffReason } from '../shared/updates'
 import { applyPendingRestore } from './db/backup'
 import { wireRuntime } from './runtime/wire'
+import { BusinessLogins, defaultSystemDir } from './business/logins'
 import { capServeLog, isHeadless, serveLogPath } from './runtime/serve'
 
 /** a quit during startup waits this long for it to finish, then exits */
@@ -414,6 +415,10 @@ if (!app.requestSingleInstanceLock()) {
       log
     })
 
+    // CLI-FIRST.md §12.2: a business's own Claude / Codex login (its folder), else the system one
+    const businessLogins = new BusinessLogins({ companyDir: (id) => h.company.scope.companyDir(id), systemDir: (p) => defaultSystemDir(p, baseChildEnv()) })
+    h.businessLogins = businessLogins
+    const loginEnv = (companyId: string | null, adapter: string): Record<string, string> => businessLogins.envFor(companyId, adapter)
     const engineStore = createEngineStore(db, { describe: () => (w) => h.engine.scheduler.describe(w), live, slackTriggers: h.slack?.triggers })
     // CLOUD.md §8: schedules placed in the cloud fire there only, never from this Mac's scheduler
     h.safe(() => h.cloud.link.guardSchedules(engineStore), engineStore)
@@ -433,6 +438,7 @@ if (!app.requestSingleInstanceLock()) {
       getRepo: (id) => store.getRepo(id, (rid) => h.sessions?.liveCountForRepo(rid) ?? 0),
       listRepos: () => store.listRepos(),
       passportContext: (cwd, companyId, departmentId) => h.passportContext(cwd, companyId, departmentId),
+      businessLoginEnv: loginEnv,
       company: h.companyBridge(),
       onStepOutput: (e) => h.onStepOutput(e),
       // ORCHESTRATOR.md §1.1: Principia's context and report contract for every company step (wired after the dispatcher)
@@ -511,7 +517,8 @@ if (!app.requestSingleInstanceLock()) {
       trustFolder: (cwd, env) => {
         if (!trustFolderForClaude(cwd, env)) log.warn('could not pre-accept Claude folder trust', { cwd })
       },
-      conversationExists: (adapter, id) => (adapter === 'claude' ? claudeConversationExists(id, baseChildEnv()) : true),
+      conversationExists: (adapter, id, companyId) => (adapter === 'claude' ? claudeConversationExists(id, { ...baseChildEnv(), ...loginEnv(companyId ?? null, adapter) }) : true),
+      businessLoginEnv: loginEnv,
       memory: h.memory
         ? {
             grant: (req) => h.memory?.grant(req) ?? null,
