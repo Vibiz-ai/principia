@@ -140,7 +140,7 @@ function PlainAskCard({ ask, hotkeys = false, compact = false, onOpen }: { ask: 
         </span>
       </div>
       {ask.detail && !isQuestion && (
-        <div className="ask-card__detail mono selectable" title={ask.detail}>
+        <div className={`ask-card__detail mono selectable${ask.cmdApprovalId ? ' ask-card__detail--whole' : ''}`} title={ask.detail}>
           {ask.detail}
         </div>
       )}

@@ -237,8 +237,14 @@ founder's user can read. It stays (it still stops direct reuse from inside a ses
   given to simctl, never read back).
 - **Trust this terminal for N minutes** (default off): `principia app cli-devices trust <minutes>` (1-60) is itself a
   card the founder taps; it runs only as that approved card (the window and in-process callers cannot set it). While
-  it lasts, that one terminal's plain writes run without a card; irreversible commands, approvals, the trust command
-  itself and key values are never covered. It ends at its time, at `app cli-devices untrust`, at `logout` or a revoke
+  it lasts, that one terminal's plain business writes run without a card: an allow-list (`trustSkipsCard` in
+  `src/shared/commands/presence.ts`), only writes an agent may run itself (audience agent, scope not founder, no
+  approval or agent approval). Every founder-power command still asks while trusted: pairing a phone or a terminal
+  (`cloud phone set|pair-link`, `cloud phone-link`, `cloud pair`, `app cli-devices approve`), cloud logins, keys,
+  connections, `spend limits set`, `app settings set`, `app providers *`, `slack connect`, `approval deny|approve`,
+  because a borrowed token could turn them into lasting power (a paired phone is a 90-day founder token). Outward
+  writes (`slack post`, `slack draft-reply`, `open-url`, `sim open-url`, `browser cookies set`, `browser eval`),
+  irreversible commands, the trust command itself and key values are never covered either. It ends at its time, at `app cli-devices untrust`, at `logout` or a revoke
   of that terminal, and when Principia restarts (kept in memory only).
 
 So from a `screen`/`tmux`/osascript process an agent can at most read with the founder's token; every write waits for

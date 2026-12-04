@@ -55,11 +55,20 @@ d('§14 task create from an agent, General or a Slack run against the real board
     expect(c.createTask(req.task).title).toBe('Fix the footer')
   })
   for (const [who, caller] of [['an agent', AGENT_A], ['General', GENERAL], ['a Slack run', SLACK_A]] as const) {
-    it.fails(`${who}'s short form files a task in todo with source agent`, () => {
+    it(`${who}'s short form files a task in todo with source agent`, () => {
       const req = guardAgentArgs(spec, caller, shortForm()) as { task: CompanyTaskInput }
       const t = c.createTask(req.task)
       expect(t.status).toBe('todo')
       expect(t.source).toBe('agent')
+      expect(t.externalId).toMatch(/^[^:]+:[0-9a-f]{16}$/)
+      // a request cannot name another chat's prefix
+      const forged = guardAgentArgs(spec, caller, { ...shortForm(), task: { ...(shortForm().task as object), externalId: 's_other:x' } }) as { task: CompanyTaskInput }
+      expect(forged.task.externalId).not.toBe('s_other:x')
+      // a retry under the same request id keys the same task (§6: the args hash and the board's source key match)
+      const a = guardAgentArgs(spec, caller, shortForm(), 'r_same_request_1') as { task: CompanyTaskInput }
+      const b = guardAgentArgs(spec, caller, shortForm(), 'r_same_request_1') as { task: CompanyTaskInput }
+      expect(a.task.externalId).toBe(b.task.externalId)
+      expect(c.createTask(a.task).id).toBe(c.createTask(b.task).id)
     })
   }
 })
@@ -82,7 +91,7 @@ d('§5 a full-content or terminal card shows the whole request on the Mac and th
     db.close()
     fs.rmSync(root, { recursive: true, force: true })
   })
-  it.fails('the Ask keeps the whole card body of a public post', () => {
+  it('the Ask keeps the whole card body of a public post', () => {
     const live = new LiveStore(db)
     const post = `${'A'.repeat(2500)} END-OF-POST`
     const detail = cardDetail({ kind: 'public_post', argsRedacted: JSON.stringify({ id: 'sd_1', decision: 'send', text: post }) })
@@ -127,7 +136,7 @@ describe('§11 terminal wait from the CLI', () => {
   // command's default wait is 600 s (max 3300, exit 7 when it runs out), but timeoutFor (cli/run.ts:79) sizes the
   // socket wait only for `wait`, `chat result` and a few others: every `terminal wait` longer than 60 s is reported as
   // Principia being down, never as met or wait_timeout.
-  it.fails('the CLI waits as long as the command may (default 600 s, --timeout up to 3300 s)', () => {
+  it('the CLI waits as long as the command may (default 600 s, --timeout up to 3300 s)', () => {
     const spec = byPath('terminal wait')!
     const env = (args: Record<string, unknown>): CallEnvelope => ({ v: 1, command: spec.path, args }) as CallEnvelope
     expect(timeoutFor(spec, env({ id: 's_x', for: 'exit' }))).toBeGreaterThan(600_000)

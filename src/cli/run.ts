@@ -81,7 +81,8 @@ export function timeoutFor(spec: CommandSpec, env: CallEnvelope): number {
   const n = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d)
   let s = 60
   const key = pathKey(spec.path)
-  if (key === 'wait') s = Math.min(n(a.timeout, 600), 3300) + 30
+  // `wait` and `terminal wait` both wait up to their --timeout (default 600 s, at most 3300 s)
+  if (key === 'wait' || key === 'terminal wait') s = Math.min(n(a.timeout, 600), 3300) + 30
   else if (key === 'chat result') s = Math.min(n(a.waitS, n(env.wait, 0)), 600) + 30
   else if (key === 'business setup') s = 420
   else if (key === 'project clone') s = 330

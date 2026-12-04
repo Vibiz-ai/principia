@@ -279,6 +279,9 @@ export interface OpenAskQuery {
   rootId?: Id
 }
 
+/** The whole body of a command card (approvals' FULL_ARGS_MAX of args, plus its labels and the command line). */
+export const ASK_CARD_DETAIL_MAX = 80 * 1024
+
 export class LiveStore {
   constructor(
     readonly db: DB,
@@ -573,7 +576,9 @@ export class LiveStore {
         a.channel === 'author' || a.channel === 'slack' || a.channel === 'cli' ? 'mcp' : a.channel,
         a.gateId ?? null,
         this.red(a.title, 300) ?? '',
-        this.red(a.detail, 300),
+        // §5: a command card's detail is the whole request the founder approves (money, a post, an email, a terminal
+        // write): cut it and they tap Approve on a part. Other asks keep the short preview
+        this.red(a.detail, a.cmdApprovalId ? ASK_CARD_DETAIL_MAX : 300),
         a.toolName,
         a.toolInput == null ? null : cap(this.redact(JSON.stringify(a.toolInput)), 4096),
         this.red(a.question, 2000),

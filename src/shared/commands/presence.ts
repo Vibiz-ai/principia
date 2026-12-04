@@ -27,9 +27,28 @@ export function needsPresence(spec: CommandSpec): boolean {
 }
 
 /**
- * While the founder's tapped "trust this terminal for N minutes" lasts, which of its writes skip the card: plain
- * writes only. Irreversible commands, founder decisions on approvals and the trust command itself always ask.
+ * Agent-audience writes that still reach outside Principia (a public Slack message, a page in the founder's own
+ * browser): never covered by a trust window.
+ */
+export const TRUST_NEVER_COVERS = new Set(['slack post', 'slack draft-reply', 'open-url', 'sim open-url', 'browser cookies set', 'browser eval'])
+
+/**
+ * While the founder's tapped "trust this terminal for N minutes" lasts, which of its writes skip the card: an
+ * allow-list of plain business writes, the ones an agent may run itself (audience agent, scope not founder, no approval
+ * of any kind). Everything that is the founder's power (pairing a phone or a terminal, keys, connections, spend limits,
+ * settings, providers, Slack connect, approvals, cloud logins) is audience human and always asks, as do irreversible
+ * commands, routines an agent would need approved, outward writes and the trust command itself. Anything a borrowed
+ * token could turn into lasting power (a phone pairing is a 90-day founder/phone token) is never covered (§3.3).
  */
 export function trustSkipsCard(spec: CommandSpec): boolean {
-  return spec.risk === 'write' && !spec.approval && pathKey(spec.path) !== TERMINAL_TRUST_COMMAND
+  const key = pathKey(spec.path)
+  return (
+    spec.risk === 'write' &&
+    !spec.approval &&
+    !spec.agentApproval &&
+    spec.audience === 'agent' &&
+    spec.scope !== 'founder' &&
+    key !== TERMINAL_TRUST_COMMAND &&
+    !TRUST_NEVER_COVERS.has(key)
+  )
 }

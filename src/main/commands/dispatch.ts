@@ -370,7 +370,7 @@ export class CommandLayer {
     if (!row || !row.outcome || row.status === 'running' || row.command !== pathKey(spec.path)) return null
     const hashes = new Set([argsHash(row.command, req)])
     try {
-      hashes.add(argsHash(row.command, guardAgentArgs(spec, who.caller, req)))
+      hashes.add(argsHash(row.command, guardAgentArgs(spec, who.caller, req, requestId)))
     } catch {
       /* the guard refuses these args: only the unguarded hash */
     }
@@ -472,7 +472,7 @@ export class CommandLayer {
         return ch ? this.d.takesCompany(ch) : null
       })
       // §14: an agent writes in its own voice and never makes the founder's moves
-      req = guardAgentArgs(s0, who.caller, decision.req)
+      req = guardAgentArgs(s0, who.caller, decision.req, env.requestId)
       decision = { ...decision, req }
       // §12.3: the person this caller acts for reaches only their own businesses (the founder: every one)
       this.d.people?.check(who.caller.personId, decision.companyId)

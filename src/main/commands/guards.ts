@@ -5,6 +5,7 @@
  * is pinned to the agent's voice here, before the handler runs. The Forum pins its author in its handlers
  * (handlers/forum.ts, forum/actor.ts).
  */
+import { randomBytes } from 'node:crypto'
 import { HiveError } from '../../shared/errors'
 import { pathKey } from '../../shared/commands/registry'
 import type { Caller, CommandSpec } from '../../shared/commands/types'
@@ -17,8 +18,25 @@ export const AGENT_NEW_TASK_STATUSES = new Set(['triage', 'backlog', 'todo'])
 
 const forbidden = (m: string): HiveError => new HiveError('forbidden', m)
 
+/** The holder prefix of an agent-filed task's externalId (taskTools: the session or run that filed it). */
+export function agentTaskHolder(caller: Caller): string {
+  switch (caller.kind) {
+    case 'founder':
+      return 'founder'
+    case 'task':
+      return caller.runId ?? caller.taskId
+    default:
+      return caller.sessionId ?? caller.runId ?? caller.stepId ?? (caller.kind === 'agent' ? caller.agentId : null) ?? `${caller.kind}-${'companyId' in caller ? caller.companyId : 'any'}`
+  }
+}
+
+/** `<holder>:<request id>` (a random id when the call names none: nothing replays it then). */
+export function agentTaskExternalId(caller: Caller, requestId?: string | null): string {
+  return `${agentTaskHolder(caller)}:${requestId ? requestId.slice(0, 120) : randomBytes(8).toString('hex')}`
+}
+
 /** Returns the request to run (possibly pinned), or throws forbidden. The founder's requests pass unchanged. */
-export function guardAgentArgs(spec: CommandSpec, caller: Caller, req: unknown): unknown {
+export function guardAgentArgs(spec: CommandSpec, caller: Caller, req: unknown, requestId?: string | null): unknown {
   if (caller.kind === 'founder' || !req || typeof req !== 'object') return req
   const r = req as Record<string, unknown>
   switch (pathKey(spec.path)) {
@@ -34,7 +52,10 @@ export function guardAgentArgs(spec: CommandSpec, caller: Caller, req: unknown):
       const status = typeof task.status === 'string' ? task.status : 'todo'
       if (FOUNDER_TASK_STATUSES.has(status)) throw forbidden(`Only the founder files a task as ${status}; file it as todo (or triage) and move it to in_review when the work is built and checked`)
       if (!AGENT_NEW_TASK_STATUSES.has(status)) throw forbidden(`A new task from an agent starts on the board (triage, backlog or todo), not ${status}`)
-      return { ...r, task: { ...task, status, source: 'agent' } }
+      // an agent's task is keyed like taskTools' (`<session or run>:<request id>`): the board needs a source key for
+      // every non-manual task, the prefix is the caller's own (never one the request names) so notes reach its chat,
+      // and a retry under the same request id keys the same task (its args hash stays the same, §6)
+      return { ...r, task: { ...task, status, source: 'agent', externalId: agentTaskExternalId(caller, requestId) } }
     }
     case 'task update': {
       const patch = (r.patch ?? {}) as Record<string, unknown>
