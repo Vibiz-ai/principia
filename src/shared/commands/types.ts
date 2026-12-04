@@ -120,6 +120,8 @@ export interface CallMeta {
   schema: string
   nextCursor?: string | null
   truncated?: boolean
+  /** what to do next when the answer was cut (a smaller --limit, the next cursor) */
+  hint?: string | null
   replayed?: boolean
   warning?: string | null
   auditId?: string | null

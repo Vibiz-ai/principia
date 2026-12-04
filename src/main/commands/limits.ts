@@ -23,6 +23,8 @@ export type LimitVerdict = { kind: 'ok' } | { kind: 'approval'; summary: string;
 export class Limits {
   /** money approvals granted today: business -> extra dollars allowed (UTC day key) */
   private extra = new Map<string, number>()
+  /** business -> agent starts that passed the check and have not finished yet (not in the db yet) */
+  private inFlight = new Map<string, number>()
 
   constructor(
     private readonly db: DB,
@@ -70,6 +72,22 @@ export class Limits {
   private dayKey(companyId: string): string {
     return `${companyId}|${new Date(this.now()).toISOString().slice(0, 10)}`
   }
+  /**
+   * Holds one concurrency slot from a passed check until the start is done (its row is stamped then). Taken in the same
+   * synchronous step as check(), so parallel calls cannot all pass before any of them inserts. Returns the release.
+   */
+  reserve(companyId: string): () => void {
+    this.inFlight.set(companyId, (this.inFlight.get(companyId) ?? 0) + 1)
+    let done = false
+    return () => {
+      if (done) return
+      done = true
+      const n = (this.inFlight.get(companyId) ?? 1) - 1
+      if (n > 0) this.inFlight.set(companyId, n)
+      else this.inFlight.delete(companyId)
+    }
+  }
+
   /** The founder approved going past the cap: one more cap's worth for today. */
   grantMore(companyId: string): void {
     const k = this.dayKey(companyId)
@@ -84,7 +102,7 @@ export class Limits {
     const v = this.values(companyId)
     if (depth >= v.depth) throw new HiveError('limit_reached', `Work started by agents can go ${v.depth} levels deep; this one is at ${depth}. Ask the founder or finish it yourself.`)
     if (!companyId) return { kind: 'ok' }
-    const live = this.liveAgentStarted(companyId)
+    const live = this.liveAgentStarted(companyId) + (this.inFlight.get(companyId) ?? 0)
     if (live >= v.concurrency) throw new HiveError('limit_reached', `${live} agent-started chats or runs are already live in this business (limit ${v.concurrency}). Wait for one to finish.`)
     const spent = this.spentToday(companyId)
     const cap = v.spendUsdPerDay + (this.extra.get(this.dayKey(companyId)) ?? 0)

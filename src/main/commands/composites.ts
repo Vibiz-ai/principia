@@ -13,7 +13,7 @@ import { COMMAND_SCHEMA_STRING } from '../../shared/commands/version'
 import { EVENT_NAMES } from '../../shared/ipc'
 import type { Approvals, ApprovalRow } from './approvals'
 import { viewOf } from './approvals'
-import type { Audit, AuditEntry } from './audit'
+import { auditForGeneral, type Audit, type AuditEntry } from './audit'
 import type { Composite, CompositeCtx } from './dispatch'
 import type { Limits } from './limits'
 import type { Requests } from './requests'
@@ -41,6 +41,16 @@ function canSeeApproval(c: Caller, a: ApprovalRow): boolean {
   const p = principalsOf(c)
   return !p || p.includes(a.principal)
 }
+/** General sees a keys / memory / connections approval's headline, never its args (§4). */
+function approvalFor(c: Caller, a: ApprovalRow): ReturnType<typeof viewOf> {
+  const v = viewOf(a)
+  if (c.kind !== 'general') return v
+  const e = auditForGeneral({ command: a.command, channel: null, args: v.argsRedacted, undo: null } as AuditEntry)
+  return e.args === null ? { ...v, argsRedacted: '' } : v
+}
+function auditFor(c: Caller, e: AuditEntry): AuditEntry {
+  return c.kind === 'general' ? auditForGeneral(e) : e
+}
 function canSeeAudit(c: Caller, e: AuditEntry): boolean {
   if (c.kind === 'founder') return true
   if (c.kind === 'general') return true
@@ -59,12 +69,12 @@ export function makeComposites(d: CompositeDeps): Record<string, Composite> {
   return {
     'approval.list': (args, ctx) => {
       const status = (str(args.status) ?? 'pending') as 'pending' | 'all'
-      return d.approvals.list({ status, principals: principalsOf(ctx.caller) ?? undefined, companyId: str(args.companyId) ?? null }).map(viewOf)
+      return d.approvals.list({ status, principals: principalsOf(ctx.caller) ?? undefined, companyId: str(args.companyId) ?? null }).map((a) => approvalFor(ctx.caller, a))
     },
     'approval.show': (args, ctx) => {
       const a = d.approvals.get(need(args.id, 'id'))
       if (!a || !canSeeApproval(ctx.caller, a)) throw new HiveError('not_found', 'Approval not found')
-      return viewOf(a)
+      return approvalFor(ctx.caller, a)
     },
     'approval.approve': async (args, ctx) => viewOf(await d.approvals.decide(need(args.id, 'id'), 'approve', ctx.caller.kind === 'founder' ? ctx.caller.via : 'cli')),
     'approval.deny': async (args, ctx) => viewOf(await d.approvals.decide(need(args.id, 'id'), 'deny', ctx.caller.kind === 'founder' ? ctx.caller.via : 'cli')),
@@ -78,12 +88,12 @@ export function makeComposites(d: CompositeDeps): Record<string, Composite> {
         since: str(args.since),
         ...(own ? { callerIds: own } : {}),
         limit: 2000
-      })
+      }).map((e) => auditFor(ctx.caller, e))
     },
     'activity.show': (args, ctx) => {
       const e = d.audit.get(need(args.id, 'id'))
       if (!e || !canSeeAudit(ctx.caller, e)) throw new HiveError('not_found', 'Activity not found')
-      return e
+      return auditFor(ctx.caller, e)
     },
     'activity.undo': async (args, ctx) => {
       const e = d.audit.get(need(args.id, 'id'))

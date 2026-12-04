@@ -61,7 +61,13 @@ const rowId = (row: unknown): string | null => (row && typeof row === 'object' &
  * One page of a list (§8.1). Non-list results pass through. `more`: the handler paged itself (a native list given
  * offset + limit rows) and may have more than it returned.
  */
-export function page(spec: CommandSpec, command: string, req: unknown, result: unknown, o: { limit?: number; cursor?: string; more?: boolean }): { result: unknown; nextCursor: string | null } {
+export interface Page {
+  result: unknown
+  nextCursor: string | null
+  /** where this page starts (from the anchor) and how many rows it holds; absent for a result that is not a list */
+  at?: { offset: number; anchor: string | null; rows: number; more: boolean }
+}
+export function page(spec: CommandSpec, command: string, req: unknown, result: unknown, o: { limit?: number; cursor?: string; more?: boolean }): Page {
   if (!spec.list) return { result, nextCursor: null }
   const r = rowsOf(result)
   if (!r) return { result, nextCursor: null }
@@ -74,11 +80,27 @@ export function page(spec: CommandSpec, command: string, req: unknown, result: u
   const slice = r.rows.slice(start, start + limit)
   const hasMore = start + limit < r.rows.length || (!!o.more && slice.length === limit)
   const next = hasMore ? encodeCursor(c.offset + limit, command, req, anchor) : null
-  return { result: r.wrap(slice), nextCursor: next }
+  return { result: r.wrap(slice), nextCursor: next, at: { offset: c.offset, anchor, rows: slice.length, more: hasMore } }
 }
 
-/** Cuts long strings and, when the whole is still over `max`, drops list rows from the end (or summarizes). */
-export function bound(result: unknown, max: number): { result: unknown; truncated: boolean } {
+/**
+ * §8.1: a page that `bound` cut to fit the size cap points at the first row it left out, so walking the cursors never
+ * loses a row. Returns the cursor to use and a hint, or the page's own cursor when nothing was cut.
+ */
+export function cursorAfterBound(p: Page, kept: number | null, command: string, req: unknown): { nextCursor: string | null; hint: string | null } {
+  if (!p.at || kept === null || kept >= p.at.rows) return { nextCursor: p.nextCursor, hint: null }
+  return {
+    nextCursor: encodeCursor(p.at.offset + kept, command, req, p.at.anchor),
+    hint: `This page was cut to ${kept} of ${p.at.rows} rows to fit the size limit; the next cursor starts at the first row left out (or use a smaller --limit).`
+  }
+}
+
+/**
+ * Cuts long strings and, when the whole is still over `max`, drops list rows from the end (or summarizes). `kept`: how
+ * many list rows the result holds when rows were dropped (null when no row was dropped). A single row too big for the
+ * cap comes back as a stub (`{ id, truncated, bytes }`) so a page always moves forward.
+ */
+export function bound(result: unknown, max: number): { result: unknown; truncated: boolean; kept: number | null } {
   let truncated = false
   const cut = (v: unknown, depth: number): unknown => {
     if (typeof v === 'string' && v.length > STRING_MAX) {
@@ -93,18 +115,30 @@ export function bound(result: unknown, max: number): { result: unknown; truncate
   }
   let out = cut(result, 0)
   let size = Buffer.byteLength(JSON.stringify(out ?? null))
-  if (size <= max) return { result: out, truncated }
+  if (size <= max) return { result: out, truncated, kept: null }
   truncated = true
   const r = rowsOf(out)
   if (r && r.rows.length) {
-    let rows = r.rows
+    const all = r.rows
+    let rows = all
     while (rows.length && size > max) {
-      rows = rows.slice(0, Math.max(0, Math.floor(rows.length * (max / size) * 0.9)))
+      // shrink by the overshoot, at least one row a turn
+      const n = Math.min(rows.length - 1, Math.floor(rows.length * (max / size) * 0.95))
+      rows = rows.slice(0, Math.max(0, n))
       out = r.wrap(rows)
       size = Buffer.byteLength(JSON.stringify(out))
     }
-    return { result: out, truncated }
+    if (!rows.length) {
+      // the first row alone is over the cap: a stub of it, so the next cursor moves past it
+      const first = all[0]
+      const stub = { id: rowId(first), truncated: true, bytes: Buffer.byteLength(JSON.stringify(first ?? null)) }
+      out = r.wrap([stub])
+      size = Buffer.byteLength(JSON.stringify(out))
+      rows = [stub]
+    }
+    if (size <= max) return { result: out, truncated, kept: rows.length }
   }
+  // what is outside the rows is itself over the cap: a preview of the whole
   const json = JSON.stringify(out)
-  return { result: { truncated: true, bytes: size, preview: json.slice(0, Math.max(0, max - 512)) }, truncated }
+  return { result: { truncated: true, bytes: size, preview: json.slice(0, Math.max(0, max - 512)) }, truncated, kept: null }
 }

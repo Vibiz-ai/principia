@@ -6,6 +6,7 @@
 import { randomBytes } from 'node:crypto'
 import type { Caller } from '../../shared/commands/types'
 import { callerLabel } from '../../shared/commands/types'
+import { GENERAL_NEVER } from '../../shared/commands/access'
 import type { DB } from '../db'
 
 export type AuditOutcome = 'ok' | 'error' | 'waiting' | 'denied' | 'expired' | 'replayed'
@@ -76,12 +77,44 @@ export const AUDIT_ARGS_MAX = 4096
 export const SECRET_ARG_CHANNELS: ReadonlySet<string> = new Set([
   'secrets:set', 'secrets:importEnv', 'cloud:providerPut', 'cloud:pair', 'cloud:githubConnect', 'connections:connectKey',
   'dashboards:install', 'dashboards:update', 'slack:connect', 'providers:claudeSignInCode', 'gateway:save', 'onboarding:key',
-  'linear:checkKey', 'linear:connect', 'company:passportConnect'
+  'linear:checkKey', 'linear:connect', 'linear:preview', 'company:passportConnect',
+  'cloud:machineCreate', 'cloud:machineOptions', 'cloud:move'
 ])
-/** What the audit keeps of a request: redacted JSON, or only the field names for secret-bearing channels. */
+/**
+ * Field names that hold a secret on any channel, at any depth (`token`, `botToken`, `apiKey`, `password`, …; a bare `key` is a memory or department key name, and the channels that take a secret `key` are listed above): their
+ * values are never written, whatever channel carries them. The channel list above is the first line; this catches a
+ * secret on a channel nobody listed yet.
+ */
+export const SECRET_FIELD_RE = /^(token|tokens|secret|secrets|password|passphrase|credential|credentials)$|(token|secret|password|passphrase|apikey|privatekey|credential|credentials)$/i
+export const NOT_RECORDED = '[not recorded]'
+
+function dropSecrets(v: unknown, depth: number): unknown {
+  if (depth > 20 || !v || typeof v !== 'object') return v
+  if (Array.isArray(v)) return v.map((x) => dropSecrets(x, depth + 1))
+  const out: Record<string, unknown> = {}
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    out[k] = SECRET_FIELD_RE.test(k) && x !== null && x !== undefined && x !== '' ? NOT_RECORDED : dropSecrets(x, depth + 1)
+  }
+  return out
+}
+
+/**
+ * What the audit (and an approval card) keeps of a request: the args with every secret-named field dropped, or only
+ * the field names for secret-bearing channels.
+ */
 export function auditArgs(channel: string | null, args: unknown): unknown {
-  if (!channel || !SECRET_ARG_CHANNELS.has(channel)) return args
+  if (!channel || !SECRET_ARG_CHANNELS.has(channel)) return dropSecrets(args, 0)
   return args && typeof args === 'object' ? { fields: Object.keys(args as object), values: 'not recorded' } : { values: 'not recorded' }
+}
+
+/**
+ * §4: General never reaches a business's keys, memory or connections. Its view of the activity log keeps those rows'
+ * headline (who, what, when, outcome) without their args or undo.
+ */
+export function auditForGeneral(e: AuditEntry): AuditEntry {
+  const noun = e.command.split(' ')[0] ?? ''
+  const hidden = GENERAL_NEVER.has(noun) || noun === 'secrets' || (noun === 'search' && e.command.split(' ')[1] === 'memory') || (!!e.channel && SECRET_ARG_CHANNELS.has(e.channel))
+  return hidden ? { ...e, args: null, undo: null } : e
 }
 export const AUDIT_KEEP_MS = 90 * 86400_000
 export const newAuditId = (): string => `au_${randomBytes(8).toString('hex')}`

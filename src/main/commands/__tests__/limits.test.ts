@@ -89,7 +89,7 @@ d('paging and bounded output (§8.1)', () => {
     const b = bound(big, AGENT_MAX_BYTES)
     expect(b.truncated).toBe(true)
     expect(Buffer.byteLength(JSON.stringify(b.result))).toBeLessThan(AGENT_MAX_BYTES)
-    expect(bound({ small: 1 }, AGENT_MAX_BYTES)).toEqual({ result: { small: 1 }, truncated: false })
+    expect(bound({ small: 1 }, AGENT_MAX_BYTES)).toEqual({ result: { small: 1 }, truncated: false, kept: null })
     // through dispatch
     f.handlers.set('tasks:list', () => big.map((x, k) => ({ ...x, id: `task_${k}`, companyId: CO_A })))
     const lr = await f.layer.call({ v: 1, command: ['task', 'list'], limit: 500 }, as(AGENT_A))

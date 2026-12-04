@@ -3,6 +3,8 @@
  * the request says); an id from another business, or one that does not resolve, answers `not_found` so existence never
  * leaks. Business commands with no business named run in the caller's own; lists are filtered to what the caller sees.
  */
+import fs from 'node:fs'
+import path from 'node:path'
 import { PERSONAL_COMPANY_ID } from '../../shared/company'
 import { HiveError } from '../../shared/errors'
 import type { Caller, CommandSpec } from '../../shared/commands/types'
@@ -39,24 +41,66 @@ export function kindOfId(id: string): EntityKind | null {
 }
 
 /**
- * Every entity id a request names: keys `id`, `…Id`, `…Ids` at the top level and one object level down. `idKinds`
- * (from the spec) names the kind of ids that carry no prefix, e.g. `{ id: 'history' }` for a conversation's UUID.
+ * Every entity id a request names: keys `id`, `…Id`, `…Ids` at any depth (objects and arrays of objects: a schedule's
+ * `input.target.workflowId`, a draft's `nodes[]`). A bare `id` counts at the top level and in a nested object; inside
+ * an array it is the row's own name (a workflow node's slug), not a reference. `idKinds` (from the spec) names the kind
+ * of top-level ids that carry no prefix, e.g. `{ id: 'history' }` for a conversation's UUID.
  */
 export function idsOf(req: unknown, idKinds?: Readonly<Record<string, string>>): { key: string; kind: EntityKind; id: string }[] {
   const out: { key: string; kind: EntityKind; id: string }[] = []
-  const visit = (o: unknown, depth: number): void => {
-    if (!o || typeof o !== 'object' || Array.isArray(o)) return
+  const visit = (o: unknown, depth: number, inArray: boolean): void => {
+    if (depth > 8 || !o || typeof o !== 'object') return
+    if (Array.isArray(o)) {
+      for (const x of o) if (x && typeof x === 'object') visit(x, depth + 1, true)
+      return
+    }
     for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
       const named = depth === 0 ? idKinds?.[k] : undefined
       if (named && KINDS.has(named)) {
         for (const x of Array.isArray(v) ? v : [v]) if (typeof x === 'string' && x) out.push({ key: k, kind: named as EntityKind, id: x })
-      } else if (ID_KEY(k)) {
+      } else if (ID_KEY(k) && !(k === 'id' && inArray)) {
         for (const x of Array.isArray(v) ? v : [v]) {
           if (typeof x !== 'string') continue
           const kind = kindOfId(x)
           if (kind) out.push({ key: k, kind, id: x })
         }
-      } else if (depth < 1 && v && typeof v === 'object') visit(v, depth + 1)
+      } else if (v && typeof v === 'object') visit(v, depth + 1, inArray)
+    }
+  }
+  visit(req, 0, false)
+  return out
+}
+
+/** Keys whose string value names a folder or a repository (a repo id, or an absolute path inside a repo). */
+const FOLDER_KEY = new Set(['cwd', 'repo', 'repoPath', 'folder', 'dir'])
+const TEMPLATE_RE = /^\{\{\s*inputs\.([A-Za-z0-9_-]+)\s*\}\}$/
+
+/**
+ * Every folder a request names, at any depth: `cwd`, `repo` (a draft's `worktree.repo`) and the like, a `repo`-typed
+ * input's default, and the values of an `inputs` map (a run or schedule target's inputs). Templates (`{{inputs.x}}`)
+ * name nothing by themselves: the input they point at is checked where it is given.
+ */
+export function foldersOf(req: unknown): string[] {
+  const out: string[] = []
+  const add = (v: unknown): void => {
+    if (typeof v !== 'string') return
+    const s = v.trim()
+    if (!s || TEMPLATE_RE.test(s)) return
+    if (s.startsWith('/') || kindOfId(s) === 'repo') out.push(s)
+  }
+  const visit = (o: unknown, depth: number): void => {
+    if (depth > 8 || !o || typeof o !== 'object') return
+    if (Array.isArray(o)) {
+      for (const x of o) visit(x, depth + 1)
+      return
+    }
+    const r = o as Record<string, unknown>
+    if (r.type === 'repo' && typeof r.name === 'string') add(r.default)
+    for (const [k, v] of Object.entries(r)) {
+      if (FOLDER_KEY.has(k)) add(v)
+      else if (k === 'inputs' && v && typeof v === 'object' && !Array.isArray(v)) {
+        for (const x of Object.values(v as Record<string, unknown>)) add(x)
+      } else if (v && typeof v === 'object') visit(v, depth + 1)
     }
   }
   visit(req, 0)
@@ -76,6 +120,11 @@ export interface ScopeHost {
   slackCompanies?(): Set<string>
   /** the business of a repo row (history list rows carry their repo) */
   companyOfRepo?(repoId: string): string | undefined
+  /**
+   * The business of a folder: the business of the repository it is in (the longest repo path wins, symlinks
+   * resolved), undefined when it is in no repository (a scratch folder belongs to nobody).
+   */
+  companyOfFolder?(folder: string): string | undefined
 }
 
 /** ScopeHost over hive.db (SQL only; tests use an in-memory db). */
@@ -138,6 +187,47 @@ export function dbScopeHost(db: DB): ScopeHost {
     },
     companyOfRepo(repoId) {
       return host.companyOf('repo', repoId)
+    },
+    companyOfFolder(folder) {
+      if (kindOfId(folder) === 'repo') return host.companyOf('repo', folder)
+      let repos: { id: string; path: string }[]
+      try {
+        repos = db.prepare('SELECT id, path FROM repos').all() as { id: string; path: string }[]
+      } catch {
+        return undefined
+      }
+      const forms = (p: string): string[] => {
+        const plain = path.resolve(p)
+        let real = plain
+        try {
+          real = fs.realpathSync(plain)
+        } catch {
+          // a folder that does not exist yet: its nearest existing parent's real path, plus the rest
+          let up = plain
+          const rest: string[] = []
+          while (up !== path.dirname(up)) {
+            rest.unshift(path.basename(up))
+            up = path.dirname(up)
+            try {
+              real = path.join(fs.realpathSync(up), ...rest)
+              break
+            } catch {
+              /* keep climbing */
+            }
+          }
+        }
+        return [...new Set([plain, real])]
+      }
+      const mine = forms(folder)
+      let best: { id: string; len: number } | null = null
+      for (const r of repos) {
+        if (!r.path) continue
+        for (const root of forms(r.path)) {
+          const hit = mine.some((m) => m === root || m.startsWith(root.endsWith(path.sep) ? root : root + path.sep))
+          if (hit && (!best || root.length > best.len)) best = { id: r.id, len: root.length }
+        }
+      }
+      return best ? host.companyOf('repo', best.id) : undefined
     },
     taskTree(root) {
       const tree = new Set<string>([root])
@@ -214,6 +304,14 @@ export function checkScope(spec: CommandSpec, caller: Caller, req: unknown, host
     const co = host.companyOf(x.kind, x.id)
     if (co === undefined) throw notFound()
     companies.add(co)
+  }
+  // folders resolve too: a cwd inside another business's repository is that business's (a folder in no repo is nobody's)
+  if (host.companyOfFolder) {
+    for (const f of foldersOf(req)) {
+      const co = host.companyOfFolder(f)
+      if (co !== undefined) companies.add(co)
+      else if (kindOfId(f) === 'repo') throw notFound()
+    }
   }
 
   if (caller.kind === 'general') {

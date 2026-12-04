@@ -20,10 +20,10 @@ import { checkScope, fillCompany, filterVisible, onlyOwnBusiness, ownerIdsOf, ty
 import { guardAgentArgs } from './guards'
 import { argsHash, Requests } from './requests'
 import { Audit, auditArgs, type AuditOutcome, type UndoSpec } from './audit'
-import { Approvals, clampTimeout, type ApprovalRow } from './approvals'
+import { Approvals, clampTimeout, FULL_CONTENT_KINDS, type ApprovalRow } from './approvals'
 import { Limits } from './limits'
 import { Tokens, type TokenInfo } from './tokens'
-import { AGENT_MAX_BYTES, bound, decodeCursor, FOUNDER_MAX_BYTES, limitOf, page } from './paging'
+import { AGENT_MAX_BYTES, bound, cursorAfterBound, decodeCursor, FOUNDER_MAX_BYTES, limitOf, page } from './paging'
 import { UNDO } from './undo'
 
 /** How a call arrived. `caller` = in-process clients that already know who calls (tests, MCP in main, Slack runs). */
@@ -68,6 +68,8 @@ export interface LayerDeps {
   /** by channel: the agent path, for callers other than the founder */
   agentRoutes?: Partial<Record<string, AgentRoute>>
   peerCheck?: PeerCheck | null
+  /** whether the socket peer check is on ('ok') or the addon is missing ('unavailable'); `status` reports it */
+  peerStatus?: () => 'ok' | 'unavailable'
   /** the business's display name for cards */
   companyName?(id: string): string | null
   redact?(s: string): string
@@ -187,6 +189,7 @@ export class CommandLayer {
     let spec = this.specOf(env.command)
     if (!spec) {
       const typed = Array.isArray(env.command) ? env.command : String(env.command)
+      this.safeAudit({ caller: who.caller, spec: null, channel: null, command: commandName.slice(0, 200) || 'unknown', req: env.args, outcome: 'error', errorCode: 'unknown_command', t0 })
       return fail('unknown_command', `Unknown command: ${commandName}`, meta, `Did you mean: ${closestPaths(typed).join(', ')}`)
     }
     meta.command = pathKey(spec.path)
@@ -283,12 +286,16 @@ export class CommandLayer {
     // 8. limits (agents starting agents)
     let approvalKind: ApprovalKind | null = spec.approval ?? (who.caller.kind !== 'founder' ? (spec.agentApproval ?? null) : null)
     let approvalSummary: string | null = null
+    // a slot held from the check until the handler has stamped what it started (parallel calls cannot all pass)
+    let slot: (() => void) | null = null
     if (spec.startsAgent && who.caller.kind !== 'founder') {
       try {
         const v = this.d.limits.check(decision.companyId, who.depth, decision.companyId ? (this.d.companyName?.(decision.companyId) ?? undefined) : undefined)
         if (v.kind === 'approval') {
           approvalKind = 'money'
           approvalSummary = v.summary
+        } else if (!approvalKind && decision.companyId) {
+          slot = this.d.limits.reserve(decision.companyId)
         }
       } catch (e) {
         const err = HiveError.from(e)
@@ -315,7 +322,8 @@ export class CommandLayer {
           companyId: decision.companyId,
           command: meta.command,
           args: req,
-          argsRedacted: this.redactJson(auditArgs(channel, req)),
+          // the card shows all of what will be posted, emailed or paid (§5), not a slice
+          argsRedacted: this.redactJson(auditArgs(channel, req), FULL_CONTENT_KINDS.has(approvalKind) ? 64 * 1024 : 4000),
           kind: approvalKind,
           summary: approvalSummary ?? this.summaryOf(who.caller, spec, req, decision.companyId),
           timeoutMs: clampTimeout(env.approvalTimeoutS),
@@ -334,8 +342,12 @@ export class CommandLayer {
     }
 
     // 10-14. execute, bound, record
-    const r = await this.execute({ spec, channel, req, who, decision, meta, requestId, env, t0 })
-    return finish(r.ok ? 'done' : 'failed', r)
+    try {
+      const r = await this.execute({ spec, channel, req, who, decision, meta, requestId, env, t0 })
+      return finish(r.ok ? 'done' : 'failed', r)
+    } finally {
+      slot?.()
+    }
   }
 
   /** §5: the founder approved: run the stored call once, under the original caller and request id. */
@@ -414,10 +426,17 @@ export class CommandLayer {
     // app-wide answers say nothing about other businesses to a business caller
     const own = callerCompany(who.caller)
     if (own && spec.scope === 'any') result = onlyOwnBusiness(result, own)
+    // §3.3: `status` says whether socket callers are checked against their process
+    if (meta.command === 'status' && this.d.peerStatus && result && typeof result === 'object' && !Array.isArray(result)) {
+      result = { ...(result as Record<string, unknown>), peerCheck: this.d.peerStatus() }
+    }
     const p = page(spec, meta.command, x.req, result, { limit: x.env.limit, cursor: x.env.cursor, more: native })
     const b = bound(p.result, who.caller.kind === 'founder' ? FOUNDER_MAX_BYTES : AGENT_MAX_BYTES)
-    meta.nextCursor = p.nextCursor
+    // rows cut for size are not skipped: the next cursor starts at the first one left out
+    const next = cursorAfterBound(p, b.kept, meta.command, x.req)
+    meta.nextCursor = next.nextCursor
     meta.truncated = b.truncated
+    if (next.hint) meta.hint = next.hint
     meta.auditId = this.safeAudit({
       caller: who.caller,
       spec,
@@ -512,14 +531,14 @@ export class CommandLayer {
     return `${who} wants to ${spec.summary.charAt(0).toLowerCase()}${spec.summary.slice(1)}${ids.length ? ` (${ids.join(', ')})` : ''}`
   }
 
-  private redactJson(v: unknown): string {
+  private redactJson(v: unknown, max = 4000): string {
     let s: string
     try {
       s = JSON.stringify(v ?? null)
     } catch {
       s = '[unserializable]'
     }
-    return (this.d.redact ?? ((x: string) => x))(s).slice(0, 4000)
+    return (this.d.redact ?? ((x: string) => x))(s).slice(0, max)
   }
 
   private async undoBefore(spec: CommandSpec | null, req: unknown): Promise<unknown> {
@@ -545,6 +564,8 @@ export class CommandLayer {
     caller: Caller
     spec: CommandSpec | null
     channel: string | null
+    /** the command as typed, when it names no spec */
+    command?: string
     req: unknown
     outcome: AuditOutcome
     t0: number
@@ -558,7 +579,7 @@ export class CommandLayer {
       return this.d.audit.record({
         caller: e.caller,
         companyId: e.companyId !== undefined ? e.companyId : this.companyGuess(e.req),
-        command: e.spec ? pathKey(e.spec.path) : (e.channel ?? 'unknown'),
+        command: e.spec ? pathKey(e.spec.path) : (e.command ?? e.channel ?? 'unknown'),
         channel: e.channel,
         args: e.req,
         requestId: e.requestId ?? null,

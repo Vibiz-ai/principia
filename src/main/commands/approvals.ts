@@ -38,6 +38,33 @@ export interface ApprovalRow {
 /** What callers and lists see: never the raw args. */
 export type ApprovalView = Omit<ApprovalRow, 'args' | 'tokenId'>
 
+/**
+ * Approvals whose card must show the whole of what goes out in the founder's name (a public post, a customer email,
+ * money): the founder approves the content itself, so it is never cut to a preview.
+ */
+export const FULL_CONTENT_KINDS: ReadonlySet<ApprovalKind> = new Set<ApprovalKind>(['public_post', 'customer_email', 'money'])
+export const CARD_PREVIEW_CHARS = 300
+
+/**
+ * The card's body (the Ask's detail, on the Mac and the phone). Full-content kinds: every field of the request, text
+ * fields as written (so a 3000-character post reads as the post); others: a short preview of the redacted args.
+ */
+export function cardDetail(a: Pick<ApprovalView, 'kind' | 'argsRedacted'>): string {
+  if (!FULL_CONTENT_KINDS.has(a.kind)) return a.argsRedacted.slice(0, CARD_PREVIEW_CHARS)
+  let v: unknown
+  try {
+    v = JSON.parse(a.argsRedacted)
+  } catch {
+    // cut by the size cap: say so rather than show a part as if it were the whole
+    return `${a.argsRedacted}\n\n[This request is too long to show here in full. Read it with: principia approval show]`
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return JSON.stringify(v, null, 2)
+  return Object.entries(v as Record<string, unknown>)
+    .filter(([, x]) => x !== undefined && x !== null)
+    .map(([k, x]) => (typeof x === 'string' ? `${k}: ${x}` : `${k}: ${JSON.stringify(x, null, 2)}`))
+    .join('\n')
+}
+
 export const APPROVAL_DEFAULT_MS = 30 * 60_000
 export const APPROVAL_MIN_MS = 60_000
 export const APPROVAL_MAX_MS = 24 * 3600_000

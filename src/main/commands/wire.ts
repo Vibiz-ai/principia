@@ -16,7 +16,7 @@ import { REQUEST_SCHEMAS } from '../ipcSchemas'
 import { log } from '../log'
 import { PHONE_CHANNELS } from '../remote/api'
 import type { Reaper } from '../engine/reaper'
-import { Approvals, type ApprovalView, type AskSink } from './approvals'
+import { Approvals, cardDetail, type ApprovalView, type AskSink } from './approvals'
 import { askRootFor } from './askRoot'
 import { makeAgentRoutes } from './agentRoutes'
 import { inAuthorCompany } from '../author/wire'
@@ -76,7 +76,7 @@ function askSink(h: Hive): AskSink {
         kind: 'command',
         channel: 'cli',
         title: a.summary.slice(0, 200),
-        detail: a.argsRedacted.slice(0, 300),
+        detail: cardDetail(a),
         toolName: null,
         toolInput: null,
         question: `principia ${a.command}`,
@@ -182,6 +182,7 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
     },
     redact,
     phoneChannels: new Set<string>([...PHONE_CHANNELS, 'sessions:create']),
+    peerStatus: () => peerStatus,
     log
   })
   setCommandLayer(layer)

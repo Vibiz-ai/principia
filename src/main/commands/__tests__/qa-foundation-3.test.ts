@@ -15,7 +15,7 @@ d('§4: ids two levels down and folders resolve to their business', () => {
   // live: agent in Acme `workflow schedule update <its schedule>` with input.target.workflowId = Beta's workflow got a
   // card; approved, Acme's schedule targeted Beta's workflow (main.log: "company guard (not enforced) ... That workflow
   // belongs to Beta QA"). `workflow schedule create` with the same target is not_found.
-  it.fails('`workflow schedule update` whose input.target names another business\'s workflow is not_found, no card', async () => {
+  it('`workflow schedule update` whose input.target names another business\'s workflow is not_found, no card', async () => {
     const f = makeFixture()
     row(f.db, 'schedules', { id: 'sch_acme1', name: 'Acme sched', company_id: CO_A })
     const input = { name: 'Acme sched', target: { kind: 'workflow', workflowId: 'wf_beta', inputs: {} }, when: { kind: 'cron', cron: '0 3 1 1 *', tz: 'UTC' }, enabled: false }
@@ -27,7 +27,7 @@ d('§4: ids two levels down and folders resolve to their business', () => {
   // live: agent in Acme `chat start --cwd <Beta's repo folder>` ran; the session (company Acme) was stamped with
   // Beta's repoId (main.log: "sessions: company guard (not enforced) ... That repository belongs to Beta QA").
   // `chat start --repo <Beta's repo id>` is not_found.
-  it.fails('`chat start` in a folder of another business\'s repository is refused before the handler runs', async () => {
+  it('`chat start` in a folder of another business\'s repository is refused before the handler runs', async () => {
     const f = makeFixture()
     row(f.db, 'repos', { id: 'repo_beta', name: 'b', path: '/tmp/qa-beta-repo', added_at: 'x' })
     row(f.db, 'company_repos', { repo_id: 'repo_beta', company_id: CO_B })
@@ -40,7 +40,7 @@ d('§4: ids two levels down and folders resolve to their business', () => {
 d('§8.1: a page cut by the size cap never loses rows', () => {
   // live: 122 tasks of ~6.6 KB each; an agent walking `task list` with its cursors got 35 + 35 + 22 = 92 distinct rows,
   // every page `truncated: true` but `nextCursor` jumped by the full 50.
-  it.fails('walking `task list` with nextCursor reaches every row even when pages are truncated to 256 KiB', async () => {
+  it('walking `task list` with nextCursor reaches every row even when pages are truncated to 256 KiB', async () => {
     const tasks = Array.from({ length: 122 }, (_, i) => ({ id: `task_big${String(i).padStart(3, '0')}`, companyId: CO_A, title: `bulk ${i}`, description: 'x'.repeat(6000) }))
     const f = makeFixture({ handlers: { 'tasks:list': () => tasks } })
     const seen = new Set<string>()
@@ -58,7 +58,7 @@ d('§8.1: a page cut by the size cap never loses rows', () => {
 
 d('§7: every call from a non-UI caller is audited', () => {
   // live: `unknown_command` calls from a session left no cmd_audit row (forbidden / not_found ones do)
-  it.fails('an unknown command from an agent writes an audit row with its caller', async () => {
+  it('an unknown command from an agent writes an audit row with its caller', async () => {
     const f = makeFixture()
     const r = await f.layer.call({ v: 1, command: ['task', 'lst'] }, as(AGENT_A))
     expect(code(r)).toBe('unknown_command')
