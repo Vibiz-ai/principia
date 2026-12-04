@@ -31,6 +31,13 @@ import { dbScopeHost } from './scope'
 import { socketPathFor, startCommandSocket, type CommandSocket } from './socket'
 import { Tokens } from './tokens'
 import { companyPath } from './schemaShape'
+import { z as zod } from 'zod'
+import { onEmit } from '../ipc'
+import { CLI_BIN_ENV, writeCliLauncher } from './cliBin'
+import type { CliHost } from './composite/cli'
+import { clone as gitClone, defaultGhExec, ghEnv } from '../onboarding/github'
+import { defaultCloneDir } from '../handlers/onboarding'
+import { PERSONAL_COMPANY_ID } from '../../shared/company'
 
 export interface CommandWiring {
   layer: CommandLayer
@@ -113,6 +120,81 @@ function askSink(h: Hive): AskSink {
   }
 }
 
+/** A channel's request as JSON Schema (agent-context, MCP), cached; null when zod cannot say. */
+const schemaCache = new Map<string, Record<string, unknown> | null>()
+function requestSchema(channel: string): Record<string, unknown> | null {
+  if (!schemaCache.has(channel)) {
+    let v: Record<string, unknown> | null = null
+    try {
+      const sch = (REQUEST_SCHEMAS as Record<string, z.ZodType>)[channel]
+      if (sch) v = zod.toJSONSchema(sch, { unrepresentable: 'any', io: 'input' }) as Record<string, unknown>
+      if (v) delete v.$schema
+    } catch {
+      v = null
+    }
+    schemaCache.set(channel, v)
+  }
+  return schemaCache.get(channel) ?? null
+}
+
+/** What the CLI phase's composites need, from the running app (CLI-FIRST.md §9-§11). */
+function cliHost(h: Hive): Omit<CliHost, 'appVersion'> {
+  return {
+    hq: {
+      overview: () => {
+        if (!h.hq) throw new HiveError('not_implemented', 'General is not available yet')
+        return h.hq.overview()
+      },
+      call: (tool, args, signal) => {
+        if (!h.hq) throw new HiveError('not_implemented', 'General is not available yet')
+        return h.hq.call(tool, args, signal)
+      }
+    },
+    session: (id) => h.store.getSession(id),
+    chat: (id) => {
+      const s = h.store.getSession(id)
+      if (!s || !h.chats) return null
+      const v = h.chats.snapshot(id, s)
+      return v.mode === 'chat' || v.available ? { turn: v.turn, items: v.items } : null
+    },
+    rootAgentOf: (id) => {
+      const a = h.live?.rootOfSession(id)
+      return a ? { id: a.id, status: a.status } : null
+    },
+    terminalText: (id, max) => {
+      if (!h.store.getSession(id)) return null
+      try {
+        const att = h.sessions.attach(id)
+        const t = att.scrollback
+        return h.vault.redact(t.length > max ? t.slice(-max) : t)
+      } catch {
+        return h.sessions.readLogTail(id, max)
+      }
+    },
+    terminalWrite: (id, data) => h.sessions.writeKeys(id, data),
+    openAsksOf: (id) => (h.live?.listOpenAsks() ?? []).filter((a) => a.sessionId === id).length,
+    clone: async (url, into) => {
+      const gh = /^[\w.-]+\/[\w.-]+$/.test(url.trim())
+      const job = gitClone(gh ? { fullName: url.trim() } : { url: url.trim() }, into ?? defaultCloneDir(), undefined, { redact: (t) => h.vault.redact(t), createParent: !into })
+      const r = await job.promise
+      return { path: r.path }
+    },
+    worktreeBaseSha: (id) => {
+      try {
+        return (h.db.prepare('SELECT base_sha AS b FROM worktrees WHERE id = ?').get(id) as { b: string | null } | undefined)?.b ?? null
+      } catch {
+        return null
+      }
+    },
+    exec: async (file, args, cwd, timeoutMs) => {
+      const r = await defaultGhExec(file, args, { env: ghEnv(), cwd, timeoutMs }).promise
+      if (r.spawnError) throw new HiveError('not_implemented', `${file} is not installed`)
+      return { code: r.code, stdout: r.stdout, stderr: h.vault.redact(r.stderr) }
+    },
+    onEvent: (fn) => onEmit((e, p) => fn(e, p))
+  }
+}
+
 export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
   const db = h.db
   const redact = (s: string): string => {
@@ -157,7 +239,7 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
     requests,
     audit,
     limits,
-    composites: makeComposites({ approvals, audit, requests, limits, appVersion: app.getVersion() }),
+    composites: makeComposites({ approvals, audit, requests, limits, appVersion: app.getVersion(), cli: cliHost(h), requestSchema }),
     agentRoutes: makeAgentRoutes({
       run: (owner, args, signal) => {
         if (!h.author) throw new HiveError('not_implemented', 'Workflow runs by agents are not available in this Principia')
@@ -173,6 +255,16 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
       inCompany: inAuthorCompany
     }),
     peerCheck: peerStatus === 'ok' && reaper ? makePeerCheck({ belongsTo: (o, p) => reaper.belongsTo(o, p), underAnyOwner: (p) => reaper.underAnyOwner(p) }, { log }) : null,
+    companyIdOf: (q) => {
+      try {
+        const all = h.company.listPassports({ includeArchived: false })
+        const lower = q.trim().toLowerCase()
+        const hits = all.filter((p) => p.id === q || p.name.toLowerCase() === lower || (lower === 'general' && p.id === PERSONAL_COMPANY_ID))
+        return hits.length === 1 ? hits[0]!.id : null
+      } catch {
+        return null
+      }
+    },
     companyName: (id) => {
       try {
         return h.company.listPassports({ includeArchived: true }).find((p) => p.id === id)?.name ?? null
@@ -192,13 +284,15 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
   const socketPath = socketPathFor(h.paths.userData)
   let sock: CommandSocket | null = null
   try {
-    sock = await startCommandSocket({ path: socketPath, peerCred, log, handle: (env, peerPid) => layer.call(env, { kind: 'socket', token: env.token ?? null, peerPid: peerStatus === 'ok' ? peerPid : undefined }) })
+    sock = await startCommandSocket({ path: socketPath, peerCred, log, handle: (env, peerPid, stream) => layer.call(env, { kind: 'socket', token: env.token ?? null, peerPid: peerStatus === 'ok' ? peerPid : undefined, stream }) })
   } catch (e) {
     log.error('commands: socket unavailable', { path: socketPath, e: String(e) })
   }
+  // §3.2: the `principia` launcher (this build's binary + CLI bundle), first on every session's PATH
+  const binDir = sock ? writeCliLauncher({ userData: h.paths.userData, execPath: process.execPath, cliScript: path.join(__dirname, 'principia-cli.js'), socketPath, log }) : null
   // §3.2: every session / step spawn gets its own token in the env; it dies with its owner
   if (reaper && typeof reaper.addTagger === 'function') {
-    reaper.addTagger((owner) => (sock && (owner.startsWith('s_') || owner.startsWith('st_')) ? tokens.envFor(owner, socketPath) : {}))
+    reaper.addTagger((owner) => (sock && (owner.startsWith('s_') || owner.startsWith('st_')) ? { ...tokens.envFor(owner, socketPath), ...(binDir ? { [CLI_BIN_ENV]: binDir } : {}) } : {}))
     reaper.onOwnerEnd((owner) => tokens.revokeOwner(owner))
   }
   const prune = setInterval(() => {

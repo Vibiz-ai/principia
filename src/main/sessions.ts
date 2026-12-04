@@ -1,4 +1,5 @@
 /** Interactive PTY sessions (CONTRACT §6). PTYs live in main; window close/reopen never touches them. */
+import { withCliOnPath } from './commands/cliBin'
 import { PERSONAL_COMPANY_ID } from '../shared/company'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -404,6 +405,8 @@ export class SessionManager {
       profile,
       hive: { ARTIFACTS_DIR: artifactsDir, HIVE_SESSION_ID: id, HIVE_USER_DATA: this.d.paths.userData, ...(this.d.reaper?.tag(id) ?? {}) }
     })
+    // CLI-FIRST.md §3.2: the `principia` command first on PATH (its token is already in the env, never in argv)
+    withCliOnPath(env)
     // WORKTREE.md §3: a session in a task worktree gets the same shims and hooksPath as the task's headless turns
     let guarded = false
     try {

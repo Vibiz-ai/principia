@@ -182,6 +182,11 @@ export interface ChatWorkspace {
 
 export interface CloudRuntime {
   readonly version: string
+  /**
+   * CLI-FIRST.md §10: the command schema ('1.<minor>', shared/commands/version.ts) this runtime speaks. The Mac compares
+   * it on link and in hosted calls (major differs: hosted commands refused; minor: a warning). Absent = before commands.
+   */
+  readonly schemaVersion?: string
   readonly sandbox: 'process' | 'docker' | 'microvm'
   start(): Promise<void>
   /** cancels running runs as 'canceled' with reason 'shutdown', closes gateways and the Forum db */

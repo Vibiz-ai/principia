@@ -133,6 +133,8 @@ export class Hive {
   /** CHAT-UI.md §12: a whole company from a name and a brief (set by the onboarding handlers). */
   createCompany: ((req: { name: string; brief: string; website: string | null }) => Promise<FromBriefResult>) | null = null
   worktrees: WorktreeManager | null = null
+  /** CHAT-UI.md §11: General's headlines and start/create (author/wire.ts); the command layer's business composites */
+  hq: import('./company/hq').Hq | null = null
   /** WORKTREE.md: a task's own worktree, branch and PR (company/taskWork.ts; null until wired) */
   taskWork: import('./company/taskWork').TaskWorkService | null = null
   notifyNode: NotifyNode | null = null

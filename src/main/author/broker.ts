@@ -132,7 +132,7 @@ export interface BrokerDeps {
     channelName(id: string): string
   }
   /** shared/hq.ts: the main chat's tools, for a chat of Personal that holds no task. Absent = the tools are unknown. */
-  hq?: { allowed(sessionId: Id): boolean; call(tool: HqTool, args: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> | Record<string, unknown> }
+  hq?: { allowed(sessionId: Id): boolean; call(tool: HqTool, args: Record<string, unknown>, signal: AbortSignal, sessionId: Id): Promise<Record<string, unknown>> | Record<string, unknown> }
   /**
    * shared/chatCompany.ts: `principia_propose_company` (interactive chat sessions only). Opens the confirmation card
    * and waits for the founder's decision. Absent = the tool is unknown.
@@ -239,7 +239,7 @@ export class AuthorBroker {
       const ac = new AbortController()
       this.calls.set(key, ac)
       Promise.resolve()
-        .then(() => this.d.hq!.call(tool, isObj(line.args) ? line.args : {}, ac.signal))
+        .then(() => this.d.hq!.call(tool, isObj(line.args) ? line.args : {}, ac.signal, owner.sessionId))
         .then((result) => {
           if (!ac.signal.aborted) answer({ ok: true, result })
         })

@@ -3,6 +3,7 @@
  * engine, run headless. CLOUD.md §4, §7, §9. The control plane creates it with `createCloudRuntime` and talks to it
  * only through the contract; the runtime talks back only through ControlPorts. No Electron imports.
  */
+import { COMMAND_SCHEMA_STRING } from '../../shared/commands/version'
 import { mkdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -49,6 +50,8 @@ interface Started {
 
 class Runtime implements CloudRuntime {
   readonly version = CLOUD_RUNTIME_VERSION
+  /** CLI-FIRST.md §10: the command schema this runtime was built with */
+  readonly schemaVersion = COMMAND_SCHEMA_STRING
   readonly sandbox = 'process' as const
   private s: Started | null = null
   private failed: string | null = null

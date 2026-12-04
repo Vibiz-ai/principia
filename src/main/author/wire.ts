@@ -35,6 +35,8 @@ import { connectionsReport } from '../company/connectionsReport'
 import { AuthorDrafts, type DraftOwner, type DraftRecord } from './drafts'
 import { WorktreeManager, gitRunner, runRepoPaths } from '../worktrees'
 import { NotifyNode } from '../notifyNode'
+import { commandLayer } from '../commands/hooks'
+import { callHqAlias } from '../commands/mcpAliases'
 import { ClaudeHistory, historyRoots } from '../history'
 
 /** out/main/mcp-hive.js next to the main bundle. */
@@ -268,6 +270,7 @@ export function wireAuthoring(h: Hive, opts: { mainDir: string; reaper: ProcessR
       return { turn: v?.turn ?? 'ended', items: v?.items ?? [] }
     }
   })
+  h.hq = hq
   h.author = new AuthorBroker({
     drafts,
     owner: (sessionId): DraftOwner | null => {
@@ -443,7 +446,12 @@ export function wireAuthoring(h: Hive, opts: { mainDir: string; reaper: ProcessR
         const s = h.store.getSession(sessionId)
         return !!s && !s.taskId && !s.companyAgentId && (s.companyId || PERSONAL_COMPANY_ID) === PERSONAL_COMPANY_ID
       },
-      call: (tool, args, signal) => hq.call(tool, args, signal)
+      // CLI-FIRST.md §10: the hq_* tools are registry commands now (one copy): General calls them through the command
+      // layer like `principia business headlines|ask|setup` and `chat result`; before the layer is up, as before
+      call: (tool, args, signal, sessionId) => {
+        const layer = commandLayer()
+        return layer ? callHqAlias(layer, sessionId, tool, args) : hq.call(tool, args, signal)
+      }
     },
     // connections_list: the caller's own company (session, else its run), never the line's
     connections: {

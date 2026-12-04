@@ -23,7 +23,12 @@ export function socketPathFor(userData: string, tmp = os.tmpdir()): string {
   return path.join(tmp, `principia-${h}`, 'principia.sock')
 }
 
-export type Handle = (env: CallEnvelope, peerPid: number | null | undefined) => Promise<CallResult>
+/** A connection's stream (watch): lines written before the call's own reply wait for it; onClose when the client goes. */
+export interface ConnStream {
+  write(line: unknown): void
+  onClose(fn: () => void): void
+}
+export type Handle = (env: CallEnvelope, peerPid: number | null | undefined, stream: ConnStream) => Promise<CallResult>
 
 export interface CommandSocket {
   path: string
@@ -68,6 +73,27 @@ export async function startCommandSocket(o: { path: string; handle: Handle; peer
     const reply = (r: unknown): void => {
       if (!sock.destroyed) sock.write(`${JSON.stringify(r)}\n`)
     }
+    // §9: a streaming call (watch) writes more lines after its reply; until the reply is out they wait
+    const closers: (() => void)[] = []
+    let replied = false
+    const held: unknown[] = []
+    const stream: ConnStream = {
+      write: (line) => {
+        if (sock.destroyed) return
+        if (!replied) held.push(line)
+        else reply(line)
+      },
+      onClose: (fn) => void closers.push(fn)
+    }
+    sock.on('close', () => {
+      for (const f of closers.splice(0)) {
+        try {
+          f()
+        } catch {
+          /* closing */
+        }
+      }
+    })
     sock.setEncoding('utf8')
     sock.on('data', (chunk: string) => {
       buf += chunk
@@ -90,7 +116,10 @@ export async function startCommandSocket(o: { path: string; handle: Handle; peer
             return
           }
           try {
-            reply(await o.handle(env, peerPid))
+            replied = false
+            reply(await o.handle(env, peerPid, stream))
+            replied = true
+            for (const l of held.splice(0)) reply(l)
           } catch (e) {
             reply({ ok: false, error: { code: 'internal', message: e instanceof Error ? e.message : String(e) }, meta: { command: '', requestId: null, caller: 'unknown', schema: COMMAND_SCHEMA_STRING } })
           }

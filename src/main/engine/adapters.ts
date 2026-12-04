@@ -37,7 +37,9 @@ export const artifactsHint = (artifactsDir: string, keyNames: string[] = []): st
   (keyNames.length
     ? `\nAPI keys from Hive › Keys are already set as environment variables: ${keyNames.join(', ')}. Use them as $NAME in commands and scripts; never print their values or look for them anywhere else.`
     : '') +
-  `\n${DIAGRAM_HINT}`
+  `\n${DIAGRAM_HINT}` +
+  // CLI-FIRST.md §10: one line; the skill and agent-context say the rest
+  '\nThe `principia` command is on your PATH: run `principia agent-context --json` to see what you can do in Principia here.'
 
 /** Appended to the headless claude system prompt when hivemem's ask_user is attached (LIVE.md §4.2). */
 export const ASK_USER_HINT =

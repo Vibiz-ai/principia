@@ -3,6 +3,7 @@
  * SPEC 7.3 + A3 (resume on retry), A4 (check loop body + gating), A5 (rooms), A7 (ARTIFACTS_DIR), A8 (headless).
  * AUTHORING.md §5 (stop-if), §6 (worktree per run + PO5 push guard), §7 (wait, notify).
  */
+import { withCliOnPath } from '../commands/cliBin'
 import { attachGateway, GATEWAY_TOOLS } from '../gateway/attach'
 import { attachForum } from '../forum/attach'
 import { principiaOps } from '../company/principiaOps'
@@ -1054,6 +1055,8 @@ export class Execution {
         Object.assign(env, forum.env)
         if (forum.binDir) env.PATH = `${forum.binDir}:${env.PATH ?? process.env.PATH ?? '/usr/bin:/bin'}`
       }
+      // CLI-FIRST.md §3.2: the `principia` command on PATH for every step (its token is in PRINCIPIA_TOKEN)
+      withCliOnPath(env)
       // older gemini memory file vs the merged live settings file: the live one carries hooks (and hivemem when verified)
       Object.assign(env, hookEnv)
       // A5: claude's MCP client must outlive an ask_user wait (per spawn, never global config)
