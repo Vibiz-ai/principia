@@ -5,6 +5,8 @@ import { Button, IconButton, Loading, Pill, Switch, Toolbar } from '../component
 import { Icon } from '../components/Icon'
 import { TaskPriority, TaskSourceBadge, TaskStatusIcon } from '../components/TaskBits'
 import { TaskCard } from '../components/board/TaskCard'
+import { cmd } from '../lib/cmd'
+import { boardCommands, copyMenu } from '../lib/copyCommands'
 import { TaskEditor } from '../components/board/TaskEditor'
 import { TaskInspector } from '../components/board/TaskInspector'
 import { QuickCreate, type QuickCreateHandle } from '../components/board/QuickCreate'
@@ -107,10 +109,11 @@ function Board({ fixedDepartmentId, embedded }: { fixedDepartmentId?: Id; embedd
     if (!r.action) return
     const a: DropAction = r.action
     try {
-      if (a.kind === 'assign') { const seat = agentById.get(a.agentId); await hive.tasks.assign({ id: t.id, agentId: a.agentId, ...(a.departmentId ? { departmentId: a.departmentId } : {}) }); toast(`${t.identifier} assigned to ${seat ? agentNameNow(seat).name : 'the agent'}`) }
-      else if (a.kind === 'unpark') { await hive.tasks.unpark({ id: t.id }); toast(`${t.title} is back in the queue`) }
-      else if (a.kind === 'done') { await hive.tasks.approve({ id: t.id }); toast(`${t.identifier} is done`) }
-      else await hive.tasks.update({ id: t.id, patch: { status: a.status } })
+      // CLI-FIRST.md §13.6: a drop is the command `principia task …` runs (assign, unpark, approve, update)
+      if (a.kind === 'assign') { const seat = agentById.get(a.agentId); await cmd('task assign', { id: t.id, agentId: a.agentId, ...(a.departmentId ? { departmentId: a.departmentId } : {}) }); toast(`${t.identifier} assigned to ${seat ? agentNameNow(seat).name : 'the agent'}`) }
+      else if (a.kind === 'unpark') { await cmd('task unpark', { id: t.id }); toast(`${t.title} is back in the queue`) }
+      else if (a.kind === 'done') { await cmd('task approve', { id: t.id }); toast(`${t.identifier} is done`) }
+      else await cmd('task update', { id: t.id, patch: { status: a.status } })
       reload()
     } catch (e) { toast(errorMessage(e), 'error') } // the card stays where it was: it renders from the store
   }
@@ -211,6 +214,7 @@ function Board({ fixedDepartmentId, embedded }: { fixedDepartmentId?: Id; embedd
       {/* design §5 row 10: the Autopilot switch lives in Automations › Autopilot only (and the company menu) */}
       <Button icon="plus" variant="primary" onClick={newTask}>{companies.length ? 'New task' : 'Create a company'}</Button>
       {company && <IconButton icon="more" label="Board options" title={linear.status?.connected ? linearLine(linear.status) : 'Board options'} onClick={() => void linearMenu()} />}
+      <IconButton icon="copy" label="Copy as Command" title="Copy as Command: the board as principia lines" onClick={() => void copyMenu(boardCommands(company?.id ?? null))} />
     </Toolbar>
     <LinearBanner status={linear.status} onReconnect={() => setLinearSheet(true)} />
     {filterBar}
@@ -325,6 +329,7 @@ function LegacyTasksView(): React.JSX.Element {
   return <div className="view company-view">
     <Toolbar title="Tasks" sub={<span className="company-toolbar-meta">{active} open</span>}>
       <Button icon="plus" variant="primary" onClick={() => companies.length ? setCreating(true) : openNewCompany()}>{companies.length ? 'New task' : 'Create a company'}</Button>
+      <IconButton icon="copy" label="Copy as Command" title="Copy as Command: the board as principia lines" onClick={() => void copyMenu(boardCommands(scope ?? null))} />
     </Toolbar>
     <div className="task-filterbar">
       <div className="company-tabs" role="group" aria-label="Task view">{(['active', 'all', 'review', 'completed'] as Filter[]).map((f) => <button key={f} className={filter === f ? 'is-active' : ''} onClick={() => setFilter(f)} aria-pressed={filter === f}>{f === 'active' ? 'Open' : f === 'all' ? 'All tasks' : f === 'review' ? 'In review' : 'Completed'}{f === 'review' && tasks.some((t) => t.status === 'in_review') && <span>{tasks.filter((t) => t.status === 'in_review').length}</span>}</button>)}</div>
@@ -386,8 +391,8 @@ function LegacyTaskInspector({ id, tasks, companies, onClose, onSaved }: { id: s
       <div className="task-detail-company"><Icon name="passport" size={12} />{companies.find((c) => c.id === task.companyId)?.name}</div>
       <h2>{task.title}</h2><p className="task-description selectable">{task.description ? <TextWithLinks text={task.description} /> : 'No description yet. Add the outcome and acceptance criteria in Edit task.'}</p>
       <div className="task-properties">
-        <label><span>Status</span><div><TaskStatusIcon status={task.status} /><select aria-label="Task status" disabled={busy || task.status === 'in_progress'} value={task.status} onChange={(e) => void mutate(() => hive.tasks.update({ id, patch: { status: e.target.value as TaskStatus } }))}>{TASK_STATUSES.filter((s) => s !== 'in_progress' || task.status === 'in_progress').map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select></div></label>
-        <label><span>Priority</span><div><TaskPriority priority={task.priority} /><select aria-label="Task priority" value={task.priority} disabled={busy || task.status === 'in_progress'} onChange={(e) => void mutate(() => hive.tasks.update({ id, patch: { priority: Number(e.target.value) as CompanyTaskInput['priority'] } }))}>{PRIORITIES.map((p, i) => <option key={p} value={i}>{p}</option>)}</select></div></label>
+        <label><span>Status</span><div><TaskStatusIcon status={task.status} /><select aria-label="Task status" disabled={busy || task.status === 'in_progress'} value={task.status} onChange={(e) => void mutate(() => cmd('task update', { id, patch: { status: e.target.value as TaskStatus } }))}>{TASK_STATUSES.filter((s) => s !== 'in_progress' || task.status === 'in_progress').map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select></div></label>
+        <label><span>Priority</span><div><TaskPriority priority={task.priority} /><select aria-label="Task priority" value={task.priority} disabled={busy || task.status === 'in_progress'} onChange={(e) => void mutate(() => cmd('task update', { id, patch: { priority: Number(e.target.value) as CompanyTaskInput['priority'] } }))}>{PRIORITIES.map((p, i) => <option key={p} value={i}>{p}</option>)}</select></div></label>
         <div><span>Project</span><span>{repos.find((r) => r.id === task.repoId)?.name ?? 'Not assigned'}</span></div>
         <div><span>Source</span>{task.sourceUrl ? <button className="task-source-link" onClick={() => void hive.app.openExternal({ url: task.sourceUrl! }).catch((e) => setError(errorMessage(e)))}><TaskSourceBadge source={task.source} /><Icon name="external" size={12} /></button> : <TaskSourceBadge source={task.source} />}</div>
         {task.externalId && <div><span>Source ID</span><span className="selectable">{task.externalId}</span></div>}
@@ -396,7 +401,7 @@ function LegacyTaskInspector({ id, tasks, companies, onClose, onSaved }: { id: s
       {!!task.dependencyIds.length && <section className="task-detail-section"><h3>Depends on</h3>{task.dependencyIds.map((dep) => { const d = tasks.find((t) => t.id === dep); return <div key={dep} className="task-dependency">{d && <TaskStatusIcon status={d.status} />}<span>{d?.identifier}</span><span>{d?.title ?? 'Task unavailable'}</span></div> })}</section>}
       <section className="task-agent-panel"><div className="task-agent-heading"><Icon name="agents" size={16} /><h3>Agent execution</h3>{task.status === 'in_progress' && <span className="task-live-dot" />}</div>
         <p>{task.status === 'in_progress' ? 'An agent is working on this task. Follow its run for output and approvals.' : task.status === 'in_review' ? 'The agent finished its run. Review the result, then mark the task Done.' : 'Start when you’re ready. The agent receives this task and its company Passport.'}</p>
-        {task.status !== 'in_progress' && <><select aria-label="Agent for task" value={profileId || task.assigneeProfileId || ''} disabled={busy} onChange={(e) => setProfileId(e.target.value)}><option value="">Default available agent</option>{activeProfiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><Button icon="play" variant="primary" disabled={busy || !!runDisabledReason} title={runDisabledReason} onClick={() => void mutate(() => hive.tasks.start({ id, profileId: profileId || task.assigneeProfileId || activeProfiles[0]?.id }))}>{busy ? 'Starting…' : task.runId ? 'Run again' : 'Run agent'}</Button>{runDisabledReason && <small>{runDisabledReason}</small>}</>}
+        {task.status !== 'in_progress' && <><select aria-label="Agent for task" value={profileId || task.assigneeProfileId || ''} disabled={busy} onChange={(e) => setProfileId(e.target.value)}><option value="">Default available agent</option>{activeProfiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><Button icon="play" variant="primary" disabled={busy || !!runDisabledReason} title={runDisabledReason} onClick={() => void mutate(() => cmd('task start', { id, profileId: profileId || task.assigneeProfileId || activeProfiles[0]?.id }))}>{busy ? 'Starting…' : task.runId ? 'Run again' : 'Run agent'}</Button>{runDisabledReason && <small>{runDisabledReason}</small>}</>}
         {task.runId && <Button icon="external" onClick={() => void navigate({ name: 'run', runId: task.runId! })}>Open agent run</Button>}
       </section>
       <section className="task-detail-section task-activity"><h3>Activity</h3>{detail.activity.map((a) => <div key={a.id} className="task-activity-item"><span className="task-activity-dot" /><div><p className="selectable"><TextWithLinks text={a.message} /></p><time dateTime={a.createdAt}>{relative(a.createdAt)}</time></div></div>)}

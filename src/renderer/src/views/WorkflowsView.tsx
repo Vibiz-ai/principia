@@ -9,6 +9,7 @@ import { useCoalesced } from '../lib/useThrottled'
 import { attempt, companyName, enterCompany, navigate, openRunInputs, providerLabel, toast, type ViewState } from '../state/store'
 import { CompanyChip, pickCompany, useScope } from '../components/CompanyChip'
 import { companyLabel, companyOf } from '../lib/companyModel'
+import { copyChosen, copyMenu, copySubmenu, workflowCommands } from '../lib/copyCommands'
 import { inScope } from '../lib/scope'
 import { isNothingToDo, originLine } from '../lib/authoring'
 
@@ -91,6 +92,8 @@ export function WorkflowsView(): React.JSX.Element {
     load()
   }
   const menu = async (w: Workflow): Promise<void> => {
+    // CLI-FIRST.md §13.6: the same workflow from a paired terminal
+    const cmds = workflowCommands(companyOf(w), w)
     const id = await nativeMenu([
       { id: 'run', label: 'Run…' },
       { id: 'edit', label: 'Edit' },
@@ -101,8 +104,11 @@ export function WorkflowsView(): React.JSX.Element {
       { id: 'schedule', label: 'Schedule…' },
       { id: 'export', label: 'Export…' },
       { type: 'separator' },
+      copySubmenu(cmds),
+      { type: 'separator' },
       { id: 'delete', label: 'Delete' }
     ])
+    if (copyChosen(cmds, id)) return
     if (id === 'run') openRunInputs(w.id)
     if (id === 'edit') edit(w.id)
     if (id === 'dup') void duplicateTo(w, companyOf(w))
@@ -159,6 +165,7 @@ export function WorkflowsView(): React.JSX.Element {
         <Button variant="primary" icon="plus" onClick={() => void create(false)} kbd="⌘⇧N">
           New Workflow
         </Button>
+        <IconButton icon="copy" label="Copy as Command" title="Copy as Command: workflows as principia lines" onClick={() => void copyMenu(workflowCommands(scope ?? companies[0]?.id ?? 'co_personal'))} />
       </Toolbar>
       {error && !workflows ? (
         <ErrorState error={error} onRetry={load} />

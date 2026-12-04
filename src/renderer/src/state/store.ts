@@ -1139,6 +1139,7 @@ export async function deleteSession(id: Id): Promise<void> {
 
 export async function sessionContextMenu(s: Session): Promise<void> {
   const running = s.status === 'running'
+  const shell = s.adapter === 'shell'
   const id = await nativeMenu([
     { id: 'open', label: 'Open' },
     { id: 'grid', label: 'Add to Grid', enabled: !state.grid.includes(s.id) },
@@ -1155,13 +1156,14 @@ export async function sessionContextMenu(s: Session): Promise<void> {
       label: 'Copy as Command',
       submenu: [
         { id: 'cmd:result', label: 'How it is doing (chat result)' },
-        { id: 'cmd:send', label: 'Send it a message (chat send)', enabled: running },
+        // a shell terminal takes typed text (terminal send), not a chat message: chat send answers "not running" there
+        shell ? { id: 'cmd:send', label: 'Type into it (terminal send)', enabled: running } : { id: 'cmd:send', label: 'Send it a message (chat send)', enabled: running },
         { id: 'cmd:stop', label: 'Stop it (chat stop)', enabled: running }
       ]
     }
   ])
   if (id === 'cmd:result') void copyCommand('chat result', { id: s.id })
-  if (id === 'cmd:send') void copyCommand('chat send', { id: s.id, text: 'Your message' })
+  if (id === 'cmd:send') void (shell ? copyCommand('terminal send', { id: s.id, text: 'Your command', enter: true }) : copyCommand('chat send', { id: s.id, text: 'Your message' }))
   if (id === 'cmd:stop') void copyCommand('chat stop', { id: s.id })
   if (id === 'open') focusSession(s.id)
   if (id === 'grid') focusSession(s.id, { add: true })

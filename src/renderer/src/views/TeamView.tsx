@@ -6,8 +6,9 @@
  * this task, Resume, See what's needed). All companies mode groups by company; every card opens in its own company.
  */
 import { useMemo } from 'react'
-import type { CompanyAgent, CompanyPassport } from '@shared/company'
-import { Button, EmptyState, Toolbar } from '../components/ui'
+import { PERSONAL_COMPANY_ID, type CompanyAgent, type CompanyPassport } from '@shared/company'
+import { Button, EmptyState, IconButton, Toolbar } from '../components/ui'
+import { agentCommands, copyMenu } from '../lib/copyCommands'
 import { Icon } from '../components/Icon'
 import { useScope } from '../components/CompanyChip'
 import { AgentAction, StatusLine, useAgentStatus } from '../components/desk/Desk'
@@ -32,7 +33,9 @@ export function TeamView(): React.JSX.Element {
   if (!on)
     return (
       <div className="view">
-        <Toolbar title="Agents" />
+        <Toolbar title="Agents">
+          <IconButton icon="copy" label="Copy as Command" title="Copy as Command: the agents as principia lines" onClick={() => void copyMenu(agentCommands(scope ?? PERSONAL_COMPANY_ID))} />
+        </Toolbar>
         <EmptyState icon="agents" text="Your team lives in departments: a Marketing writer, a Support responder, a Builder for your code. Turn on companies and departments to hire them.">
           <Button variant="primary" onClick={() => void updateSettings({ experimental: { companies: true, departments: true } })}>
             Turn on departments
@@ -60,6 +63,7 @@ export function TeamView(): React.JSX.Element {
             <Button icon="plus" onClick={() => void addDepartmentMenu(company.id)} title="Add a department with its agents">
               Hire
             </Button>
+            <IconButton icon="copy" label="Copy as Command" title="Copy as Command: the agents as principia lines" onClick={() => void copyMenu(agentCommands(company.id))} />
           </>
         )}
       </Toolbar>
@@ -169,6 +173,11 @@ export function AgentCard({ agent }: { agent: CompanyAgent }): React.JSX.Element
       tabIndex={0}
       aria-label={`${who.name}, ${who.role}: ${status.text}`}
       onClick={() => openAgentSeat(agent)}
+      // CLI-FIRST.md §13.6: right-click = this agent's actions as `principia agent …` lines
+      onContextMenu={(e) => {
+        e.preventDefault()
+        void copyMenu(agentCommands(agent.companyId, { id: agent.id, paused: !!agent.pausedAt }))
+      }}
       onKeyDown={(e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openAgentSeat(agent))}
     >
       <div className="team5-card__top">

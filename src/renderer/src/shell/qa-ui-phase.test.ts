@@ -55,7 +55,8 @@ describe('§13.6 acceptance 4: Copy as Command does the same thing', () => {
   // live: right-click a running shell terminal in Chats › Copy as Command › "Send it a message (chat send)" is enabled;
   // `principia chat send s_… 'Your message'` from the paired terminal answers "This chat is not running. Restart it to
   // continue. (conflict)" while the terminal runs. The terminal's command is `terminal send <id> <text> --enter`.
-  it.fails('the session menu offers chat send only where chat send works (not a shell terminal)', () => {
+  // fixed: a shell terminal's row is `terminal send <id> <text> --enter`
+  it('the session menu offers chat send only where chat send works (not a shell terminal)', () => {
     const src = read('state/store.ts')
     const at = src.indexOf("{ id: 'cmd:send'")
     expect(at).toBeGreaterThan(0)

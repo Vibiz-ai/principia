@@ -6,7 +6,8 @@
  */
 import { useEffect, useState, type ReactElement } from 'react'
 import type { CloudAdapter, CloudFix, ProviderCredentialKind } from '@shared/cloud'
-import { Loading, Toolbar } from '../components/ui'
+import { IconButton, Loading, Toolbar } from '../components/ui'
+import { cloudCommands, copyMenu } from '../lib/copyCommands'
 import { AccountsCard, startLogin } from '../components/cloud/Accounts'
 import { CompaniesCard, MoveSheet } from '../components/cloud/Companies'
 import { NotConnected } from '../components/cloud/Connect'
@@ -32,14 +33,14 @@ export function CloudView(): ReactElement {
   if (!state)
     return (
       <div className="view cl-view">
-        <Toolbar title="Cloud" />
+        <Toolbar title="Cloud"><IconButton icon="copy" label="Copy as Command" title="Copy as Command: the cloud as principia lines" onClick={() => void copyMenu(cloudCommands())} /></Toolbar>
         <Loading />
       </div>
     )
   if (!state.linked)
     return (
       <div className="view cl-view">
-        <Toolbar title="Cloud" />
+        <Toolbar title="Cloud"><IconButton icon="copy" label="Copy as Command" title="Copy as Command: the cloud as principia lines" onClick={() => void copyMenu(cloudCommands())} /></Toolbar>
         <div className="cl-scroll">
           {machine && machine.phase !== 'ready' ? (
             <div className="cl-connect">

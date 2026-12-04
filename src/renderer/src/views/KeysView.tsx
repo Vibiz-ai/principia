@@ -5,6 +5,7 @@ import { usedByLine } from '../lib/serviceActions'
 import type { EnvImportEntry, Id, SecretMeta } from '@shared/types'
 import { SECRET_PRESETS } from '@shared/types'
 import { Icon } from '../components/Icon'
+import { copyChosen, copyMenu, copySubmenu, keysCommands } from '../lib/copyCommands'
 import { Button, EmptyState, ErrorState, Field, IconButton, Loading, Pill, RelativeTime, Segmented, Sheet, Toolbar } from '../components/ui'
 import { CompanyChip, useScope } from '../components/CompanyChip'
 import { confirmNative, errorCode, errorMessage, hive, nativeMenu, useHiveEvent } from '../lib/hive'
@@ -101,6 +102,8 @@ export function KeysView(): React.JSX.Element {
   }
   const menu = async (s: SecretMeta): Promise<void> => {
     const from = space(s)
+    // CLI-FIRST.md §13.6: this key from a paired terminal (names only; `keys set` reads the value from stdin)
+    const cmds = keysCommands(from, s.name)
     const id = await nativeMenu([
       // the Linear sync key is write-only (LINEAR.md §6)
       ...(isWriteOnlyKey(s.name, s.companyId) ? [] : [{ id: 'reveal', label: revealed?.id === keyId(s) ? 'Hide' : 'Reveal for 10 s' }, { id: 'copy', label: 'Copy Value' }]),
@@ -114,8 +117,11 @@ export function KeysView(): React.JSX.Element {
           ]
         : []),
       { type: 'separator' },
+      copySubmenu(cmds),
+      { type: 'separator' },
       { id: 'delete', label: 'Delete' }
     ])
+    if (copyChosen(cmds, id)) return
     if (id === 'reveal') void reveal(s)
     if (id === 'copy') void copy(s)
     if (id === 'copyName') void attempt(() => hive.clipboard.writeText({ text: s.name })).then(() => toast('Name copied'))
@@ -260,6 +266,7 @@ export function KeysView(): React.JSX.Element {
         <Button variant="primary" icon="plus" onClick={() => setAdding({ space: home })} title={multi && !home ? 'A Shared key: every company’s agents get it. To add one for a single company, use + in its section.' : undefined}>
           {multi && !home ? 'Add Shared Key' : 'Add Key'}
         </Button>
+        <IconButton icon="copy" label="Copy as Command" title="Copy as Command: keys as principia lines" onClick={() => void copyMenu(keysCommands(home))} />
       </Toolbar>
       <div className="keys-note">
         <Icon name="lock" size={14} /> Encrypted with your macOS Keychain. Keys stay on this Mac unless you switch a Shared key to the cloud. Agents get them as environment variables{multi ? ': Shared keys plus their own company’s. A connection you let another company use (“Also use in…”) reaches its agents only through that service’s tools, never as a key in their environment.' : '.'}

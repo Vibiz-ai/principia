@@ -7,7 +7,8 @@
  */
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { CloudDevice } from '@shared/cloud'
-import { Button, Popover, Switch } from '../ui'
+import { Button, IconButton, Popover, Switch } from '../ui'
+import { cloudCommands, copyMenu } from '../../lib/copyCommands'
 import { statusLine, usageLine } from '../../lib/cloud'
 import { confirmNative, errorMessage, hive } from '../../lib/hive'
 import { toast } from '../../state/store'
@@ -55,6 +56,7 @@ export function CloudHeader(): ReactElement {
         </button>
         <span className="cl-pause">Pause cloud</span>
         <Switch checked={paused} onChange={(v) => void pause(v)} label="Pause cloud" disabled={!summary} />
+        <IconButton icon="copy" label="Copy as Command" title="Copy as Command: the cloud as principia lines" onClick={() => void copyMenu(cloudCommands())} />
       </div>
       {menu && <WorkspaceMenu anchor={menu} onClose={() => setMenu(null)} />}
     </header>

@@ -1325,18 +1325,36 @@ What the window is now:
   `dispatch()` as founder/ui. Renderer `lib/cmd.ts`: `cmd()`, `cmdPage()`, a request id on every write (a retried
   click replays the first outcome; checked in the built app), `commandLine()` and `copyCommand()`.
   `formatCommand()` (src/shared/commands/argv.ts) is parseArgv backwards; a test round-trips every registry command.
-- **Copy as Command** is in the chat menu (chat result / send / stop), the project menu (chat start, terminal create,
-  worktree create, worktree list), the task details header (task show) and every Activity row (the recorded call).
+- **Copy as Command** is on every noun page (lines in `lib/copyLines.ts`, menus in `lib/copyCommands.ts`): the chat
+  menu (chat result / send, or `terminal send` for a shell terminal / stop), the project menu (chat start, terminal
+  create, worktree create, worktree list), Tasks (toolbar: task list / create; a task's details: task show / update /
+  assign / start / comment), Agents (toolbar: agent list; right-click an agent: agent pause or resume / open),
+  Workflows (toolbar: workflow list / runs; a workflow's ⋯ menu: workflow show / run), Memory (memory overview /
+  facts), Keys (toolbar: keys list / set / connection list; a key's menu: the same for that key; `keys set` never
+  carries the value, the CLI reads it from stdin), Cloud (cloud state / machine show / machine wake) and every Activity
+  row (the recorded call). `copy-commands.test.ts` parses every line back and runs it from founder/cli and from
+  founder/ui through the layer: the same channel gets the same request (a founder-only write from the terminal waits on
+  a Mac card, which now has an Ask: below).
+- **The board's actions are commands.** Tasks' drops (assign, unpark, approve, move) and the task details' status,
+  priority, repository, agent and Start run through `cmd('task …')`, the same lines Copy as Command gives.
+- **The founder's terminal gets its cards.** A founder-only write or an irreversible `--yes` from a paired terminal
+  (`activity undo`, `app settings set`, `business create`, `keys set`, …) waits for a Mac card. The card's Ask hangs on
+  one "Terminal" root made for founder/cli (`askRoot.ts` AskRootCaller), so it is in Needs you, ⌘J, the status bar
+  and on the phone, and Approve runs the waiting command.
 
 Where it differs from §13.6, and why:
 
-1. **The per-channel facade stays for the existing views.** Since the foundation phase every
-   `window.hive.<domain>.<method>` call already ends in `CommandLayer.ui` as founder/ui (§1 rule 2), so the window
-   already calls through the registry and its writes are audited. Moving ~130 view files to `cmd()` would change what
-   they get back: `cmd()` goes through the full pipeline, which pages lists (default 50 rows), while the views expect
-   whole lists. So acceptance 2 is enforced as: every facade call in `src/renderer/src` is a registry command or a
-   `UI_ONLY` channel (`shell/nouns.render.test.ts` scans the source), and the new noun pages (Projects, Activity) use
-   `cmd()` only. Moving the remaining views to `cmd()` (with `--limit` set where they need whole lists) is left.
+1. **The per-channel facade stays for the remaining views, and takes the founder's steps of the pipeline.** Every
+   `window.hive.<domain>.<method>` call ends in `CommandLayer.ui` as founder/ui (§1 rule 2). For a write it now takes
+   the same steps `call()` takes for the founder: the scope decision (the founder's is the business the request
+   names, which goes on the audit row), a request id (recorded in Requests, so `request show <id>` answers for a
+   window write as for a CLI one, and on the audit row), the audit row with its undo. What it does not do is page:
+   `cmd()` pages lists (default 50 rows), while the views expect whole lists. So acceptance 2 is enforced as: every
+   facade call in `src/renderer/src` is a registry command or a `UI_ONLY` channel (`shell/nouns.render.test.ts`), the
+   noun pages built in this phase (Projects, Activity) and the board's actions use `cmd()`. Moving the remaining views'
+   calls to `cmd()` (with `--limit` set where they need whole lists) is left. Tests: `cmd-door.test.ts` (cmd:run
+   always runs as founder/ui whatever the request says, `unreachable` without a layer, replayed request ids, the
+   audit rule on both doors, the facade's request ids).
 2. **The window's reads are not audited on either door** (`safeAudit` skips founder/ui reads), so Activity shows
    changes, not page loads. Company switches (`app settings set activeCompanyId`) are writes and do show.
 3. **Sidebar sections inside a door** (Chats › Forum, Slack threads; Agents › live view; Projects › diffs, PRs) are
@@ -1350,7 +1368,7 @@ Where it differs from §13.6, and why:
    a retried request id replayed; every door, More › Activity (and Runs), Settings, General's chat and Search opened;
    Activity listed the window's writes as founder/ui; `task show`, `worktree list` and `activity list` run from the
    paired terminal did the same reads. A `business create` from the paired terminal waits for a Mac card, by design
-   (§12.4).
+   (§12.4); that card is in Needs you and can be approved (it had no Ask before this fix).
 
 ---
 
