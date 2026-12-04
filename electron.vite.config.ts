@@ -31,7 +31,9 @@ export default defineConfig({
           // open-passport docs/connect.md: the Open Passport stdio MCP server other apps run on the live vault
           'mcp-passport': resolve(__dirname, 'src/main/memory/passportMcpMain.ts'),
           // BROWSER.md §3: the principia-browser stdio MCP bridge agents run (company browser tools)
-          'mcp-browser': resolve(__dirname, 'src/main/browser/mcp/main.ts')
+          'mcp-browser': resolve(__dirname, 'src/main/browser/mcp/main.ts'),
+          // CLI-FIRST.md §13.2: the `principia` CLI and `principia mcp` (the generated MCP server), one bundle
+          'principia-cli': resolve(__dirname, 'src/cli/main.ts')
         },
         // native modules stay external and are asar-unpacked by electron-builder
         external: ['better-sqlite3', 'node-pty']

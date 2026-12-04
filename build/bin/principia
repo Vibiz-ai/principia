@@ -1,0 +1,15 @@
+#!/bin/sh
+# principia: Principia's command line (docs/CLI-FIRST.md). Shipped at Principia.app/Contents/Resources/bin/principia;
+# runs the app's own CLI bundle with the app's binary as node. Inside a Principia session the env carries the token and
+# socket; a symlink to this file (e.g. in /usr/local/bin) works too.
+SELF="$0"
+while [ -h "$SELF" ]; do
+  LINK=$(readlink "$SELF")
+  case "$LINK" in
+    /*) SELF="$LINK" ;;
+    *) SELF="$(dirname "$SELF")/$LINK" ;;
+  esac
+done
+RES="$(cd "$(dirname "$SELF")/.." && pwd)"
+CONTENTS="$(cd "$RES/.." && pwd)"
+ELECTRON_RUN_AS_NODE=1 exec "$CONTENTS/MacOS/Principia" "$RES/app.asar/out/main/principia-cli.js" "$@"

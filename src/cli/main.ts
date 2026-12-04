@@ -1,0 +1,64 @@
+/**
+ * The `principia` CLI entry (CLI-FIRST.md §13.2), bundled as out/main/principia-cli.js and run as
+ * `ELECTRON_RUN_AS_NODE=1 <Principia binary> principia-cli.js <args>` by the launcher on every session's PATH
+ * (`<userData>/run/bin/principia`) and by Contents/Resources/bin/principia in the app. Opens no database and holds no
+ * state: everything is a call over the local socket, where identity and every rule live.
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { serveStdio } from '../main/memory/server/jsonrpc'
+import { callOnce, callStream } from './client'
+import { loadTools, mcpHandlers } from './mcp'
+import { run } from './run'
+
+function founderToken(env: NodeJS.ProcessEnv): string | null {
+  // §12.4 pairing writes it; the business phase builds `principia login`. Read only, never inside a session.
+  const userData = env.HIVE_USER_DATA?.trim() || path.join(os.homedir(), 'Library', 'Application Support', 'Hive')
+  try {
+    const t = fs.readFileSync(path.join(userData, 'cli', 'founder.token'), 'utf8').trim()
+    return t || null
+  } catch {
+    return null
+  }
+}
+
+async function main(): Promise<void> {
+  const env = process.env
+  const code = await run(process.argv.slice(2), {
+    env,
+    out: (s) => process.stdout.write(`${s}\n`),
+    err: (s) => process.stderr.write(`${s}\n`),
+    call: (socket, e, ms) => callOnce(socket, e, ms),
+    stream: (socket, e, onReply, onLine) => {
+      const s = callStream(socket, e, onReply, onLine)
+      process.once('SIGINT', () => s.close())
+      process.once('SIGTERM', () => s.close())
+      return s.done
+    },
+    founderToken: () => founderToken(env),
+    mcp: async (socket, token) => {
+      // stdout is JSON-RPC only from here
+      console.log = console.info = console.debug = (...a: unknown[]) => process.stderr.write(a.map(String).join(' ') + '\n')
+      const call = (e: Parameters<typeof callOnce>[1], ms: number) => callOnce(socket, e, ms)
+      let loaded: Awaited<ReturnType<typeof loadTools>>
+      try {
+        loaded = await loadTools(call, token)
+      } catch (e) {
+        process.stderr.write(`principia mcp: ${e instanceof Error ? e.message : String(e)}\n`)
+        loaded = { tools: [], byName: new Map(), caller: 'unknown' }
+      }
+      await new Promise<void>((resolve) => {
+        serveStdio(mcpHandlers(call, token, loaded), { stdin: process.stdin, stdout: process.stdout, onClose: resolve })
+        process.on('SIGTERM', resolve)
+      })
+      return 0
+    }
+  })
+  process.exitCode = code
+}
+
+main().catch((e: unknown) => {
+  process.stderr.write(`principia: ${e instanceof Error ? e.message : String(e)}\n`)
+  process.exitCode = 1
+})

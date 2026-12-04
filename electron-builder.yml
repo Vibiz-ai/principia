@@ -23,6 +23,9 @@ extraResources:
   # CLI-FIRST.md §3.3: the command socket's peer check (N-API addon, npm run build:peercred)
   - from: native/peercred/build/Release/peercred.node
     to: native/peercred.node
+  # CLI-FIRST.md §13.2: the `principia` command (runs out/main/principia-cli.js with the app's binary as node)
+  - from: build/bin
+    to: bin
 mac:
   # docs/RELEASING.md: dmg for people downloading from the site, zip for the updater (electron-updater installs
   # from the zip). Apple Silicon only. Stable names, so
