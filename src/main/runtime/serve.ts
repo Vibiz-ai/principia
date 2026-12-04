@@ -9,6 +9,7 @@
  * folder, so a test instance (HIVE_USER_DATA) never replaces the founder's own service.
  */
 import { createHash } from 'node:crypto'
+import fs from 'node:fs'
 import path from 'node:path'
 
 export const HEADLESS_FLAG = '--headless'
@@ -95,4 +96,24 @@ export function parseLaunchctlPrint(text: string): { state: string | null; pid: 
   const one = (re: RegExp): string | null => re.exec(text)?.[1]?.trim() ?? null
   const pid = one(/^\s*pid = (\d+)/m)
   return { state: one(/^\s*state = (.+)$/m), pid: pid ? Number(pid) : null, lastExit: one(/^\s*last exit code = (.+)$/m) }
+}
+
+/** logs/serve.log: the headless app's stdout/stderr (serve --detach and the LaunchAgent both append to it). */
+export const serveLogPath = (userData: string): string => path.join(userData, 'logs', 'serve.log')
+export const SERVE_LOG_MAX = 5 * 1024 * 1024
+
+/**
+ * Bounds serve.log: over `max` bytes its content moves to serve.log.1 (replacing the older one) and the file is
+ * emptied in place. In place, not renamed: the running app (or launchd) holds it open in append mode, so its next
+ * write lands at the start of the emptied file instead of in the moved copy. Returns whether it was cut.
+ */
+export function capServeLog(file: string, max = SERVE_LOG_MAX): boolean {
+  try {
+    if (fs.statSync(file).size <= max) return false
+    fs.copyFileSync(file, `${file}.1`)
+    fs.truncateSync(file, 0)
+    return true
+  } catch {
+    return false
+  }
 }

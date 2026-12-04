@@ -6,6 +6,7 @@ import type { Hive } from '../hive'
 import { handle, onSend } from '../ipc'
 import { readTranscript } from '../history/transcript'
 import { requireCompany } from './companyScope'
+import { supersedeWake } from '../runtime/wake'
 
 export function registerSessionHandlers(h: Hive): void {
   handle('sessions:list', (req) => {
@@ -37,6 +38,8 @@ export function registerSessionHandlers(h: Hive): void {
   handle('sessions:rename', ({ id, title }) => h.sessions.rename(id, title))
   handle('sessions:restart', ({ id }) => {
     const s = h.sessions.restart(id)
+    // §13.3: restarted by hand while the wake queue waited to bring it back; the queue must not do it again
+    h.safe(() => supersedeWake(h.db, id, s.id), 0)
     h.statusChanged()
     return s
   })
@@ -50,6 +53,7 @@ export function registerSessionHandlers(h: Hive): void {
       try { transcript = readTranscript(history, (t) => h.vault.redact(t)).entries.map((e) => `${e.role}: ${e.text}`).join('\n\n') } catch { /* terminal output remains available */ }
     }
     const s = h.sessions.handoff(id, adapter, transcript)
+    h.safe(() => supersedeWake(h.db, id, s.id), 0)
     h.statusChanged()
     return s
   })

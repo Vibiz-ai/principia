@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { HiveError } from '../../shared/errors'
+import { DDL_CMD_REQUESTS } from './schema'
 
 /** The databases a backup holds. passport-index.db is left out on purpose: it is an index rebuilt from the vault. */
 export const BACKED_UP_DBS = ['hive.db', 'memory.db'] as const
@@ -59,6 +60,8 @@ export interface RestoreResult {
   /** the pre-restore backup holding what was there before */
   previous: string | null
   error?: string
+  /** finished request records (§6) carried from the replaced hive.db into the restored one */
+  requestsCarried?: number
 }
 
 export const backupsDir = (userData: string): string => path.join(userData, 'backups')
@@ -278,6 +281,54 @@ export function cancelRestore(userData: string): boolean {
 }
 export const lastRestore = (userData: string): RestoreResult | null => readJson<RestoreResult>(resultPath(userData))
 
+/** A finished request record (§6 idempotency): the restore keeps these, so a retry replays instead of running again. */
+type RequestRecord = Record<string, unknown>
+const FINISHED = "('done','failed','denied','expired')"
+
+/** The finished cmd_requests rows of a hive.db (none when it has no such table or cannot be read). */
+export function readRequestRecords(file: string): RequestRecord[] {
+  if (!fs.existsSync(file)) return []
+  let db: Database.Database | null = null
+  try {
+    db = new Database(file, { readonly: true, fileMustExist: true })
+    const has = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cmd_requests'").get()
+    if (!has) return []
+    return db.prepare(`SELECT * FROM cmd_requests WHERE status IN ${FINISHED}`).all() as RequestRecord[]
+  } catch {
+    return []
+  } finally {
+    try {
+      db?.close()
+    } catch {
+      /* closed */
+    }
+  }
+}
+
+/**
+ * Writes request records into a (just restored) hive.db: the newer record wins over the backup's. Without this the
+ * restore's own record (and every call made after the backup was taken) would be rolled back with the data, and a
+ * `--retry-request` of the restore would restore, restart and roll back a second time.
+ */
+export function carryRequestRecords(file: string, rows: readonly RequestRecord[]): number {
+  if (!rows.length) return 0
+  const db = new Database(file, { fileMustExist: true })
+  try {
+    db.exec(DDL_CMD_REQUESTS)
+    const cols = new Set((db.prepare('PRAGMA table_info(cmd_requests)').all() as { name: string }[]).map((c) => c.name))
+    let n = 0
+    db.transaction(() => {
+      for (const r of rows) {
+        const keys = Object.keys(r).filter((k) => cols.has(k))
+        n += db.prepare(`INSERT OR REPLACE INTO cmd_requests(${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => r[k])).changes
+      }
+    })()
+    return n
+  } finally {
+    db.close()
+  }
+}
+
 function removeDbFiles(file: string): void {
   for (const f of [file, `${file}-wal`, `${file}-shm`, `${file}-journal`]) fs.rmSync(f, { force: true })
 }
@@ -315,6 +366,8 @@ export async function applyPendingRestore(userData: string, o: { now?: () => Dat
     if (BACKED_UP_DBS.some((n) => fs.existsSync(path.join(userData, n)))) {
       previous = (await createBackup({ userData, reason: 'pre-restore', now, appVersion: o.appVersion ?? null, note: `before restoring ${m.id}` })).id
     }
+    // the request records of the data being replaced (the restore's own among them) outlive the swap
+    const carried = readRequestRecords(path.join(userData, 'hive.db'))
     for (const f of b.files) {
       const target = path.join(userData, f.name)
       const tmp = `${target}.restore.tmp`
@@ -323,7 +376,15 @@ export async function applyPendingRestore(userData: string, o: { now?: () => Dat
       removeDbFiles(target)
       fs.renameSync(tmp, target)
     }
-    return done({ id: m.id, ok: true, at: now().toISOString(), previous })
+    let requestsCarried = 0
+    if (b.files.some((f) => f.name === 'hive.db')) {
+      try {
+        requestsCarried = carryRequestRecords(path.join(userData, 'hive.db'), carried)
+      } catch (e) {
+        o.log?.error('backup: request records were not carried into the restored data', { e: e instanceof Error ? e.message : String(e) })
+      }
+    }
+    return done({ id: m.id, ok: true, at: now().toISOString(), previous, requestsCarried })
   } catch (e) {
     return done({ id: m.id, ok: false, at: now().toISOString(), previous, error: e instanceof Error ? e.message : String(e) })
   }

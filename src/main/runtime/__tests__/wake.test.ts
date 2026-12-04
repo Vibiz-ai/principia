@@ -3,7 +3,7 @@ import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openDatabase, type DB } from '../../db'
 import { Store } from '../../db/store'
-import { dropPendingWake, markInterruptedAtQuit, pendingWake, WakeQueue, wakeOrder, type WakeCandidate } from '../wake'
+import { dropPendingWake, markInterruptedAtQuit, pendingWake, supersedeWake, WakeQueue, wakeBlocked, wakeOrder, type WakeCandidate } from '../wake'
 
 let nativeOk = true
 try {
@@ -151,5 +151,32 @@ d('sessions come back after a restart or a crash', () => {
     const q = new WakeQueue({ db, generalId: GENERAL, restart: () => String(n++), companyPaused: () => false })
     q.start()
     expect(q.status().pending).toEqual([])
+  })
+
+  it('never restarts a session again after `chat restart` or a handoff brought it back while it waited', async () => {
+    for (const id of ['s_1', 's_2', 's_3', 's_4']) session(id, { status: 'exited' })
+    db.prepare("UPDATE sessions SET agent_session_id = 'conv_' || id").run()
+    markInterruptedAtQuit(db, ['s_1', 's_2', 's_3', 's_4'].map((id) => ({ id, open: false })))
+    const restarted: string[] = []
+    const q = new WakeQueue({ db, generalId: GENERAL, restart: (id) => (restarted.push(id), `${id}_new`), companyPaused: () => false, batch: 1, setTimer: () => null, clearTimer: () => undefined })
+    q.start()
+    await q.step()
+    expect(restarted).toHaveLength(1)
+    const waiting = q.status().pending.map((p) => p.id)
+    // `principia chat restart <id>` (sessions:restart) on one still waiting: the handler supersedes its row
+    const byHand = waiting[0]!
+    expect(supersedeWake(db, byHand, `${byHand}_hand`)).toBe(1)
+    // another one's conversation is already open in a live session (a restart that did not go through the handler)
+    const other = waiting[1]!
+    session('s_live')
+    db.prepare("UPDATE sessions SET agent_session_id = ? WHERE id = 's_live'").run(`conv_${other}`)
+    expect(wakeBlocked(db, other)).toMatch(/already open in s_live/)
+    await q.drain()
+    expect(restarted).not.toContain(byHand)
+    expect(restarted).not.toContain(other)
+    expect(new Set(restarted).size).toBe(restarted.length)
+    expect(q.status().done.filter((e) => e.state === 'skipped').map((e) => e.id).sort()).toEqual([byHand, other].sort())
+    // the hand restart's record stays on the row
+    expect(db.prepare('SELECT wake_state, resumed_as FROM sessions WHERE id = ?').get(byHand)).toEqual({ wake_state: 'skipped', resumed_as: `${byHand}_hand` })
   })
 })

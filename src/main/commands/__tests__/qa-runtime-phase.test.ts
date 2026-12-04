@@ -1,7 +1,7 @@
 /**
  * QA of the runtime phase (CLI-FIRST.md §13.3), found by driving the built app with the real `principia` CLI on a
- * temp HIVE_USER_DATA. Open bugs are `it.fails`: they pass while the bug is there and fail (turn red) once it is
- * fixed, so whoever fixes one flips it to `it`.
+ * temp HIVE_USER_DATA. Both bugs here were `it.fails` and are fixed (a restore keeps the request records; a failed
+ * verify is an error), so they are plain `it` now and guard against a regression.
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -43,12 +43,12 @@ function hostFor(db: () => DB): RuntimeHost {
   }
 }
 
-d('QA runtime phase (§13.3): open bugs', () => {
+d('QA runtime phase (§13.3): fixed bugs', () => {
   // Repro (built app): `principia backup restore <id> --yes --request-id qa-restore-0001` → the app restarts into the
   // backup; then `principia backup restore <id> --yes --retry-request qa-restore-0001` (what the CLI itself tells you
   // to run when the reply is lost: "it never runs twice") → a NEW auditId, no `replayed`, a second restart and a second
   // pre-restore backup. The request record lived in hive.db, and hive.db was just replaced by the backup's copy.
-  it.fails('a restore retried with the same request id after the restart replays instead of restoring again', async () => {
+  it('a restore retried with the same request id after the restart replays instead of restoring again', async () => {
     const file = path.join(tmp, 'hive.db')
     let f: Fixture = makeFixture({ file, runtime: hostFor(() => f.db) })
     const made = await f.layer.call({ v: 1, command: ['backup', 'create'], requestId: 'req_qa_backup_1' }, as)
@@ -72,7 +72,7 @@ d('QA runtime phase (§13.3): open bugs', () => {
 
   // Repro (built app): corrupt a backup's hive.db, then `principia backup verify <id>; echo $?` prints
   // `"ok": false … "integrity": "database disk image is malformed"` and exits 0, so `backup verify <id> && …` goes on.
-  it.fails('backup verify of a backup that fails its check exits non-zero', async () => {
+  it('backup verify of a backup that fails its check exits non-zero', async () => {
     const file = path.join(tmp, 'hive.db')
     const f: Fixture = makeFixture({ file, runtime: hostFor(() => f.db) })
     try {

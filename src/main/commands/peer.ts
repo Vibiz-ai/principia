@@ -19,6 +19,8 @@ export interface ProcessTrees {
   belongsTo(ownerId: string, pid: number): Promise<boolean>
   /** is `pid` in the tree of any live owner */
   underAnyOwner(pid: number): Promise<boolean>
+  /** outside every tree, but still a session's (its terminal, or detached with none): why, or null. Optional. */
+  escapedOwner?(pid: number): Promise<string | null>
 }
 
 export type PeerStatus = 'ok' | 'unavailable'
@@ -36,6 +38,11 @@ export function makePeerCheck(trees: ProcessTrees, o: { uid?: number; log?: { wa
     }
     // a token with no owner is the founder's own terminal: never from inside a Principia session
     if (await trees.underAnyOwner(peerPid)) throw new HiveError('peer_refused', 'The founder\'s token does not work inside a Principia session')
+    const why = trees.escapedOwner ? await trees.escapedOwner(peerPid) : null
+    if (why) {
+      o.log?.warn('commands: founder token refused from an escaped process', { peerPid, why })
+      throw new HiveError('peer_refused', `The founder's token does not work here: ${why}. Run it from your own terminal.`)
+    }
   }
 }
 

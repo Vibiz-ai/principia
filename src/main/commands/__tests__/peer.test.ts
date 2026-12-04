@@ -110,3 +110,42 @@ da('native/peercred (built)', () => {
     }
   })
 })
+
+// Fixer, runtime phase: a session's process that forks away (launchd adopts it) and drops HIVE_SPAWN_ID must not get
+// the founder's identity. Principia 100 (no tty) > session leader 200 on ttys005 (s_a); 500 = `( nohup sh … & )` from
+// that session: ppid 1, still ttys005; 600 > 601 = a double fork + setsid: no tty, adopted by launchd; 700 > 701 = the
+// founder's Terminal.app > zsh on ttys009; 800 > 801 = an app (Claude) running the CLI with no tty.
+describe('the peer check: a process that left its session (§3.3)', () => {
+  const rows = ps([
+    { pid: 100, ppid: 1, pgid: 100, command: 'Principia' },
+    { pid: 200, ppid: 100, pgid: 200, command: 'zsh', env: ` HIVE_SPAWN_ID=s_a HIVE_USER_DATA=${UD} ` },
+    { pid: 500, ppid: 1, pgid: 500, command: 'sh -c sleep 1; principia backup list' },
+    { pid: 501, ppid: 500, pgid: 500, command: 'node principia backup list' },
+    { pid: 600, ppid: 1, pgid: 600, command: '/Applications/Fake.app/Contents/MacOS/Fake' },
+    { pid: 601, ppid: 600, pgid: 600, command: 'node principia backup list' },
+    { pid: 700, ppid: 1, pgid: 700, command: '/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal' },
+    { pid: 701, ppid: 700, pgid: 701, command: '-zsh' },
+    { pid: 702, ppid: 701, pgid: 702, command: 'node principia backup list' },
+    { pid: 800, ppid: 1, pgid: 800, command: '/Applications/Claude.app/Contents/MacOS/Claude' },
+    { pid: 801, ppid: 800, pgid: 801, command: 'node principia backup list' }
+  ])
+  const tty: Record<number, string> = { 100: '??', 200: 'ttys005', 500: 'ttys005', 501: 'ttys005', 600: '??', 601: '??', 700: '??', 701: 'ttys009', 702: 'ttys009', 800: '??', 801: '??' }
+  // 600's argv claims to be an app; the executable it really runs (lsof txt) is /bin/sh
+  const exe: Record<number, string> = { 600: '/bin/sh', 700: '/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal', 800: '/Applications/Claude.app/Contents/MacOS/Claude' }
+  const t: ProcessTable = { ...table(rows), ttys: async (pids) => new Map(pids.filter((p) => tty[p]).map((p) => [p, tty[p]!])), exePath: async (p) => exe[p] ?? null }
+  const reaper = new Reaper({ userData: UD, table: t, selfPid: 100, selfSpawnId: null, sampleMs: 0 })
+  reaper.register('s_a', 200)
+  const check = makePeerCheck({ belongsTo: (o, p) => reaper.belongsTo(o, p), underAnyOwner: (p) => reaper.underAnyOwner(p), escapedOwner: (p) => reaper.escapedOwner(p) })
+
+  it('refuses the founder token from a detached process that kept the session\'s terminal', async () => {
+    expect(await reaper.underAnyOwner(501)).toBe(false)
+    await expect(check(tok(null), 501)).rejects.toThrow(/ttys005/)
+  })
+  it('refuses it from a double-forked process with no terminal, whatever its argv says', async () => {
+    await expect(check(tok(null), 601)).rejects.toMatchObject({ code: 'peer_refused' })
+  })
+  it('still takes it from the founder\'s terminal and from an app', async () => {
+    await expect(check(tok(null), 702)).resolves.toBeUndefined()
+    await expect(check(tok(null), 801)).resolves.toBeUndefined()
+  })
+})

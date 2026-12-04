@@ -31,7 +31,7 @@ import { registerAllHandlers } from './handlers'
 import { registerCommandLayer } from './commands/wire'
 import { principiaMcpServer, principiaToolNames } from './commands/mcpAttach'
 import { importWorkflowFromDialog } from './handlers/workflows'
-import { closeLog, initLog, log, setLogRedactor } from './log'
+import { closeLog, initLog, log, setLogConsole, setLogRedactor } from './log'
 import { offerMoveToApplicationsNow } from './appLocation'
 import { claudeConversationExists, claudeDataDir, trustFolderForClaude } from './claudeTrust'
 import { historyRoots } from './history'
@@ -61,7 +61,7 @@ import { UpdateService, appCannotSelfUpdate, type Updater } from './updates'
 import { updatesOffReason } from '../shared/updates'
 import { applyPendingRestore } from './db/backup'
 import { wireRuntime } from './runtime/wire'
-import { isHeadless } from './runtime/serve'
+import { capServeLog, isHeadless, serveLogPath } from './runtime/serve'
 
 /** a quit during startup waits this long for it to finish, then exits */
 const BOOT_QUIT_CAP_MS = 20_000
@@ -190,6 +190,13 @@ if (!app.requestSingleInstanceLock()) {
     nativeTheme.themeSource = 'dark'
     const paths = resolvePaths()
     initLog(paths.mainLog)
+    if (HEADLESS) {
+      // CLI-FIRST.md §13.3: stdout/stderr are logs/serve.log here; main.log has every line, serve.log stays bounded
+      setLogConsole(false)
+      const serveLog = serveLogPath(paths.userData)
+      capServeLog(serveLog)
+      setInterval(() => capServeLog(serveLog), 3600_000).unref()
+    }
     installVisualizeSkill(paths.userData) // DIAGRAMS.md §6: /visualize in the Claude chats Principia starts
     log.info('Hive starting', { version: app.getVersion(), userData: paths.userData, packaged: app.isPackaged, headless: HEADLESS })
     if (HEADLESS) app.dock?.hide()

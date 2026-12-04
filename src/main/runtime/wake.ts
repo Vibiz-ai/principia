@@ -96,6 +96,31 @@ export function setWakeState(db: DB, id: Id, state: WakeState, o: { resumedAs?: 
   db.prepare('UPDATE sessions SET wake_state = ?, resumed_as = ?, wake_note = ? WHERE id = ?').run(state, o.resumedAs ?? null, o.note ?? null, id)
 }
 
+/**
+ * A session restarted or handed off by hand (`principia chat restart`, the window, the phone) while it waited: the
+ * queue must not bring it back a second time. No-op unless it is still pending.
+ */
+export function supersedeWake(db: DB, id: Id, by: Id | null): number {
+  return db.prepare("UPDATE sessions SET wake_state = 'skipped', resumed_as = ?, wake_note = 'restarted by hand' WHERE id = ? AND wake_state = 'pending'").run(by, id).changes
+}
+
+/**
+ * Just before the queue restarts a session: is it still waiting? Not when it is gone, running, no longer pending
+ * (restarted by hand, dropped), or when another live session already holds its agent conversation (two processes must
+ * never resume the same one). null = go ahead; otherwise why not.
+ */
+export function wakeBlocked(db: DB, id: Id): string | null {
+  const r = db.prepare('SELECT status, wake_state, agent_session_id FROM sessions WHERE id = ?').get(id) as { status: string; wake_state: string | null; agent_session_id: string | null } | undefined
+  if (!r) return 'it was removed'
+  if (r.wake_state !== 'pending') return 'it was already brought back'
+  if (r.status !== 'exited') return 'it is running'
+  if (r.agent_session_id) {
+    const live = db.prepare("SELECT id FROM sessions WHERE agent_session_id = ? AND status = 'running' AND id <> ? LIMIT 1").get(r.agent_session_id, id) as { id: string } | undefined
+    if (live) return `its conversation is already open in ${live.id}`
+  }
+  return null
+}
+
 /** Nothing interrupted before now comes back (after a restore: those rows are from the backup's time). */
 export function dropPendingWake(db: DB, note: string): number {
   return db.prepare("UPDATE sessions SET wake_state = 'skipped', wake_note = ? WHERE wake_state = 'pending'").run(note).changes
@@ -230,6 +255,17 @@ export class WakeQueue {
       const picked: WakeCandidate[] = []
       while (picked.length < this.batch && this.queue.length) {
         const c = this.queue.shift()!
+        // re-read now: since the queue was loaded it may have been restarted by hand, handed off or removed
+        let blocked: string | null
+        try {
+          blocked = wakeBlocked(this.d.db, c.id)
+        } catch {
+          blocked = null
+        }
+        if (blocked) {
+          this.skipQuietly(c.id, blocked)
+          continue
+        }
         if (this.d.companyPaused(c.companyId)) {
           this.record(c.id, 'skipped', { note: 'its business is paused' })
           continue
@@ -254,6 +290,14 @@ export class WakeQueue {
     } finally {
       this.busy = false
     }
+  }
+
+  /** Skipped because the row moved on: logged and shown, the row itself is left as it is now. */
+  private skipQuietly(id: Id, note: string): void {
+    const ev: WakeEvent = { at: new Date(this.now()).toISOString(), id, state: 'skipped', note }
+    this.events.push(ev)
+    if (this.events.length > 200) this.events.splice(0, this.events.length - 200)
+    this.d.log?.info('wake: skipped', { ...ev })
   }
 
   private record(id: Id, state: WakeState, o: { resumedAs?: Id | null; note?: string | null } = {}): void {

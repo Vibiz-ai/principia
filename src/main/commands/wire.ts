@@ -295,7 +295,7 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
       invoke: (channel, req) => invokeLocal(channel, req as never),
       inCompany: inAuthorCompany
     }),
-    peerCheck: peerStatus === 'ok' && reaper ? makePeerCheck({ belongsTo: (o, p) => reaper.belongsTo(o, p), underAnyOwner: (p) => reaper.underAnyOwner(p) }, { log }) : null,
+    peerCheck: peerStatus === 'ok' && reaper ? makePeerCheck({ belongsTo: (o, p) => reaper.belongsTo(o, p), underAnyOwner: (p) => reaper.underAnyOwner(p), ...(typeof reaper.escapedOwner === 'function' ? { escapedOwner: (p: number) => reaper.escapedOwner(p) } : {}) }, { log }) : null,
     companyIdOf: (q) => {
       try {
         const all = h.company.listPassports({ includeArchived: false })

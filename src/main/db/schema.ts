@@ -796,6 +796,24 @@ CREATE INDEX IF NOT EXISTS phone_devices_active ON phone_devices(revoked_at);
  * CLI-FIRST.md §3-§8: the command layer. Session tokens (hashes only), idempotent requests, ask-first approvals and the
  * audit log. Still schema v2 (like every table since: older builds ignore them and keep opening the db).
  */
+/** §6 idempotency records (own constant: a restore carries them into the restored hive.db, db/backup.ts) */
+export const DDL_CMD_REQUESTS = /* sql */ `
+CREATE TABLE IF NOT EXISTS cmd_requests (
+  principal    TEXT NOT NULL,                     -- 'founder' or the token's owner
+  request_id   TEXT NOT NULL,
+  command      TEXT NOT NULL,
+  args_hash    TEXT NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('running','done','failed','waiting','denied','expired')),
+  outcome_json TEXT,
+  approval_id  TEXT,
+  person_id    TEXT NOT NULL DEFAULT 'founder',
+  created_at   TEXT NOT NULL,
+  finished_at  TEXT,
+  PRIMARY KEY (principal, request_id)
+);
+CREATE INDEX IF NOT EXISTS cmd_requests_created ON cmd_requests(created_at);
+`
+
 export const DDL_COMMANDS = /* sql */ `
 CREATE TABLE IF NOT EXISTS cmd_tokens (
   id           TEXT PRIMARY KEY,                  -- 'tok_…' (not the secret)
@@ -812,20 +830,7 @@ CREATE TABLE IF NOT EXISTS cmd_tokens (
 );
 CREATE INDEX IF NOT EXISTS cmd_tokens_owner ON cmd_tokens(owner_id, revoked_at);
 
-CREATE TABLE IF NOT EXISTS cmd_requests (
-  principal    TEXT NOT NULL,                     -- 'founder' or the token's owner
-  request_id   TEXT NOT NULL,
-  command      TEXT NOT NULL,
-  args_hash    TEXT NOT NULL,
-  status       TEXT NOT NULL CHECK (status IN ('running','done','failed','waiting','denied','expired')),
-  outcome_json TEXT,
-  approval_id  TEXT,
-  person_id    TEXT NOT NULL DEFAULT 'founder',
-  created_at   TEXT NOT NULL,
-  finished_at  TEXT,
-  PRIMARY KEY (principal, request_id)
-);
-CREATE INDEX IF NOT EXISTS cmd_requests_created ON cmd_requests(created_at);
+${DDL_CMD_REQUESTS}
 
 CREATE TABLE IF NOT EXISTS cmd_approvals (
   id           TEXT PRIMARY KEY,                  -- 'ap_…'

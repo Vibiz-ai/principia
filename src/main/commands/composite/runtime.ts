@@ -54,7 +54,10 @@ export function makeRuntimeComposites(get: () => RuntimeHost | null): Record<str
     'backup.create': async (args) => view(await host().backups.create(str(args.note) ?? null)),
     'backup.verify': (args) => {
       const h = host()
-      return h.backups.verify(backupId(args.id, h))
+      const v = h.backups.verify(backupId(args.id, h))
+      // a backup that fails its check is an error (exit 1), so `backup verify <id> && …` stops there
+      if (!v.ok) throw new HiveError('conflict', `Backup ${v.id} failed its check: ${v.files.map((f) => `${f.name} ${f.integrity}`).join(', ') || 'it holds no database'}`)
+      return v
     },
     'backup.restore': (args, ctx) => {
       const h = host()

@@ -14,6 +14,7 @@ import { run } from './run'
 import { socketPathFor } from '../main/commands/socket'
 import { spawn, execFile } from 'node:child_process'
 import { runServe } from './serve'
+import { capServeLog } from '../main/runtime/serve'
 import { COMMAND_SCHEMA_STRING } from '../shared/commands/version'
 
 /** The app's data folder: HIVE_USER_DATA (a test or dev instance), else the installed app's. */
@@ -83,6 +84,7 @@ async function main(): Promise<void> {
             c.on('error', () => resolve(1))
           }),
         spawnDetached: (file, args2, childEnv, logPath) => {
+          capServeLog(logPath)
           const fd = fs.openSync(logPath, 'a', 0o600)
           const c = spawn(file, args2, { env: childEnv, detached: true, stdio: ['ignore', fd, fd] })
           c.unref()

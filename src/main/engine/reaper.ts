@@ -206,7 +206,16 @@ export interface ProcessTable {
   signal(pid: number, sig: NodeJS.Signals): boolean
   /** Working directories by pid (lsof); missing entries = unknown. */
   cwds(pids: number[]): Promise<Map<number, string>>
+  /** §3.3: controlling terminal by pid (`ttys001`; `??` = none); missing entries = gone. Optional (tests). */
+  ttys?(pids: number[]): Promise<Map<number, string>>
+  /** §3.3: the executable a process really runs (lsof txt, not its argv, which it can set); null = unknown. */
+  exePath?(pid: number): Promise<string | null>
 }
+
+/** A real controlling terminal (ps prints `??` or `-` for none). */
+export const hasTty = (t: string | undefined | null): t is string => !!t && t !== '??' && t !== '-'
+/** The executables launchd starts itself: apps (Terminal, iTerm, Claude, Raycast…) and the system's own daemons. */
+export const LAUNCHD_STARTED_RE = /\.app\/Contents\/|^\/(System|usr\/sbin|usr\/libexec|sbin)\//
 
 const PS = '/bin/ps'
 const LSOF = '/usr/sbin/lsof'
@@ -255,6 +264,20 @@ export const systemProcessTable: ProcessTable = {
       else if (line.startsWith('n') && cur !== null) out.set(cur, line.slice(1))
     }
     return out
+  },
+  async ttys(pids) {
+    const out = new Map<number, string>()
+    if (!pids.length) return out
+    for (const line of (await run(PS, ['-o', 'pid=,tty=', '-p', pids.join(',')], 5000)).split('\n')) {
+      const m = line.match(/^\s*(\d+)\s+(\S+)/)
+      if (m) out.set(Number(m[1]), m[2]!)
+    }
+    return out
+  },
+  async exePath(pid) {
+    const text = await run(LSOF, ['-a', '-d', 'txt', '-Fn', '-p', String(pid)], 5000)
+    const first = text.split('\n').find((l) => l.startsWith('n'))
+    return first ? first.slice(1) : null
   }
 }
 
@@ -369,6 +392,40 @@ export class Reaper implements ProcessReaper {
     const rootPids = [...this.owners.values()].flatMap((o) => [o.rootPid, ...(o.extra ?? [])])
     const known = [...this.owners.keys()].flatMap((id) => this.knownOf(id))
     return collectTree(rows, { spawnIds: 'any', userData: this.userData, rootPids, known, selfPid: this.selfPid }).some((r) => r.pid === pid)
+  }
+
+  /**
+   * §3.3 for the founder's token, beyond the tree: why `pid` is still taken as coming from a Principia session, or
+   * null. A session's process can leave the tree (fork, exit the parent: launchd adopts it) and drop HIVE_SPAWN_ID, so
+   * two more things are checked:
+   *   - its controlling terminal is a live owner's (a `( nohup … & )` keeps the session's tty), and
+   *   - it has no terminal anywhere in its ancestry and its topmost ancestor was adopted by launchd while not being
+   *     something launchd starts itself (an app, a system daemon): a double fork + setsid out of a session. The
+   *     founder's own terminal, an app's agent (Claude, Raycast) and system daemons are not affected.
+   * Without ttys in the process table (tests) nothing is added.
+   */
+  async escapedOwner(pid: number): Promise<string | null> {
+    const ttyOf = this.table.ttys?.bind(this.table)
+    if (!ttyOf) return null
+    let rows = await this.rows()
+    if (!rows.some((r) => r.pid === pid)) {
+      this.snap = null
+      rows = await this.rows()
+    }
+    const byPid = new Map(rows.map((r) => [r.pid, r]))
+    const chain: number[] = []
+    for (let p: number | undefined = pid; p && p > 1 && chain.length < 64 && !chain.includes(p); p = byPid.get(p)?.ppid) chain.push(p)
+    const roots = [...this.owners.values()].flatMap((o) => [o.rootPid, ...(o.extra ?? [])])
+    const ttys = await ttyOf([...new Set([...chain, ...roots, this.selfPid])])
+    const own = ttys.get(pid)
+    // a spawn without a pty (a step) inherits Principia's own terminal (a dev build started from one): not a session's
+    if (hasTty(own) && own !== ttys.get(this.selfPid) && roots.some((r) => ttys.get(r) === own)) return `its terminal (${own}) is a Principia session's`
+    if (chain.some((p) => hasTty(ttys.get(p)))) return null
+    const top = byPid.get(chain[chain.length - 1] ?? -1)
+    if (!top || top.ppid !== 1 || top.pid === this.selfPid) return null
+    const exe = (await this.table.exePath?.(top.pid)) ?? top.command
+    if (LAUNCHD_STARTED_RE.test(exe)) return null
+    return 'it runs detached, with no terminal, from a process launchd adopted (as a session that forked away would)'
   }
 
   /** An owner started: remember its leader and sample its descendants while it runs. */

@@ -12,7 +12,7 @@
  */
 import path from 'node:path'
 import { EXIT } from '../shared/commands/types'
-import { appCommand, appEnv, parseLaunchctlPrint, plistPathFor, renderPlist, serviceLabel } from '../main/runtime/serve'
+import { appCommand, appEnv, parseLaunchctlPrint, plistPathFor, renderPlist, serveLogPath, serviceLabel } from '../main/runtime/serve'
 
 export interface ServeIo {
   env: Record<string, string | undefined>
@@ -73,7 +73,7 @@ export async function runServe(args: readonly string[], io: ServeIo): Promise<nu
   const env = appEnv(io.env)
   const label = serviceLabel(io.userData)
   const plist = plistPathFor(io.home, label)
-  const logPath = path.join(io.userData, 'logs', 'serve.log')
+  const logPath = serveLogPath(io.userData)
   const domain = `gui/${io.uid}`
   const ownData = !!io.env.HIVE_USER_DATA?.trim()
 

@@ -1060,6 +1060,14 @@ Built (commits on `feat/cli-first`, command schema **1.2**):
     removes the marker whatever happens (a restore that cannot be done never loops the app) and writes
     `run/restore-result.json`, shown by `backup list`. Sessions that were "running" inside the restored backup are not
     brought back (their rows are from the backup's time).
+  - The restore keeps the **request records** (§6): the finished `cmd_requests` rows of the hive.db being replaced (the
+    restore's own among them) are written into the restored one (the newer record wins; the table is created when the
+    backup predates it; `waiting` rows are not carried, their approvals are the backup's). So `backup restore <id> --yes
+    --retry-request <rid>` after the restart replays the first answer (`meta.replayed`) instead of restoring, restarting
+    and rolling back a second time, and any call made after the backup was taken still never runs twice.
+    `restore-result.json` says how many (`requestsCarried`).
+  - `backup verify <id>` of a backup that fails its check is an error (`conflict`, exit 1) naming each file's problem,
+    so `backup verify <id> && …` stops there.
 - **Sessions come back** (`src/main/runtime/wake.ts`, columns `sessions.interrupted_at|interrupted_reason|
   interrupted_open|wake_state|wake_note|resumed_as`, added like the other command-layer columns, no SCHEMA_VERSION bump):
   a quit marks the live sessions (and whether each was on screen) before they are stopped; a crash is found at the next
@@ -1067,6 +1075,11 @@ Built (commits on `feat/cli-first`, command schema **1.2**):
   session's own Restart (Claude/Codex conversation resumed, terminal scrollback kept above "— restarted —"), 2 at a time,
   5 s apart: open panes first, then General's chats, then the newest; paused businesses skipped; the interrupted row is
   removed and the window swaps the new session into its place (`session:updated` with `resumedFrom`, never stored).
+  Just before each restart the queue reads the row again and skips it (state shown in `serve restore status`, row
+  left as it is) when it was removed, is no longer pending, is running, or when a live session already holds its agent
+  conversation: two processes never resume the same Claude/Codex conversation. `sessions:restart` and
+  `sessions:handoff` (the window, the phone, `principia chat restart|handoff`) mark a waiting row `skipped` ("restarted
+  by hand", `resumed_as` = the new session) so the queue leaves it alone.
   `serve restore pause` holds across restarts (meta `wake_paused`) until `resume`. Settings `resumeSessions` (default
   true) turns it off; the quit dialog now says the sessions come back.
 - **`principia serve`** (`src/main/runtime/serve.ts`, `src/cli/serve.ts`): the same binary with `--headless` (or
@@ -1077,6 +1090,11 @@ Built (commits on `feat/cli-first`, command schema **1.2**):
   `~/Library/LaunchAgents/ai.vibiz.principia.<sha256(userData)[0..8]>.plist` (RunAtLoad, KeepAlive on a crash only,
   `HIVE_USER_DATA` only when set), then `launchctl bootout` + `bootstrap gui/<uid>`; `status` reads `launchctl print`
   and pings the socket; `uninstall` boots it out and removes the plist.
+  - **serve.log stays bounded.** Headless, log lines go to `main.log` only (rotated at 10 MB at each start), not to
+    stdout/stderr, which are `serve.log` under both `--detach` and the LaunchAgent. `serve.log` (now only what Electron
+    or a crash prints) is cut at 5 MB: moved to `serve.log.1` and emptied in place (the running app and launchd hold it
+    open in append mode, so writes carry on at its start) by `serve --detach` before it starts the app, at every
+    headless start, and hourly while it runs.
   - *Differs:* `serve` and `serve service …` are **CLI-local**, not registry commands: they start or install the app, so
     they cannot go through it. They are refused inside any Principia session (exit 5). `serve restore status|pause|
     resume`, `backup …` and `daemon status` are registry commands (H, F).
@@ -1085,7 +1103,19 @@ Built (commits on `feat/cli-first`, command schema **1.2**):
     `serve --detach` and `serve service status` know the app is up before pairing exists.
   - *New, dev/QA only:* a **dev** build started with `HIVE_DEV_FOUNDER_CLI=1` writes `<userData>/cli/founder.token`
     (0600, 1 day) so QA can run founder commands from a plain terminal until §12.4 pairing exists. Never in a packaged
-    app; the peer check still refuses that token inside any session.
+    app; the peer check refuses that token inside any session.
+  - **The peer check and processes that leave their session** (`Reaper.escapedOwner`, `peer.ts`): QA showed that a
+    session's process could fork away (`( nohup sh -c '…' & )`: launchd adopts it), drop `HIVE_SPAWN_ID` and its token,
+    read the founder token file and act as the founder. Beyond the tree, the founder's token is now also refused when
+    (a) the caller's controlling terminal is a live session's (a detached `nohup` keeps it), or (b) nothing in the
+    caller's ancestry has a terminal and its topmost ancestor was adopted by launchd while not being something launchd
+    starts itself: an app bundle or a system daemon, judged by the executable it really runs (`lsof` txt), not its
+    argv (a double fork + `setsid` out of a session). The founder's terminals, an app's agent (Claude, Raycast) and
+    system daemons still work. *Residual, stated plainly:* a process of the founder's own user that reads a token file
+    and has the OS start a new terminal or app for it (`open -a Terminal script`, `osascript`, a LaunchAgent it writes)
+    looks like the founder to the kernel; no peer check can tell. §12.4's paired token must therefore not be a plain
+    file readable by every process of the user: keep it in the Keychain behind an access rule, or ask on the Mac for
+    founder-only commands (restore, keys) as the approval cards do.
 - **`cloud.serveOnVm`** is the setting `serveOnVm` (default false, founder only through `app settings set`); nothing
   reads it to turn anything on, and no test or QA step calls the VM.
 - **Found by running it:** a status update scheduled by a session ending during the quit ran after `will-quit` closed
@@ -1100,7 +1130,9 @@ Not built in this phase (remaining, exactly):
    stopped at quit and is not running after it. Doing it needs `SessionManager.create` to become async (its PTY's pid
    is used synchronously by the reaper, tokens and the row) and the chat hub, live hooks, memory grants and tokens to
    survive the app process; `daemon status` reports `host: "in-app"` until then. Acceptance 2 ("reattaches both")
-   is met as "both come back with their scrollback"; acceptance 3's `kill -9` is of the app (there is no daemon).
+   is met as "both come back with their scrollback"; acceptance 3's `kill -9` is of the app (there is no daemon). Too
+   large to do safely in this phase: it moves every live session, its token and its hooks into a second process and
+   changes the quit, crash and update paths of an app the founder uses all day; it needs its own phase with its own QA.
 2. **Web Push for approvals** (`src/cloud/control/push.ts`, VAPID, `push.test.ts`): not built; approval cards show in
    Needs you on the Mac and in the phone's views as before.
 3. **`principia` on cloud chat VMs** forwarding over the chat socket: not built.
@@ -1120,6 +1152,10 @@ headless into the backup (tone back to playful, a pre-restore backup listed); a 
 `echo QA-MARKER-123`) → SIGTERM → relaunch → both back, the shell's scrollback has the marker above "— restarted —";
 5 sessions + `kill -9` → back at 04:40:08 (2), :13 (2), :18 (1); `serve restore pause` + `kill -9` → nothing came back
 until `resume`; `serve service install` → `status` running, `kill -9` → launchd restarted it → `uninstall` removed it.
+Fixer re-run (same setup): `backup restore <id> --yes --request-id qa-restore-0001`, then after the restart
+`--retry-request qa-restore-0001` → `replayed: true`, no second restart, one pre-restore backup, `requestsCarried: 2`;
+a corrupted backup's `backup verify` → exit 1 (`conflict`); `serve.log` 0 bytes after the headless run and its restart
+(every line in `main.log`).
 
 ### 13.4 Business
 
