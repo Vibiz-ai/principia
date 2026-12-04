@@ -1074,7 +1074,15 @@ export const REQUEST_SCHEMAS = {
   // RELEASING.md §4: updates:*
   'updates:state': none,
   'updates:check': none,
-  'updates:restart': none
+  'updates:restart': none,
+  // CLI-FIRST.md §13.6: the window's command door (dispatch validates the command's own args)
+  'cmd:run': z.object({
+    command: z.union([z.string().min(1).max(200), z.array(z.string().min(1).max(60)).min(1).max(6)]),
+    args: z.record(z.string(), z.unknown()).optional(),
+    requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+    cursor: z.string().max(400).optional(),
+    limit: z.number().int().min(1).max(2000).optional()
+  })
 } satisfies Record<InvokeChannel, z.ZodType>
 
 export const SEND_SCHEMAS = {

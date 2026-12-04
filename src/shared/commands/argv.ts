@@ -165,3 +165,68 @@ export function parseDurationS(raw: unknown): number | null {
   for (const m of t.matchAll(/(\d+(?:\.\d+)?)(s|m|h|d)/g)) total += Number(m[1]) * mult[m[2]!]!
   return total > 0 ? Math.round(total) : null
 }
+
+// ---------- the other way: args -> the `principia …` line ("Copy as command", CLI-FIRST.md §13.6) ----------
+
+const kebab = (s: string): string => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
+/** A word as zsh/bash read it: bare when it is safe, else in single quotes. */
+export function shellWord(w: string): string {
+  if (w !== '' && /^[A-Za-z0-9_@%+=:,./-]+$/.test(w)) return w
+  return `'${w.replace(/'/g, `'\\''`)}'`
+}
+/** Would parseArgv read this text back as the same string from `--flag <text>`? */
+function plainText(spec: CommandSpec, key: string, v: string): boolean {
+  if (v.startsWith('--')) return false
+  if (spec.flags?.find((f) => f.name === key)?.type === 'string') return true
+  return value(v) === v
+}
+
+/**
+ * The argv words of a call: `task create --task '{"title":"x"}' --business co_1`. A string positional goes bare in its
+ * place; `companyId` is `--business`; everything else is `--kebab value` (objects and lists as JSON). A value
+ * parseArgv would read back as another type (a text "42") goes in `--args`. parseArgv(formatArgv(…)) gives the args
+ * back (tested), so the line pasted into a terminal does what the click did.
+ */
+export function formatArgv(spec: CommandSpec, args: Record<string, unknown> = {}): string[] {
+  const out: string[] = [...spec.path]
+  const rest: Record<string, unknown> = {}
+  const names = spec.positional ?? []
+  const used = new Set<string>()
+  // positionals in order, while each one is a plain string (or the variadic list of them)
+  for (let k = 0; k < names.length; k++) {
+    const n = names[k]!
+    const v = args[n]
+    const last = k === names.length - 1
+    if (spec.variadic && last && Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && !x.startsWith('-') && x !== '')) {
+      out.push(...(v as string[]))
+      used.add(n)
+      break
+    }
+    // a positional is taken as typed (never read as a number or JSON)
+    if (typeof v !== 'string' || v === '' || v.startsWith('-')) break
+    out.push(v)
+    used.add(n)
+  }
+  for (const [key, v] of Object.entries(args)) {
+    if (used.has(key) || v === undefined) continue
+    if (key === 'companyId' && typeof v === 'string' && plainText(spec, key, v)) {
+      out.push('--business', v)
+      continue
+    }
+    if (typeof v === 'string') {
+      if (plainText(spec, key, v)) out.push(`--${kebab(key)}`, v)
+      else rest[key] = v
+    } else if (typeof v === 'number' || typeof v === 'boolean') {
+      if (spec.flags?.find((f) => f.name === key)?.type === 'string') rest[key] = v
+      else out.push(`--${kebab(key)}`, String(v))
+    } else if (v === null) rest[key] = v
+    else out.push(`--${kebab(key)}`, JSON.stringify(v))
+  }
+  if (Object.keys(rest).length) out.push('--args', JSON.stringify(rest))
+  return out
+}
+
+/** The whole line, quoted for a shell: `principia task create 'Fix the footer' --business co_1`. */
+export function formatCommand(spec: CommandSpec, args: Record<string, unknown> = {}): string {
+  return ['principia', ...formatArgv(spec, args)].map(shellWord).join(' ')
+}

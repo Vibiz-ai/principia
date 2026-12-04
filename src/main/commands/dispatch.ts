@@ -886,6 +886,8 @@ export class CommandLayer {
     approvalId?: string | null
     undo?: UndoSpec | null
   }): string | null {
+    // the window's reads are not recorded (it refetches on every data:changed), whichever door it used (§13.6)
+    if (e.caller.kind === 'founder' && e.caller.via === 'ui' && e.spec?.risk === 'read' && e.outcome === 'ok') return null
     try {
       return this.d.audit.record({
         caller: e.caller,

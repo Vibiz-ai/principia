@@ -54,6 +54,7 @@ export const NOUNS = [
  * guided onboarding flow. Never in the CLI (§11 "U" rows). Out of scope for agents: Linear (except status).
  */
 export const UI_ONLY = {
+  'cmd:run': 'the window\'s door into dispatch (founder/ui): it runs commands, it is not one',
   'company:save': 'legacy save, superseded by company:update',
   'company:reorder': 'drag order in the sidebar',
   'company:logos': 'images for the window',
