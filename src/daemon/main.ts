@@ -9,6 +9,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { nodePtyPath } from './ptyPath'
 import { spawn as nodeSpawn } from 'node:child_process'
 import { DaemonServer, type DaemonPty } from './server'
 import { daemonInfoPath, daemonSocketPath, DAEMON_PROTO } from './protocol'
@@ -38,6 +39,12 @@ function makeLog(file: string): { info(m: string, meta?: Record<string, unknown>
   }
   return { info: (m, meta) => line('info', m, meta), warn: (m, meta) => line('warn', m, meta) }
 }
+
+function loadNodePty(scriptDir: string): unknown {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require(nodePtyPath(scriptDir))
+}
+
 
 function loadPeerCred(): PeerCredLike | null {
   const candidates = [
@@ -77,8 +84,7 @@ async function main(): Promise<void> {
   // a terminal or a parent going away never stops the daemon; SIGTERM stops it and what it holds
   process.on('SIGHUP', () => undefined)
   process.on('SIGPIPE', () => undefined)
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const pty = require('node-pty') as { spawn(file: string, args: string[], opts: Record<string, unknown>): DaemonPty }
+  const pty = loadNodePty(__dirname) as { spawn(file: string, args: string[], opts: Record<string, unknown>): DaemonPty }
   const peerCred = loadPeerCred()
   const socketPath = daemonSocketPath(userData)
   // eslint-disable-next-line prefer-const

@@ -53,3 +53,15 @@ describe('daemon peer check', () => {
     expect(await none(sock)).toBeNull()
   })
 })
+
+import { nodePtyPath } from '../ptyPath'
+
+describe('node-pty for the packaged daemon', () => {
+  it('is loaded through app.asar so its spawn-helper path comes out right; elsewhere the normal module', () => {
+    const unpacked = '/Applications/Principia.app/Contents/Resources/app.asar.unpacked/out/main'
+    expect(nodePtyPath(unpacked)).toBe('/Applications/Principia.app/Contents/Resources/app.asar/node_modules/node-pty')
+    // what node-pty does to that path: app.asar -> app.asar.unpacked, once
+    expect(`${nodePtyPath(unpacked)}/build/Release/spawn-helper`.replace('app.asar', 'app.asar.unpacked')).toBe('/Applications/Principia.app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/build/Release/spawn-helper')
+    expect(nodePtyPath('/repo/out/main')).toBe('node-pty')
+  })
+})
