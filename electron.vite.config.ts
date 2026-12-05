@@ -33,7 +33,9 @@ export default defineConfig({
           // BROWSER.md §3: the principia-browser stdio MCP bridge agents run (company browser tools)
           'mcp-browser': resolve(__dirname, 'src/main/browser/mcp/main.ts'),
           // CLI-FIRST.md §13.2: the `principia` CLI and `principia mcp` (the generated MCP server), one bundle
-          'principia-cli': resolve(__dirname, 'src/cli/main.ts')
+          'principia-cli': resolve(__dirname, 'src/cli/main.ts'),
+          // CLI-FIRST.md §13.3: the session daemon (holds PTYs and chat CLIs so they survive a quit, crash or update)
+          'session-daemon': resolve(__dirname, 'src/daemon/main.ts')
         },
         // native modules stay external and are asar-unpacked by electron-builder
         external: ['better-sqlite3', 'node-pty']

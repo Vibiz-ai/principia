@@ -11,6 +11,10 @@ files:
 asarUnpack:
   - '**/node_modules/better-sqlite3/**'
   - '**/node_modules/node-pty/**'
+  # CLI-FIRST.md §13.3: the session daemon runs from real files, so an update that swaps the bundle (app.asar) under a
+  # running daemon never pulls a file from under it (its shared chunks come along)
+  - out/main/session-daemon.js
+  - out/main/chunks/**
 # principia:// links (src/main/deepLinks.ts): the packaged app registers itself; they only ever open a page
 protocols:
   - name: Principia link
