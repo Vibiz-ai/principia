@@ -168,6 +168,8 @@ export class Hive {
   commands: import('./commands/wire').CommandWiring | null = null
   /** CLI-FIRST.md §13.3: backups, the wake-up of interrupted sessions, headless serve (runtime/wire.ts) */
   runtime: import('./runtime/wire').RuntimeWiring | null = null
+  /** CLI-FIRST.md §13.3: the session daemon (sessions that outlive a quit); null = every session runs in-app */
+  sessionDaemon: import('./host/wire').SessionDaemonWiring | null = null
   private cloudWiring: CloudWiring | null = null
   /** CLOUD.md §4.1: this Mac's link to a Principia Cloud workspace (built on first use; idle until paired). */
   get cloud(): CloudWiring {
@@ -987,7 +989,9 @@ export class Hive {
   /** The "N sessions will be stopped. Quit?" dialog when something runs; true = go on. A failure here does not block the quit. */
   private async confirmQuit(): Promise<boolean> {
     if (this.forceQuit || process.env.HIVE_SMOKE === '1') return true
-    const nS = this.safe(() => this.sessions?.runningCount() ?? 0, 0)
+    // CLI-FIRST.md §13.3: sessions the daemon keeps running are not stopped by a quit: nothing to ask about them
+    const kept = this.safe(() => this.sessions?.keeping().length ?? 0, 0)
+    const nS = Math.max(0, this.safe(() => this.sessions?.runningCount() ?? 0, 0) - kept)
     const nR = this.safe(() => this.store.listRuns({ status: ['queued', 'running'], limit: 1000 }).length, 0)
     if (nS + nR === 0) return true
     const parts = [nS ? `${nS} session${nS === 1 ? '' : 's'}` : '', nR ? `${nR} run${nR === 1 ? '' : 's'}` : ''].filter(Boolean)
@@ -1038,8 +1042,13 @@ export class Hive {
     for (const t of this.sessionRetries.values()) clearTimeout(t)
     this.sessionRetries.clear()
     // CONTRACT §13: nothing tagged by this Hive outlives it (dev servers, watchers, leftovers nobody stopped)
-    const reaped = this.safe(() => this.reaper?.reapAllSync() ?? 0, 0)
+    // CLI-FIRST.md §13.3: except the trees of the sessions the daemon keeps running
+    const keep = new Set(this.safe(() => this.sessions?.keeping() ?? [], []))
+    const reaped = this.safe(() => this.reaper?.reapAllSync(keep) ?? 0, 0)
     if (reaped) log.info('reaped tagged processes on quit', { count: reaped })
+    if (keep.size) log.info('quit: sessions keep running in the session daemon', { count: keep.size })
+    // an idle daemon (nothing kept) is told to go now; one that keeps sessions runs on
+    await step('session daemon', () => this.sessionDaemon?.host.stop({ keep: keep.size > 0 }))
     await step('indexer', () => this.indexer?.stop())
     await step('tray', () => this.tray?.destroy())
     await step('power', () => (this.blockerId !== null ? powerSaveBlocker.stop(this.blockerId) : undefined))

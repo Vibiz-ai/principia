@@ -61,6 +61,9 @@ import { UpdateService, appCannotSelfUpdate, type Updater } from './updates'
 import { updatesOffReason } from '../shared/updates'
 import { applyPendingRestore } from './db/backup'
 import { wireRuntime } from './runtime/wire'
+import { InAppHost } from './host/processHost'
+import { peerCredPath, startSessionDaemon } from './host/wire'
+import type { ChatHoldMeta } from './chat/chatHub'
 import { BusinessLogins, defaultSystemDir } from './business/logins'
 import { capServeLog, isHeadless, serveLogPath } from './runtime/serve'
 
@@ -147,7 +150,8 @@ if (!app.requestSingleInstanceLock()) {
   const guardedExit = createGuardedExit({
     sessions: () => hive?.sessions,
     // CONTRACT §13: every exit path reaps what this Hive tagged (dev servers, watchers)
-    reap: () => void hive?.reaper?.reapAllSync(),
+    // CLI-FIRST.md §13.3: not the trees of the sessions the session daemon keeps running
+    reap: () => void hive?.reaper?.reapAllSync(new Set(hive.sessions?.keeping() ?? [])),
     realExit: (code) => realExit(code),
     log
   })
@@ -256,6 +260,32 @@ if (!app.requestSingleInstanceLock()) {
       log.error('connections unavailable', { e: String(e) })
     }
 
+    // CLI-FIRST.md §13.3: the session daemon. What it held while Principia was away is taken back below (keep: boot
+    // recovery, memory grants, live dirs and tokens leave those sessions alone). Failure = sessions run in-app.
+    const plainPty = (file: string, args: string[], opts: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string> }) => pty.spawn(file, args, opts)
+    const inAppHost = new InAppHost(plainPty)
+    try {
+      // HIVE_SESSION_HOST=in-app (tests, smoke runs): no daemon is started; one already running is still taken back
+      const forceInApp = process.env.HIVE_SESSION_HOST === 'in-app' || process.env.HIVE_SMOKE === '1'
+      h.sessionDaemon = await startSessionDaemon({
+        userData: paths.userData,
+        mainDir: __dirname,
+        version: app.getVersion(),
+        execPath: process.execPath,
+        peerCred: peerCredPath(__dirname, process.resourcesPath, app.getAppPath()),
+        settings: () => {
+          const s = store.getSettings()
+          return forceInApp ? { ...s, sessionHost: 'in-app' as const } : s
+        },
+        inApp: inAppHost,
+        rowOf: (id) => store.getSession(id),
+        log
+      })
+    } catch (e) {
+      log.error('session daemon unavailable; sessions run in-app', { e: String(e) })
+    }
+    const keepIds: ReadonlySet<string> = h.sessionDaemon?.keep ?? new Set()
+
     // shared memory (MEMORY.md): separate memory.db, opened + migrated by main only. Failure = memory off, Hive runs.
     try {
       const memory = new MemoryService({
@@ -270,7 +300,7 @@ if (!app.requestSingleInstanceLock()) {
         emit: (e) => emit('memory:changed', e),
         log
       })
-      memory.start()
+      memory.start({ keepSessions: keepIds })
       vault.setChangeListener(() => memory.refreshFingerprints())
       h.memory = memory
       // PASSPORT.md §9: v1 memory.db + legacy Passports -> vault, behind memory:vault migrate (h.memory.migrate)
@@ -298,16 +328,16 @@ if (!app.requestSingleInstanceLock()) {
     }
 
     // boot recovery (CONTRACT §3): no zombie sessions
-    const recovered = store.recoverSessions()
+    const recovered = store.recoverSessions(keepIds)
     if (recovered.length) log.info('marked interrupted sessions exited', { count: recovered.length })
 
     // live agents (LIVE.md §1.2, §2, §5): live agents -> failed "Hive quit", open asks -> canceled, live dirs swept
     const live = new LiveStore(db, (t) => vault.redact(t))
     h.live = live
     try {
-      const rec = live.bootRecover()
+      const rec = live.bootRecover(keepIds)
       const ret = live.retention()
-      const swept = sweepLiveDirs(paths.userData)
+      const swept = sweepLiveDirs(paths.userData, keepIds)
       if (rec.agents || rec.asks || ret.agents || swept) log.info('live boot recovery', { ...rec, retention: ret, swept })
     } catch (e) {
       log.warn('live boot recovery failed', { e: String(e) })
@@ -471,6 +501,14 @@ if (!app.requestSingleInstanceLock()) {
       userData: paths.userData,
       emit: (sessionId, seq, ops) => emit('chat:ops', { sessionId, seq, ops }),
       redact: (t) => vault.redact(t),
+      // CLI-FIRST.md §13.3: local Claude chats run in the session daemon (they outlive a quit); it keeps their state
+      ...(h.sessionDaemon
+        ? {
+            host: h.sessionDaemon.host,
+            hold: (sid: string, meta: ChatHoldMeta) => h.sessionDaemon?.host.hold(sid, meta as unknown as Record<string, unknown>),
+            unhold: (sid: string) => h.sessionDaemon?.host.unhold(sid)
+          }
+        : {}),
       killGroup: (pid, sig) => {
         // a cloud chat's process has no local pid (0): -0 would be this app's own group
         if (!(pid > 0)) return false
@@ -494,7 +532,9 @@ if (!app.requestSingleInstanceLock()) {
         }
       }
     })
-    const plainPty = (file: string, args: string[], opts: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string> }) => pty.spawn(file, args, opts)
+    // CLI-FIRST.md §13.3: a plain pane's pty runs in the session daemon too (in-app when there is none)
+    const sessionPty = (file: string, args: string[], opts: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string> }, sessionId: string | undefined) =>
+      h.sessionDaemon && sessionId ? h.sessionDaemon.host.spawnPty(file, args, opts, { sessionId, role: 'pty' }) : plainPty(file, args, opts)
     h.sessions = new SessionManager({
       store,
       cloudConversation: (conv) => h.chats?.cloudOfConversation(conv) ?? false,
@@ -511,7 +551,12 @@ if (!app.requestSingleInstanceLock()) {
         }
       },
       paths,
-      spawnPty: (file, args, opts, host) => (h.chats ? h.chats.spawn(file, args, opts, host, plainPty) : plainPty(file, args, opts)),
+      spawnPty: (file, args, opts, host) => {
+        const plain = (f: string, a: string[], o: typeof opts) => sessionPty(f, a, o, host?.sessionId)
+        return h.chats ? h.chats.spawn(file, args, opts, host, plain) : plain(file, args, opts)
+      },
+      keepOnQuit: () => h.sessionDaemon?.keepOnQuit() ?? false,
+      onHost: (sid, where) => store.setSessionHost(sid, where),
       interactiveSpawn: (profile, opts) => h.engine.providers.interactiveSpawn(profile, opts),
       baseEnv: () => baseChildEnv(),
       secrets: { resolve: (n, companyId) => vault.resolve(n, companyId), redact: (t) => vault.redact(t), names: (n, companyId) => vault.names(n, companyId) },
@@ -586,6 +631,36 @@ if (!app.requestSingleInstanceLock()) {
     } catch {
       /* best effort; sessions retry on spawn */
     }
+    // CLI-FIRST.md §13.3: take back what the session daemon kept running while Principia was away (before the wake queue
+    // brings back the rest, and before the command layer revokes the tokens of sessions that are not running)
+    if (h.sessionDaemon?.held.length) {
+      try {
+        const r = await h.sessionDaemon.reattach({
+          getSession: (id) => store.getSession(id),
+          sessions: h.sessions,
+          chats: h.chats,
+          reopenChannel: (s) => (s.adapter === 'shell' ? null : h.safe(() => liveBridge.reopen({ sessionId: s.id }), null)),
+          grantOf: (sid) => h.memory?.openGrantOf(sid) ?? null,
+          interrupted: (s) => void store.markSessionsInterrupted([s.id]),
+          log
+        })
+        if (r.reattached.length) h.statusChanged()
+      } catch (e) {
+        log.error('session daemon: taking sessions back failed', { e: String(e) })
+      }
+    }
+    // the daemon went away while Principia runs (killed): its sessions are interrupted and come back, 2 at a time
+    h.sessionDaemon?.host.onLost((ids) => {
+      // a quit stops them anyway (and marks what comes back at the next start)
+      if (h.quitting || h.shutdownDone) return
+      const n = h.safe(() => store.markSessionsInterrupted(ids), [] as string[])
+      log.warn('session daemon went away; its sessions come back', { sessions: n.length })
+      // once a fresh daemon answers (or did not), so the sessions brought back run there again
+      const more = (): void => h.safe(() => h.runtime?.wake.more(), undefined)
+      const sd = h.sessionDaemon
+      if (sd && store.getSettings().sessionHost !== 'in-app') void sd.host.ensure().then(more, more)
+      else setTimeout(more, 0)
+    })
     const pruned = h.sessions.pruneOld(7)
     if (pruned) log.info('pruned old exited sessions', { count: pruned })
     // agent trees of sessions pruneOld just deleted (LIVE.md §2 retention)
@@ -647,7 +722,9 @@ if (!app.requestSingleInstanceLock()) {
       offReason: updatesOffReason({ packaged: app.isPackaged, platform: process.platform, env: process.env }),
       work: () => {
         const s = h.status()
-        return { runningSessions: s.runningSessions, runningRuns: s.runningRuns, queuedRuns: s.queuedRuns }
+        // CLI-FIRST.md §13.3: sessions the daemon keeps running go on through the restart: they do not hold it up
+        const kept = h.safe(() => h.sessions.keeping().length, 0)
+        return { runningSessions: Math.max(0, s.runningSessions - kept), runningRuns: s.runningRuns, queuedRuns: s.queuedRuns }
       },
       emit: (s) => emit('updates:changed', s),
       log,

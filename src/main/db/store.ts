@@ -89,6 +89,9 @@ export const DEFAULT_SETTINGS: Settings = {
   betaUpdates: false,
   // CLI-FIRST.md §13.3: interrupted sessions come back at the next start; the VM never runs the brain unless asked
   resumeSessions: true,
+  // §13.3: sessions run in the session daemon and outlive a quit unless the founder turns that off
+  sessionHost: 'daemon',
+  keepAgentsRunning: true,
   serveOnVm: false,
   slackBackfillDays: 7,
   slackTriggerCatchupMin: 10,

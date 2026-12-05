@@ -207,6 +207,8 @@ const settingsPatch = z
     betaUpdates: z.boolean(),
     // CLI-FIRST.md §13.3: sessions come back after a restart or a crash; the cloud VM may run `principia serve` (off)
     resumeSessions: z.boolean(),
+    sessionHost: z.enum(['daemon', 'in-app']),
+    keepAgentsRunning: z.boolean(),
     serveOnVm: z.boolean(),
     slackBackfillDays: z.number().int().min(0).max(90),
     slackTriggerCatchupMin: z.number().int().min(0).max(120),

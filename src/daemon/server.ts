@@ -169,7 +169,7 @@ export class DaemonServer {
       if (await answers(this.socketPath)) throw new Error(`another daemon already answers on ${this.socketPath}`)
       fs.rmSync(this.socketPath, { force: true })
     }
-    const server = net.createServer((sock) => this.accept(sock))
+    const server = net.createServer((sock) => (this.closing ? sock.destroy() : this.accept(sock)))
     this.server = server
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
@@ -199,7 +199,19 @@ export class DaemonServer {
     if (this.tick) clearInterval(this.tick)
     this.tick = null
     if (o.kill) await this.killAll()
-    for (const c of this.clients) c.sock.destroy()
+    // no new connection from here on (a retired daemon never closes its server: see below)
+    const serverClosed = this.retiring || !this.server ? Promise.resolve() : new Promise<void>((r) => this.server!.close(() => r()))
+    // the last events (a process's exit) reach the app before the connection ends: end, then destroy what lingers
+    const ends = [...this.clients].map(
+      (c) =>
+        new Promise<void>((r) => {
+          const t = setTimeout(() => (c.sock.destroy(), r()), 1000)
+          t.unref?.()
+          c.sock.once('close', () => (clearTimeout(t), r()))
+          c.sock.end()
+        })
+    )
+    await Promise.all(ends)
     this.clients.clear()
     if (this.retiring) {
       // libuv unlinks the path a server was bound to when it closes: that is the main path, a fresh daemon's now.
@@ -207,7 +219,7 @@ export class DaemonServer {
       this.server?.unref()
       fs.rmSync(this.socketPath, { force: true })
     } else {
-      await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()))
+      await serverClosed
       try {
         if (fs.existsSync(this.socketPath) && !(await answers(this.socketPath))) fs.rmSync(this.socketPath, { force: true })
       } catch {

@@ -233,6 +233,14 @@ export class WakeQueue {
     this.schedule(0)
   }
 
+  /** Quit: nothing more is brought back by this run (what is pending stays pending for the next start). */
+  stop(): void {
+    this.started = false
+    if (this.timer !== null) (this.d.clearTimer ?? ((t) => clearTimeout(t as NodeJS.Timeout)))(this.timer)
+    this.timer = null
+    this.queue = []
+  }
+
   paused(): boolean {
     try {
       return wakePaused(this.d.db)

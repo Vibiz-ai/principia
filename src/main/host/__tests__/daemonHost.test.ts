@@ -225,6 +225,32 @@ describe('DaemonHost', () => {
     expect(p.lost).toBe(true)
   })
 
+  it('a retired daemon that leaves after its last session ended is not a lost one; its exit arrives first', async () => {
+    const ud = tmp()
+    await server(ud, '1.0.0', 'old').listen()
+    const before = host(ud, '1.0.0', { build: () => 'old' })
+    await before.start()
+    const kept = before.spawnPty('/bin/zsh', [], opts, { sessionId: 's_r', role: 'pty' }) as RemotePty
+    await kept.whenSpawned
+    await before.stop({ keep: true })
+    const after = host(ud, '1.0.1', { build: () => 'new' })
+    const held = await after.start()
+    const old = held.find((x) => x.procs.length)!
+    const { remote, snap } = await after.attach(old.client, old.procs[0]!)
+    const r = remote as RemotePty
+    r.prime(snap.out.start + snap.out.data.length, 0, old.procs[0]!.pid)
+    const lost: string[][] = []
+    after.onLost((ids) => lost.push(ids))
+    const exits: unknown[] = []
+    r.onExit((e) => exits.push(e))
+    // the session ends: the retired daemon exits right after
+    FakePty.all.find((p) => p.pid === old.procs[0]!.pid)!.exit(3)
+    await until(() => old.client.closed)
+    expect(exits).toEqual([{ exitCode: 3, signal: undefined }])
+    expect(lost).toEqual([])
+    expect(r.lost).toBe(false)
+  })
+
   it('the daemon env never carries a session tag or token', () => {
     const env = daemonEnv({ PATH: '/bin', HIVE_SPAWN_ID: 's_x', PRINCIPIA_TOKEN: 'pct_x', HIVE_USER_DATA: '/x', HOME: '/h' })
     expect(env).toEqual({ PATH: '/bin', HOME: '/h', ELECTRON_RUN_AS_NODE: '1' })

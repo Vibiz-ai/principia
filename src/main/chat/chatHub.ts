@@ -247,7 +247,10 @@ export class ChatHub {
       ...(o.attach ? { attach: o.attach } : {}),
       // the daemon keeps what a reattach needs, for chats whose processes it holds
       onState: (state, where) => {
-        if (cloud || !this.d.hold || where !== 'daemon') return
+        if (cloud) return
+        // its processes run in-app now (Settings changed while it slept): no daemon keeps it any more
+        if (where !== 'daemon') return void this.d.unhold?.(id)
+        if (!this.d.hold) return
         this.d.hold(id, { kind: 'chat', v: 1, file, interactiveArgs: args, cwd: opts.cwd, env: opts.env, cols: opts.cols, rows: opts.rows, state })
       },
       killGroup: this.d.killGroup,

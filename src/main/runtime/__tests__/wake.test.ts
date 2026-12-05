@@ -103,6 +103,13 @@ d('sessions come back after a restart or a crash', () => {
     q.more() // nothing new: nothing twice
     await ck.advance(10_000)
     expect(restarted).toHaveLength(3)
+    // a quit: nothing more comes back in this run, even if the daemon goes away during it
+    q.stop()
+    session('s_4', { companyId: 'co_x' })
+    store.markSessionsInterrupted(['s_4'], new Date(now))
+    q.more()
+    await ck.advance(10_000)
+    expect(restarted).toHaveLength(3)
   })
 
   it('orders open panes, then General, then the newest', () => {

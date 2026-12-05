@@ -357,8 +357,9 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
   const audit = new Audit(db, redact)
   const approvals = new Approvals(db)
   const limits = new Limits(db)
-  // a fresh start: nothing from before the quit is still running
-  tokens.revokeAllOwned()
+  // a fresh start: nothing from before the quit is still running, except the sessions the session daemon kept running
+  // (taken back already: CLI-FIRST.md §13.3); their tokens keep working and still die when they end
+  tokens.revokeAllOwned(new Set(h.safe(() => h.sessions?.heldIds() ?? [], [] as string[])))
   requests.failInterrupted()
   approvals.setSink(askSink(h))
 

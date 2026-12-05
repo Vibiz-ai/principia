@@ -120,17 +120,27 @@ export function wireRuntime(h: Hive, o: { headless: boolean; restored: RestoreRe
       pause: () => wake.pause(),
       resume: () => wake.resume()
     },
-    daemon: () => {
+    daemon: async () => {
+      // CLI-FIRST.md §13.3: the session daemon holds the sessions' processes (they outlive a quit, a crash, an update)
+      const sd = h.sessionDaemon ? await h.sessionDaemon.status().catch((e: unknown) => ({ host: 'in-app' as const, lastError: String(e) })) : null
+      const held = new Set(h.safe(() => h.sessions.heldIds(), [] as string[]))
       const live = h.sessions.liveIds().map((id) => {
         const s = h.store.getSession(id)
-        return { id, title: s?.title ?? id, adapter: s?.adapter ?? null, pid: s?.pid ?? null, companyId: s?.companyId ?? null, location: s?.location ?? 'mac' }
+        return { id, title: s?.title ?? id, adapter: s?.adapter ?? null, pid: s?.pid ?? null, companyId: s?.companyId ?? null, location: s?.location ?? 'mac', host: held.has(id) ? ('daemon' as const) : ('in-app' as const) }
       })
       const newest: BackupEntry | undefined = listBackups(userData)[0]
+      const d = sd && 'daemon' in sd ? (sd.daemon as { pid: number; version: string } | null) : null
       return {
-        // the PTYs live in this process; a separate session daemon is not built yet (docs/CLI-FIRST.md §13.3.1)
-        host: 'in-app' as const,
-        survives: { appRestart: 'resumed' as const, crash: 'resumed' as const },
-        pid: process.pid,
+        host: d ? ('daemon' as const) : ('in-app' as const),
+        // the daemon's own pid and version when it holds the sessions, else this app's
+        pid: d?.pid ?? process.pid,
+        version: d?.version ?? app.getVersion(),
+        sessions: live.filter((x) => x.host === (d ? 'daemon' : 'in-app')).length,
+        app: { pid: process.pid, version: app.getVersion() },
+        ...(sd ? { sessionDaemon: sd } : {}),
+        survives: d
+          ? { appQuit: h.settings().keepAgentsRunning !== false ? ('reattached' as const) : ('resumed' as const), appCrash: 'reattached' as const, update: 'reattached' as const, daemonCrash: 'resumed' as const }
+          : { appRestart: 'resumed' as const, crash: 'resumed' as const },
         headless: o.headless,
         upSince: new Date(o.startedAt).toISOString(),
         live,
@@ -147,10 +157,17 @@ export function wireRuntime(h: Hive, o: { headless: boolean; restored: RestoreRe
     host,
     markQuit: () => {
       if (h.settings().resumeSessions === false) return 0
-      const ids = h.sessions.liveIds().map((id) => ({ id, open: h.safe(() => h.sessionVisible(id), false) }))
+      // CLI-FIRST.md §13.3: the ones the session daemon keeps running are taken back, not brought back
+      const kept = new Set(h.safe(() => h.sessions.keeping(), [] as string[]))
+      const ids = h.sessions
+        .liveIds()
+        .filter((id) => !kept.has(id))
+        .map((id) => ({ id, open: h.safe(() => h.sessionVisible(id), false) }))
       return ids.length ? markInterruptedAtQuit(h.db, ids) : 0
     },
     close: () => {
+      // a quit: nothing is brought back while the sessions stop (what was marked comes back at the next start)
+      wake.stop()
       backups.stop()
       if (restartTimer) clearTimeout(restartTimer)
     }

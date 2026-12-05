@@ -21,7 +21,7 @@ export interface RuntimeHost {
     cancelRestore(): { canceled: boolean }
   }
   wake: { status(): WakeStatus; pause(): WakeStatus; resume(): WakeStatus }
-  daemon(): Record<string, unknown>
+  daemon(): Record<string, unknown> | Promise<Record<string, unknown>>
   headless(): boolean
 }
 

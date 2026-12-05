@@ -162,8 +162,10 @@ export class DaemonHost implements ProcessHost {
       if (expected || this.stopped) return
       const lost = [...this.remotes].filter((r) => r.client === c && !r.exited)
       const ids = [...new Set(lost.map((r) => r.sessionId))]
+      // a retired daemon leaves once its last session ended: nothing was lost
+      if (!ids.length && !primary) return
       this.o.log?.warn('daemon: the session daemon went away', { sessions: ids.length, primary })
-      for (const cb of this.lostCbs) {
+      if (ids.length) for (const cb of this.lostCbs) {
         try {
           cb(ids)
         } catch {
@@ -258,6 +260,8 @@ export class DaemonHost implements ProcessHost {
   /** Takes a held process back: the proxy (prime it after using the snapshot) and the snapshot. */
   async attach(client: DaemonClient, proc: ProcInfo, from: { out?: number; err?: number; in?: number } = {}): Promise<{ remote: RemotePty | RemoteChild; snap: AttachResult }> {
     const remote = proc.kind === 'pty' ? RemotePty.attach(client, proc.procId, proc.sessionId) : RemoteChild.attach(client, proc.procId, proc.sessionId)
+    // known now (the reaper and the peer check need it before the snapshot is used)
+    remote.pid = proc.pid
     const snap = await client.request<AttachResult>('attach', { procId: proc.procId, from: from.out ?? 0, errFrom: from.err ?? 0, inFrom: from.in ?? 0 })
     if (!snap.info.exited) this.track(remote)
     return { remote, snap }
@@ -276,11 +280,14 @@ export class DaemonHost implements ProcessHost {
   }
 
   /** A session the daemon keeps for the app while it is away (a chat between processes). */
-  hold(sessionId: string, meta: Record<string, unknown>, client: DaemonClient | null = this.client): void {
-    client?.cast('hold', { sessionId, meta })
+  hold(sessionId: string, meta: Record<string, unknown>, client: DaemonClient | null = this.clientOfSession(sessionId) ?? this.client): void {
+    if (!client || client.closed) return
+    client.cast('hold', { sessionId, meta })
+    // one daemon keeps it (a retired one that kept it before lets go, so it can exit)
+    for (const c of [this.client, ...this.others]) if (c && c !== client && !c.closed) c.cast('unhold', { sessionId })
   }
   unhold(sessionId: string): void {
-    for (const c of [this.client, ...this.others]) c?.cast('unhold', { sessionId })
+    for (const c of [this.client, ...this.others]) if (c && !c.closed) c.cast('unhold', { sessionId })
   }
   /** The app's view of a process changed (a chat's mode): kept for its next reattach. */
   setMeta(remote: RemotePty | RemoteChild, meta: Record<string, unknown>): void {
