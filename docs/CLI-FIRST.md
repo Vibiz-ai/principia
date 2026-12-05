@@ -1,10 +1,11 @@
 # Principia, CLI-first (one command layer)
 
 Status: approved design; built on branch `feat/cli-first`: the Foundation (§13.1), the CLI (§13.2, the packaged
-app's `principia` included), the Runtime (§13.3, minus the session daemon and Web Push), the Business layer (§13.4,
+app's `principia` included), the Runtime (§13.3, minus Web Push; the session daemon on `feat/session-daemon`,
+§13.3.2), the Business layer (§13.4,
 with approval pushes to the iPhone app), the Extras (§13.5) and the UI phase (§13.6), plus the founder-token decision
-(§3.3: every write from the founder's paired terminal waits for a tap). §13.1.1, §13.2.1, §13.3.1, §13.4.1, §13.5.1
-and §13.6.1 say where each differs from the design and why; **Not yet** (§13.7) lists what is left. This doc wins on the command layer; CONTRACT.md still
+(§3.3: every write from the founder's paired terminal waits for a tap). §13.1.1, §13.2.1, §13.3.1, §13.3.2, §13.4.1,
+§13.5.1 and §13.6.1 say where each differs from the design and why; **Not yet** (§13.7) lists what is left. This doc wins on the command layer; CONTRACT.md still
 wins on the IPC types it describes. If code and this doc disagree, fix one of them in the same commit.
 
 Principia is a business IDE: businesses with their own keys, memory, agents, board, Forum, Slack, connections, autopilot
@@ -1200,7 +1201,8 @@ Built (commits on `feat/cli-first`, command schema **1.2**):
 
 Not built in this phase (remaining, exactly):
 
-1. **The session daemon** (`src/daemon/main.ts`, `ProcessHost`, `daemon-v1.sock`, 2 MB ring buffers, reattach): PTYs
+1. **The session daemon** (`src/daemon/main.ts`, `ProcessHost`, `daemon-v1.sock`, 2 MB ring buffers, reattach): *built
+   afterwards on `feat/session-daemon`, see §13.3.2; what follows is how this phase left it.* PTYs
    still live in the app process. "Survive a restart" is therefore *resume*, not *reattach*: the agent's conversation
    and the terminal's scrollback come back, but a process running inside a terminal (a dev server, a long build) is
    stopped at quit and is not running after it. Doing it needs `SessionManager.create` to become async (its PTY's pid
@@ -1236,6 +1238,119 @@ Fixer re-run (same setup): `backup restore <id> --yes --request-id qa-restore-00
 `--retry-request qa-restore-0001` → `replayed: true`, no second restart, one pre-restore backup, `requestsCarried: 2`;
 a corrupted backup's `backup verify` → exit 1 (`conflict`); `serve.log` 0 bytes after the headless run and its restart
 (every line in `main.log`).
+
+#### 13.3.2 The session daemon as built (`feat/session-daemon`)
+
+Terminals and agent chats now survive a quit, a crash or an update of the app, the way Orca's terminal daemon does.
+
+- **The process** (`src/daemon/main.ts`, built as `out/main/session-daemon.js`): the app's own binary run as node
+  (`ELECTRON_RUN_AS_NODE=1`), detached in its own session and process group, cwd = the data folder. Its env is the
+  app's without anything that would make it look like a session or the app (`HIVE_SPAWN_ID`, `HIVE_USER_DATA`,
+  `PRINCIPIA_TOKEN`, `PRINCIPIA_SOCKET`, `HIVE_DEV_FOUNDER_CLI`, Electron's switches, the LaunchAgent label;
+  `launch.ts`). It takes the data folder on its argv, logs to `<userData>/logs/daemon.log` (cut at 5 MB), ignores
+  SIGHUP and SIGPIPE (a terminal or parent going away never stops it), and stops with everything it holds on SIGTERM.
+  It loads everything it needs at start (node-pty, the peer addon), so an update that replaces the bundle under it
+  never pulls a file from under it. In the packaged app it runs from `app.asar.unpacked` with its chunks
+  (`electron-builder.yml` asarUnpack); node-pty is loaded through `app.asar` (`src/daemon/ptyPath.ts`), because
+  loaded from the unpacked copy node-pty looks for `app.asar.unpacked.unpacked/…/spawn-helper` and every pty spawn
+  fails (found by running the `pack:dir` build).
+- **The socket**: `<userData>/run/daemon-v1.sock`, 0600 in a 0700 folder (umask while binding, then chmod), and
+  `run/daemon-v1.json` (pid, version, build, protocol). When the path is too long for a unix socket (macOS ~100 bytes)
+  it moves to `$TMPDIR/principia-<hash of userData>/daemon-v1.sock`, still one per data folder. A second daemon for the
+  same folder refuses to start while one answers. Every daemon is keyed to its own data folder, so a test or QA
+  instance's daemon can never reach, attach to or stop the installed app's.
+  - **Peer check** (`src/daemon/peer.ts`, LOCAL_PEERPID through `native/peercred`): another user is refused, and so is
+    any process inside a session the daemon holds (its descendant, a process tagged with this data folder, a process on
+    a held terminal's tty), anything running as a script (`ELECTRON_RUN_AS_NODE` in its env) and any executable other
+    than the app's own. An agent can therefore never drive the daemon (write into another session, read its rings).
+    Without the addon (a dev build that did not build it) the socket's mode is the guard and the log says so.
+- **Protocol v1** (`src/daemon/protocol.ts`): NDJSON, 8 MB per line. The client says `hello {proto, minor, app, role}`;
+  the daemon answers `hello {daemon: "<version>+<build>", proto, minor, features, minClientProto, retiring}` or closes
+  with a reason (another major). Then `req {id, m, p}` → `res`, `cast` (no answer), and events `ev {proc, s, at, d}` /
+  `exit`. Methods: `status`, `spawn` (pty or pipe), `list`, `attach {from}`, `detach`, `write`, `end` (stdin),
+  `resize`, `signal {sig, group}`, `release`, `mark`, `meta`, `hold`/`unhold`, `retire`, `shutdown {kill}`. Each
+  process has a 2 MB ring for its pty output or stdout, 256 KB for stderr and 256 KB recording what the app wrote to
+  its stdin, all with monotonic offsets: attach replays from an offset, and the app marks the offset it has logged
+  (every 2 s and at quit) so a reattach appends exactly what the app missed. An exited process stays listed (code,
+  signal, rings) until the app releases it or for 24 h.
+- **Hosts** (`src/main/host/processHost.ts`): one `ProcessHost` interface, `InAppHost` (node-pty / child_process in the
+  app, as before) and `DaemonHost` (`daemonHost.ts`, proxies `RemotePty` / `RemoteChild` in `remote.ts` that are a
+  `PtyLike` / `ChildLike`). Settings `sessionHost` picks the host for new sessions, default `'daemon'`
+  (`HIVE_SESSION_HOST=in-app` or `HIVE_SMOKE=1` force in-app; a daemon already running is still taken back). Plain
+  panes (shell, Codex or any CLI in a terminal) and local Claude chats (the stream-json CLI and terminal mode) run in
+  the daemon. When no daemon answers a spawn falls back to in-app (that session ends with the app, as before) and the
+  daemon is started again.
+  - *Differs:* `SessionManager.create` stays synchronous. A daemon pty's pid is 0 until the daemon answers
+    (`whenSpawned`); the reaper registration and the row's pid follow then, `killGroup` refuses pid ≤ 1 (never the
+    app's own group). The row says where it runs (`sessions.host`).
+  - *Differs:* cloud chats (their process is the cloud link) and Codex app-server chats (their state cannot be rebuilt
+    from a replay yet) stay in-app: a quit stops them and the wake queue brings them back, as before.
+- **Chats** (`chatHub.ts`, `chatSession.ts`, `chatReplay.ts`): the daemon holds a chat's state for the app (`hold`:
+  how to start its CLI again, its conversation, mode, model, permission mode), updated when it changes. Taken back, a
+  chat is rebuilt without starting a process: its items from Claude's transcript, then from the daemon's stdout ring
+  the turn still running (lines after the last `result`, minus what the transcript already has, counted per message
+  content block, and minus replayed user lines it has), the `initialize` answer for its menus (from the stdin and
+  stdout rings), permission / question / plan requests already answered from Principia shown as answered (their
+  answers are in the stdin ring) and the open ones asked again. The stream then goes on from where the ring ends (an
+  unfinished last line seeds the parser). A chat that was asleep comes back asleep; one in terminal mode gets its pty
+  back. Request ids carry a per-process random prefix so a reattached chat never reuses one.
+- **Start** (`src/main/host/wire.ts`, `reattach.ts`): right after the Hive object, before memory, the app connects (10 s
+  cap). `keep` = the sessions a daemon still holds whose rows are running. Boot recovery leaves them alone:
+  `recoverSessions(keep)`, memory grants and their spawn files stay open (SQLite and vault backends), their live dirs
+  stay and their old live tree ends quietly ("Principia restarted", not "Hive quit"), and the command layer does not
+  revoke their tokens. Once the session manager and the chat hub exist, each held session is taken back: the newest
+  live process attached from its mark (log + what it printed meanwhile; the same row, token, memory grant and live dir
+  reopened to read only new hook lines), a session whose process ended while the app was away is ended normally (its
+  last output logged, exit code kept, tree reaped, token revoked: not "interrupted"), a process whose session is gone
+  is stopped, and one that cannot be taken back is marked interrupted for the wake queue.
+- **Tokens and the peer check**: a session's token is the same row in `cmd_tokens` (hash only); the held process's pid
+  is registered with the reaper again, so the command socket's peer check finds the caller in that session's tree and
+  the token keeps working; it still dies when the session ends (`reaper` → `revokeOwner`). The founder's token stays
+  refused from inside a held session: the tree, the env tag and the tty checks hold whatever the parent is, and a
+  process with no terminal under the (scripted, launchd-adopted) daemon counts as detached from a session.
+- **The daemon going away** (`kill -9`): its ptys hang up and its chat CLIs see stdin close. The app marks those
+  sessions interrupted (crash) and, once a fresh daemon answers, the wake queue brings them back two at a time, five
+  seconds apart (`WakeQueue.more`). A chat whose daemon went away ends instead of restarting its CLI itself, so the
+  conversation never runs twice. Never during a quit (`WakeQueue.stop`).
+- **Quit**: Settings › General › "Keep agents running when Principia quits" (`keepAgentsRunning`, default on). On: the
+  sessions the daemon holds are let go (their output logged and marked), not killed; the "Quit?" dialog counts only the
+  sessions a quit stops (so with only kept sessions it asks nothing), `markQuit` leaves them out, the quit's reaper
+  sweep skips their trees, and the updater's "work in progress" count leaves them out (an update restart does not wait
+  for them). Off: a quit stops them as before (marked to come back at the next start), then an idle daemon is told to
+  exit. A daemon with nothing live and no app connected exits after 10 minutes.
+- **Update handover** (§13.3 "an app update must reattach to a previous-version daemon or hand over"): a daemon's name
+  is `<app version>+<build>` (build = mtime + size of its script). At start the app connects to every retired socket and
+  to the main one. A daemon of the same protocol major but another build is asked to `retire`: it moves its socket aside
+  (`daemon-v1-retired-<pid>.sock`), starts nothing new, keeps serving what it holds and exits once nothing is live or
+  held. The app keeps talking to it for those sessions and starts a daemon of its own build for new ones. Nothing is
+  killed. A daemon of another major refuses the app and is left alone (its sessions run on). A retired daemon ends its
+  connections gracefully, so a process's last exit reaches the app before the daemon leaves (otherwise it read as a
+  lost daemon and the session was "brought back").
+- **`principia daemon status`**: `host: "daemon"`, the daemon's `pid` and `version`, `sessions`, the app's pid and
+  version, `sessionDaemon` (its processes and holds, retired daemons still serving, where new sessions go, whether a
+  quit keeps them), `survives` (`appQuit`, `appCrash`, `update`: reattached; `daemonCrash`: resumed), and `host` per
+  live session. With no daemon: `host: "in-app"` as before.
+
+QA run (dev build `npx electron-vite build`, then the unsigned `npm run pack:dir` app; each a separate instance:
+`HIVE_USER_DATA`, `HOME` and `CLAUDE_CONFIG_DIR` temp folders, a fake `claude` and `codex` first on PATH that stream a
+reply as 30 messages a second apart, `--use-mock-keychain`; the founder's data, /Applications/Principia.app and its
+daemon untouched; everything started was stopped, daemons included):
+1. A shell running `while true; echo loop-$i; sleep 1` and a fake-Claude chat mid-reply; SIGTERM quit: both processes
+   still running under the daemon (ppid 1); relaunch: "reattached 2", the shell's scrollback continuous `loop-1 …
+   loop-45` with no gap, still counting, Ctrl-C and `echo` answered; the chat showed every tick once and the next turn
+   streamed.
+2. `kill -9` of the app mid-reply: relaunch reattached both; the chat went on `tick 18 → 22`, no item twice.
+3. `kill -9` of the daemon with 4 sessions: interrupted, brought back 22:39:08 (2) and :13 (2); after the fix above
+   they run in the fresh daemon.
+4. The daemon script rebuilt between quit and relaunch (a new build): "another build holds sessions; handing over", the
+   old daemon retired (`daemon-v1-retired-44175.sock`), its shell and chat taken back and answering, new sessions in
+   the new daemon; the old one exited once its sessions ended.
+5. Setting off: quit stopped every process, the daemon closed ("asked by the app"), the sessions came back at the next
+   start as before.
+6. From the reattached shell `principia agent-context` answered as `general/<that session>` with the token minted before
+   two restarts; the founder token from the same shell: `peer_refused` (exit 5).
+7. Packaged (`pack:dir`): the daemon runs from `Contents/Resources/app.asar.unpacked/out/main/session-daemon.js`; a
+   shell loop and a chat survived a quit and were reattached with their scrollback, streaming and input.
 
 ### 13.4 Business
 
@@ -1467,8 +1582,18 @@ Where it differs from §13.6, and why:
 
 Honest list of what this branch does not do (larger items, not part of the final fix run):
 
-- **The session daemon** (§13.3): sessions still live in the app's process; `principia serve` runs the layer without
-  a window, not a separate terminal daemon that survives app restarts.
+- **The session daemon** (§13.3.2), what is left:
+  - A real auto-update (Squirrel.Mac installing a signed release under a running daemon) was not run: an unsigned
+    build cannot update. Checked instead: the daemon ships unpacked, loads everything at start, is not the app's child
+    (ShipIt waits only for the app), and a new build hands over (QA 4).
+  - Cloud chats and Codex app-server chats stay in-app (a quit stops them; the wake queue resumes them).
+  - The real Claude CLI was not used in QA (a fake that streams); a permission request open across a reattach is
+    covered by tests only. A turn that printed more than the 2 MB ring since the app left loses the start of its
+    unfinished part (finished messages come from the transcript).
+  - The menu's Quit was not clicked (QA quit with SIGTERM, the same path minus the dialog); the idle exit after 10
+    minutes and `principia serve` / the LaunchAgent with a daemon were not run live (tests only).
+  - When the daemon does not answer within 10 s at start, the sessions it holds are treated as crashed and resumed
+    while still running in it (two copies) until it is reachable again.
 - **PWA Web Push** (§13.3): approval pushes go to the iPhone app only; the phone web app gets no push.
 - **Every view on `cmd()`** (§13.6.1 point 1): the remaining views still call the per-channel facade (which ends in
   the same layer as founder/ui), unpaged.
