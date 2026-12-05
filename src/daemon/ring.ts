@@ -43,11 +43,13 @@ export class Ring {
     return this.first + this.size
   }
 
-  /** What was written from `from` on (clamped to what is kept). */
-  since(from = 0): { start: number; data: string } {
+  /** What was written from `from` on (clamped to what is kept), at most `max` units of it. */
+  since(from = 0, max = Infinity): { start: number; data: string } {
     const at = Math.max(this.first, Math.min(from, this.end))
     if (at === this.end) return { start: at, data: '' }
     if (this.chunks.length > 1) this.chunks = [this.chunks.join('')]
-    return { start: at, data: (this.chunks[0] ?? '').slice(at - this.first) }
+    const off = at - this.first
+    const n = Number.isFinite(max) && max > 0 ? Math.floor(max) : Infinity
+    return { start: at, data: (this.chunks[0] ?? '').slice(off, n === Infinity ? undefined : off + n) }
   }
 }

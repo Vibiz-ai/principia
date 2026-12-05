@@ -5,7 +5,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { Ring } from '../ring'
 import { DaemonServer, type DaemonPty } from '../server'
-import { LineReader, daemonSocketPath } from '../protocol'
+import { ATTACH_CHUNK, LineReader, MAX_LINE, daemonSocketPath } from '../protocol'
 import { DaemonClient, DaemonConnectError } from '../../main/host/daemonClient'
 import type { AttachResult, DaemonStatus, ProcInfo } from '../protocol'
 import { budget } from '../../test/timing'
@@ -240,7 +240,7 @@ describe('session daemon', () => {
     expect((await b.request<{ holds: unknown[] }>('list', {})).holds).toEqual([])
   })
 
-  it('exits after the idle time with nothing live and no app; never while a process runs', async () => {
+  it('exits after the idle time with nothing kept and no app; never while a process runs', async () => {
     let now = 1_000_000
     const { socketPath, exits, server } = await makeServer({ now: () => now, idleMs: 600_000 })
     const a = await connect(socketPath)
@@ -252,6 +252,12 @@ describe('session daemon', () => {
     expect(exits).toEqual([])
     FakePty.last!.exit(0)
     server.onTick()
+    // the app comes back and takes the exit: from then on nothing is kept
+    const b = await connect(socketPath)
+    await b.request('release', { procId: 'p5' })
+    b.close()
+    await new Promise((r) => setTimeout(r, 40))
+    server.onTick()
     now += 599_000
     server.onTick()
     expect(exits).toEqual([])
@@ -259,6 +265,76 @@ describe('session daemon', () => {
     server.onTick()
     await until(() => exits.length === 1)
     expect(fs.existsSync(socketPath)).toBe(false)
+  })
+
+  it('QA: never idles out while it keeps an exit or a hold for the app that is away (output, exit code, an asleep chat)', async () => {
+    let now = 1_000_000
+    const { socketPath, exits, server } = await makeServer({ now: () => now, idleMs: 600_000 })
+    const a = await connect(socketPath)
+    await a.request('spawn', { procId: 'p9', sessionId: 's_9', kind: 'pty', spec: { file: '/bin/zsh', args: [], cwd: '/' } })
+    await a.request('hold', { sessionId: 's_10', meta: { kind: 'chat' } })
+    a.close()
+    await new Promise((r) => setTimeout(r, 40))
+    FakePty.last!.emit('BUILD FINISHED')
+    FakePty.last!.exit(4)
+    server.onTick()
+    for (let i = 0; i < 12; i++) {
+      now += 3600_000
+      server.onTick()
+    }
+    expect(exits).toEqual([])
+    expect(server.status().holds).toEqual(['s_10'])
+    // the app comes back: the session's last output and exit code are still there
+    const b = await connect(socketPath)
+    const r = await b.request<{ procs: ProcInfo[] }>('list', {})
+    expect(r.procs).toMatchObject([{ procId: 'p9', exited: { code: 4 } }])
+    const snap = await b.request<{ out: { data: string } }>('attach', { procId: 'p9', from: 0 })
+    expect(snap.out.data).toBe('BUILD FINISHED')
+    b.close()
+    await new Promise((r) => setTimeout(r, 40))
+    // an exit nobody takes is kept 24 h, a hold 7 days; then the daemon may go
+    now += 13 * 3600_000
+    server.onTick()
+    expect(server.status().procs).toEqual([])
+    expect(exits).toEqual([])
+    now += 7 * 24 * 3600_000
+    server.onTick()
+    expect(server.status().holds).toEqual([])
+    now += 600_001
+    server.onTick()
+    await until(() => exits.length === 1)
+  })
+
+  it('a process signalled with release is forgotten once it ends (a discarded session keeps nothing)', async () => {
+    const { socketPath, server } = await makeServer()
+    const a = await connect(socketPath)
+    await a.request('spawn', { procId: 'p11', sessionId: 's_11', kind: 'pty', spec: { file: '/bin/zsh', args: [], cwd: '/' } })
+    await a.request('signal', { procId: 'p11', sig: 'SIGHUP', group: false, release: true })
+    expect(FakePty.last!.killed).toEqual(['SIGHUP'])
+    expect(server.status().procs).toHaveLength(1)
+    FakePty.last!.exit(0)
+    await until(() => server.status().procs.length === 0)
+  })
+
+  it('attach and read send a long ring in bounded lines (control bytes would blow one line past MAX_LINE)', async () => {
+    const { socketPath } = await makeServer()
+    const a = await connect(socketPath)
+    await a.request('spawn', { procId: 'p12', sessionId: 's_12', kind: 'pty', spec: { file: '/bin/zsh', args: [], cwd: '/' } })
+    const bin = Array.from({ length: 64 * 1024 }, (_, i) => String.fromCharCode(1 + (i % 14))).join('')
+    for (let i = 0; i < 40; i++) FakePty.last!.emit(bin)
+    const snap = await a.request<{ info: ProcInfo; out: { start: number; data: string } }>('attach', { procId: 'p12', from: 0, max: ATTACH_CHUNK })
+    expect(snap.out.data.length).toBe(ATTACH_CHUNK)
+    expect(JSON.stringify(snap.out.data).length).toBeLessThan(MAX_LINE)
+    let end = snap.out.start + snap.out.data.length
+    let all = snap.out.data
+    while (end < snap.info.out.end) {
+      const r = await a.request<{ start: number; data: string }>('read', { procId: 'p12', ring: 'out', from: end, max: 10 * 1024 * 1024 })
+      expect(r.data.length).toBeLessThanOrEqual(ATTACH_CHUNK)
+      all += r.data
+      end = r.start + r.data.length
+    }
+    expect(all.length).toBe(snap.info.out.end - snap.info.out.start)
+    expect(all.slice(-bin.length)).toBe(bin)
   })
 
   it('an app connected keeps it from going idle', async () => {
@@ -305,6 +381,10 @@ describe('session daemon', () => {
     expect((await viaRetired.request<{ procs: ProcInfo[] }>('list', {})).procs).toHaveLength(1)
     expect(old.exits).toEqual([])
     pty.exit(0)
+    // its exit is kept until the app takes it
+    await new Promise((r) => setTimeout(r, 100))
+    expect(old.exits).toEqual([])
+    await viaRetired.request('release', { procId: 'p6' })
     await until(() => old.exits.length === 1)
     expect(fs.existsSync(r.socketPath)).toBe(false)
     expect(fs.existsSync(fresh.socketPath)).toBe(true)

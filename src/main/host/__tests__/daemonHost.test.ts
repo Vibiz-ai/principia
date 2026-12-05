@@ -95,6 +95,7 @@ function host(userData: string, version: string, o: Partial<ConstructorParameter
     useForNew: () => true,
     inApp,
     launchWaitMs: budget(2000),
+    reconnectDelaysMs: [0, 50, 100],
     ...o
   })
   hosts.push(h)

@@ -45,7 +45,7 @@ const tmp = (): string => {
 const inApp = new InAppHost(() => ({ pid: 1, onData: () => null, onExit: () => null, write: () => undefined, resize: () => undefined, kill: () => undefined }) as PtyLike)
 
 describe('QA: a daemon of another data folder', () => {
-  it.fails('is not taken back, retired or discarded by an app of a different data folder (symlinked run dir)', async () => {
+  it('is not taken back, retired or discarded by an app of a different data folder (symlinked run dir)', async () => {
     const a = tmp()
     const b = tmp()
     const sockA = daemonSocketPath(a)
@@ -66,5 +66,49 @@ describe('QA: a daemon of another data folder', () => {
     const held = await hb.start()
     // B must not see (and so never discard or retire) A's sessions
     expect(held.flatMap((h) => h.procs.map((x) => x.sessionId))).toEqual([])
+    expect(hb.connected()).toBe(false)
+    expect(hb.lastError).toMatch(/another data folder/)
+    // A's daemon and its session are untouched
+    expect(srv.status()).toMatchObject({ retiring: false, procs: [{ sessionId: 's_of_a', live: true }] })
+  })
+
+  it('another build of a different data folder is never retired, and nothing is launched over it', async () => {
+    const a = tmp()
+    const b = tmp()
+    const sockA = daemonSocketPath(a)
+    const srv = new DaemonServer({ userData: a, version: '1.0.0', build: 'old', socketPath: sockA, spawnPty: () => new FakePty(), spawnPipe: () => { throw new Error('no') }, killGroup: () => false, exit: () => undefined, tickMs: 20 })
+    servers.push(srv)
+    await srv.listen()
+    const ha = new DaemonHost({ userData: a, appVersion: '1.0.0', build: () => 'old', launch: async () => undefined, useForNew: () => true, inApp, launchWaitMs: budget(1000) })
+    hosts.push(ha)
+    await ha.start()
+    const p = ha.spawnPty('/bin/zsh', [], { name: 'xterm', cols: 80, rows: 24, cwd: '/', env: {} }, { sessionId: 's_of_a', role: 'pty' })
+    await (p as unknown as { whenSpawned: Promise<number> }).whenSpawned
+    await ha.stop({ keep: true })
+
+    let launched = 0
+    // B is a newer build and new sessions go to the daemon: it would retire an own-folder daemon and launch a fresh one
+    const hb = new DaemonHost({ userData: b, socketPath: sockA, appVersion: '1.0.1', build: () => 'new', launch: async () => void launched++, useForNew: () => true, inApp, launchWaitMs: budget(1000) })
+    hosts.push(hb)
+    expect(await hb.start()).toEqual([])
+    expect(launched).toBe(0)
+    expect(srv.status()).toMatchObject({ retiring: false, procs: [{ sessionId: 's_of_a', live: true }] })
+    // its spawns run in-app
+    expect((hb.spawnPty('/bin/zsh', [], { name: 'xterm', cols: 80, rows: 24, cwd: '/', env: {} }, { sessionId: 's_b', role: 'pty' }) as { hosted?: string }).hosted).not.toBe('daemon')
+    expect(await hb.ensure()).toBeNull()
+    expect(launched).toBe(0)
+  })
+
+  it('the same data folder reached through another spelling (a symlink to it) is still its own', async () => {
+    const a = tmp()
+    const link = path.join(tmp(), 'ud-link')
+    fs.symlinkSync(a, link)
+    const srv = new DaemonServer({ userData: a, version: '1.0.0', build: 'b1', socketPath: daemonSocketPath(a), spawnPty: () => new FakePty(), spawnPipe: () => { throw new Error('no') }, killGroup: () => false, exit: () => undefined, tickMs: 20 })
+    servers.push(srv)
+    await srv.listen()
+    const h = new DaemonHost({ userData: link, socketPath: daemonSocketPath(a), appVersion: '1.0.0', build: () => 'b1', launch: async () => undefined, useForNew: () => true, inApp, launchWaitMs: budget(1000) })
+    hosts.push(h)
+    await h.start()
+    expect(h.connected()).toBe(true)
   })
 })

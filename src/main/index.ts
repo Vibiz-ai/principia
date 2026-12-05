@@ -631,6 +631,20 @@ if (!app.requestSingleInstanceLock()) {
     } catch {
       /* best effort; sessions retry on spawn */
     }
+    // the daemon went away while Principia runs (killed; a dropped connection to a live daemon is reconnected, not
+    // this): its sessions are interrupted and come back, 2 at a time. Registered before the boot reattach below, so a
+    // daemon that dies while sessions are being taken back is handled the same way.
+    h.sessionDaemon?.host.onLost((ids) => {
+      // a quit stops them anyway (and marks what comes back at the next start)
+      if (h.quitting || h.shutdownDone) return
+      const n = h.safe(() => store.markSessionsInterrupted(ids), [] as string[])
+      log.warn('session daemon went away; its sessions come back', { sessions: n.length })
+      // once a fresh daemon answers (or did not), so the sessions brought back run there again
+      const more = (): void => h.safe(() => h.runtime?.wake.more(), undefined)
+      const sd = h.sessionDaemon
+      if (sd && store.getSettings().sessionHost !== 'in-app') void sd.host.ensure().then(more, more)
+      else setTimeout(more, 0)
+    })
     // CLI-FIRST.md §13.3: take back what the session daemon kept running while Principia was away (before the wake queue
     // brings back the rest, and before the command layer revokes the tokens of sessions that are not running)
     if (h.sessionDaemon?.held.length) {
@@ -649,18 +663,6 @@ if (!app.requestSingleInstanceLock()) {
         log.error('session daemon: taking sessions back failed', { e: String(e) })
       }
     }
-    // the daemon went away while Principia runs (killed): its sessions are interrupted and come back, 2 at a time
-    h.sessionDaemon?.host.onLost((ids) => {
-      // a quit stops them anyway (and marks what comes back at the next start)
-      if (h.quitting || h.shutdownDone) return
-      const n = h.safe(() => store.markSessionsInterrupted(ids), [] as string[])
-      log.warn('session daemon went away; its sessions come back', { sessions: n.length })
-      // once a fresh daemon answers (or did not), so the sessions brought back run there again
-      const more = (): void => h.safe(() => h.runtime?.wake.more(), undefined)
-      const sd = h.sessionDaemon
-      if (sd && store.getSettings().sessionHost !== 'in-app') void sd.host.ensure().then(more, more)
-      else setTimeout(more, 0)
-    })
     const pruned = h.sessions.pruneOld(7)
     if (pruned) log.info('pruned old exited sessions', { count: pruned })
     // agent trees of sessions pruneOld just deleted (LIVE.md §2 retention)

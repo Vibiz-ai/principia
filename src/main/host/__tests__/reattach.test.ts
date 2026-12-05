@@ -9,13 +9,13 @@ const proc = (procId: string, sessionId: string, o: Partial<ProcInfo> = {}): Pro
   ({ procId, sessionId, kind: 'pty', pid: 100, startedAt: `2026-12-05T00:00:0${procId.slice(-1)}Z`, meta: { role: 'pty' }, exited: null, out: { start: 0, end: 10 }, err: { start: 0, end: 0 }, in: { start: 0, end: 0 }, mark: 4, ...o }) as ProcInfo
 const row = (id: string, status: Session['status'] = 'running'): Session => ({ id, status }) as Session
 
-function deps(rows: Record<string, Session>) {
+function deps(rows: Record<string, Session>, exitedAtAttach: Record<string, { code: number | null; signal: number | null; at: string }> = {}) {
   const log: string[] = []
-  const remote = (p: ProcInfo) => ({ prime: (o: number, e: number, pid: number) => log.push(`prime ${p.procId} ${o} ${e} ${pid}`) })
+  const remote = (p: ProcInfo) => ({ prime: (o: number, e: number, pid: number) => log.push(`prime ${p.procId} ${o} ${e} ${pid}`), detach: () => log.push(`detach ${p.procId}`) })
   const d: ReattachDeps = {
     attach: async (_c, p, from) => {
       log.push(`attach ${p.procId} from ${from?.out ?? '-'}`)
-      return { remote: remote(p) as never, snap: { out: { start: from?.out ?? 0, data: 'MISSED' }, err: { start: 0, data: '' }, in: { start: 0, data: '' } } }
+      return { remote: remote(p) as never, snap: { info: { exited: exitedAtAttach[p.procId] ?? p.exited }, out: { start: from?.out ?? 0, data: 'MISSED' }, err: { start: 0, data: '' }, in: { start: 0, data: '' } } }
     },
     discard: async (_c, p) => void log.push(`discard ${p.procId}`),
     unhold: (id) => void log.push(`unhold ${id}`),
@@ -77,6 +77,29 @@ describe('reattach (CLI-FIRST.md §13.3)', () => {
     expect(log).toContain('chat s_c chat chat')
     expect(log).toContain('chat s_s chat asleep')
     expect(log).toContain('unhold s_t')
+  })
+
+  it('QA: a process that exited after the list (the attach snapshot says so) ends its session; never reattached as running', async () => {
+    const at = '2026-12-06T00:00:00Z'
+    const { d, log } = deps({ s_a: row('s_a'), s_c: row('s_c'), s_t: row('s_t') }, { p1: { code: 7, signal: null, at }, p2: { code: 0, signal: null, at }, p3: { code: 1, signal: null, at } })
+    const held = heldSessions([
+      {
+        client,
+        holds: [chatHold('s_c'), chatHold('s_t', 'terminal')],
+        procs: [proc('p1', 's_a', { pid: 41 }), proc('p2', 's_c', { kind: 'pipe', meta: { role: 'chat' } }), proc('p3', 's_t', { meta: { role: 'term' } })]
+      }
+    ])
+    const r = await reattachSessions(held, d)
+    // a terminal and a terminal-mode chat end (exit code, last output); a chat's CLI that ended leaves the chat asleep
+    expect(r.finished.sort()).toEqual(['s_a', 's_t'])
+    expect(r.reattached).toEqual(['s_c'])
+    expect(log).toContain('finish s_a 7 missed=MISSED')
+    expect(log).toContain('finish s_t 1 missed=MISSED')
+    expect(log).toContain('chat s_c chat asleep')
+    expect(log).toContain('unhold s_t')
+    // released in the daemon, never primed as running
+    for (const p of ['p1', 'p2', 'p3']) expect(log).toContain(`discard ${p}`)
+    expect(log.filter((l) => l.startsWith('prime'))).toEqual([])
   })
 
   it('a session it cannot take back is interrupted (the wake queue resumes it)', async () => {

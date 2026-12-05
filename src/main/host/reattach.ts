@@ -8,7 +8,7 @@
  */
 import type { Id, Session } from '../../shared/types'
 import type { LiveChannel } from '../../shared/engine'
-import type { HoldInfo, ProcInfo } from '../../daemon/protocol'
+import type { ExitInfo, HoldInfo, ProcInfo } from '../../daemon/protocol'
 import type { PtyLike } from '../sessions'
 import type { ChatHoldMeta } from '../chat/chatHub'
 import { isChatHoldMeta } from '../chat/chatHub'
@@ -47,7 +47,11 @@ export function keptIds(held: readonly HeldSession[], rowOf: (id: Id) => Pick<Se
 }
 
 export interface ReattachDeps {
-  attach(client: DaemonClient, proc: ProcInfo, from?: { out?: number; err?: number; in?: number }): Promise<{ remote: RemotePty | RemoteChild; snap: { out: { start: number; data: string }; err: { start: number; data: string }; in: { start: number; data: string } } }>
+  attach(
+    client: DaemonClient,
+    proc: ProcInfo,
+    from?: { out?: number; err?: number; in?: number }
+  ): Promise<{ remote: RemotePty | RemoteChild; snap: { info?: { exited: ExitInfo | null }; out: { start: number; data: string }; err: { start: number; data: string }; in: { start: number; data: string } } }>
   discard(client: DaemonClient, proc: ProcInfo): Promise<void>
   unhold(sessionId: Id): void
   getSession(id: Id): Session | null
@@ -127,6 +131,21 @@ async function takeBack(row: Session, h: HeldSession, d: ReattachDeps): Promise<
     }
     const role = cur.meta.role === 'term' ? 'term' : 'chat'
     const { remote, snap } = await d.attach(h.client, cur, role === 'term' ? { out: cur.mark } : {})
+    const gone = snap.info?.exited ?? null
+    if (gone) {
+      // it ended after the list, before this attach (no exit event reached this app): as if it ended while away
+      remote.detach()
+      await d.discard(h.client, { ...cur, exited: gone })
+      await releaseEnded()
+      if (role === 'term') {
+        d.unhold(row.id)
+        d.sessions.finishAway(row, { code: gone.code, signal: gone.signal }, { missed: snap.out.data, memoryGrantId: grant, rootPid: cur.pid })
+        return 'finished'
+      }
+      const chat = d.chats.reattach(row.id, meta, null)
+      d.sessions.reattach(row, chat, { channel: d.reopenChannel(row), memoryGrantId: grant })
+      return 'reattached'
+    }
     await releaseEnded()
     const proc: ChatAttach['proc'] =
       role === 'term' ? { kind: 'term', pty: remote as RemotePty } : { kind: 'chat', child: remote as RemoteChild, out: snap.out.data, input: snap.in.data, truncated: snap.out.start > 0 || snap.in.start > 0 }
@@ -138,6 +157,16 @@ async function takeBack(row: Session, h: HeldSession, d: ReattachDeps): Promise<
 
   if (cur) {
     const { remote, snap } = await d.attach(h.client, cur, { out: cur.mark })
+    const gone = snap.info?.exited ?? null
+    if (gone) {
+      // it ended after the list, before this attach: the session ends normally, its last output to the log
+      remote.detach()
+      await d.discard(h.client, { ...cur, exited: gone })
+      await releaseEnded()
+      if (h.hold) d.unhold(row.id)
+      d.sessions.finishAway(row, { code: gone.code, signal: gone.signal }, { missed: snap.out.data, rootPid: cur.pid, memoryGrantId: grant })
+      return 'finished'
+    }
     await releaseEnded()
     d.sessions.reattach(row, remote as RemotePty, { missed: snap.out.data, channel: d.reopenChannel(row), memoryGrantId: grant })
     remote.prime(snap.out.start + snap.out.data.length, snap.err.start + snap.err.data.length, cur.pid)

@@ -19,18 +19,33 @@ import path from 'node:path'
 /** MAJOR: the socket name carries it. */
 export const DAEMON_PROTO = 1
 /** MINOR: additions only (features). */
-export const DAEMON_PROTO_MINOR = 0
-/** What this build's daemon offers (a client checks before it relies on one). */
-export const DAEMON_FEATURES = ['pty', 'pipe', 'hold', 'mark', 'retire', 'input-ring'] as const
+export const DAEMON_PROTO_MINOR = 1
+/**
+ * What this build's daemon offers (a client checks before it relies on one).
+ * 1.1: `attach-chunks` (attach takes `max`, the rest of a ring comes through `read`, so no reply line nears MAX_LINE)
+ * and `release-on-exit` (signal with `release: true`: the process is forgotten once it ends).
+ */
+export const DAEMON_FEATURES = ['pty', 'pipe', 'hold', 'mark', 'retire', 'input-ring', 'attach-chunks', 'release-on-exit'] as const
+
+/**
+ * The most of one ring an attach or read reply carries (UTF-16 units). JSON writes a control character as \u00XX
+ * (6 units), so the worst reply line is ~6x this: well under MAX_LINE.
+ */
+export const ATTACH_CHUNK = 512 * 1024
 
 /** Per process: the output ring (stdout or the pty) holds the last 2 MB (UTF-16 code units, ~bytes for ASCII). */
 export const RING_CAP = 2 * 1024 * 1024
 /** stderr and what was written to a pipe's stdin (a chat's answers): smaller rings. */
 export const SIDE_RING_CAP = 256 * 1024
-/** The daemon exits after this long with no live process and no app connected. */
+/**
+ * The daemon exits after this long with no app connected and nothing kept for it: no live process, no exited process
+ * the app has not released, no hold.
+ */
 export const IDLE_EXIT_MS = 10 * 60_000
 /** An exited process is kept (exit code, last output) until the app releases it, at most this long. */
 export const EXITED_KEEP_MS = 24 * 3600_000
+/** A hold (a chat asleep while the app is away) is kept at most this long. */
+export const HOLD_KEEP_MS = 7 * 24 * 3600_000
 /** One JSON line at most (a pty chunk is far smaller; a hold's meta carries an env). */
 export const MAX_LINE = 8 * 1024 * 1024
 

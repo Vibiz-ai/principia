@@ -1259,20 +1259,32 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
   it moves to `$TMPDIR/principia-<hash of userData>/daemon-v1.sock`, still one per data folder. A second daemon for the
   same folder refuses to start while one answers. Every daemon is keyed to its own data folder, so a test or QA
   instance's daemon can never reach, attach to or stop the installed app's.
+  - **Only its own folder's daemon** (QA): the app compares the daemon's hello `userData` with its own data folder,
+    both through `realpath`. A daemon of another folder that answers on its socket path (a `run/` symlinked to another
+    instance's, a stray socket) is closed at once: never listed, retired or discarded, nothing is launched over it, the
+    app's spawns run in-app and `lastError` says why. (Before, a second instance whose `run/` was a symlink to the
+    first's took that daemon's sessions "back", found no rows for them and killed them.)
   - **Peer check** (`src/daemon/peer.ts`, LOCAL_PEERPID through `native/peercred`): another user is refused, and so is
     any process inside a session the daemon holds (its descendant, a process tagged with this data folder, a process on
     a held terminal's tty), anything running as a script (`ELECTRON_RUN_AS_NODE` in its env) and any executable other
     than the app's own. An agent can therefore never drive the daemon (write into another session, read its rings).
     Without the addon (a dev build that did not build it) the socket's mode is the guard and the log says so.
-- **Protocol v1** (`src/daemon/protocol.ts`): NDJSON, 8 MB per line. The client says `hello {proto, minor, app, role}`;
+- **Protocol v1.1** (`src/daemon/protocol.ts`): NDJSON, 8 MB per line. The client says `hello {proto, minor, app, role}`;
   the daemon answers `hello {daemon: "<version>+<build>", proto, minor, features, minClientProto, retiring}` or closes
   with a reason (another major). Then `req {id, m, p}` → `res`, `cast` (no answer), and events `ev {proc, s, at, d}` /
   `exit`. Methods: `status`, `spawn` (pty or pipe), `list`, `attach {from}`, `detach`, `write`, `end` (stdin),
-  `resize`, `signal {sig, group}`, `release`, `mark`, `meta`, `hold`/`unhold`, `retire`, `shutdown {kill}`. Each
+  `resize`, `signal {sig, group, release}`, `release`, `mark`, `meta`, `hold`/`unhold`, `retire`, `shutdown {kill}`,
+  and (minor 1, features `attach-chunks`, `release-on-exit`) `attach {max}` + `read {ring, from, max}`. Each
   process has a 2 MB ring for its pty output or stdout, 256 KB for stderr and 256 KB recording what the app wrote to
   its stdin, all with monotonic offsets: attach replays from an offset, and the app marks the offset it has logged
   (every 2 s and at quit) so a reattach appends exactly what the app missed. An exited process stays listed (code,
-  signal, rings) until the app releases it or for 24 h.
+  signal, rings) until the app releases it or for 24 h; a process the app discards (`signal` with `release: true`) is
+  forgotten as soon as it ends.
+  - **Bounded replies** (QA): JSON writes a control byte as `\u00XX` (6 units), so a 2 MB ring of binary output (an
+    agent `cat`ting a binary) made one ~12M-unit attach reply, over the 8 MB line limit: the app's reader dropped the
+    connection. A 1.1 daemon sends at most 512K units of each ring per reply (`attach {max}`) and the app reads the
+    rest with `read` before it primes the proxy (worst line ~3M units). An app talking to a 1.0 daemon (a retired old
+    build) gets the whole rings as before.
 - **Hosts** (`src/main/host/processHost.ts`): one `ProcessHost` interface, `InAppHost` (node-pty / child_process in the
   app, as before) and `DaemonHost` (`daemonHost.ts`, proxies `RemotePty` / `RemoteChild` in `remote.ts` that are a
   `PtyLike` / `ChildLike`). Settings `sessionHost` picks the host for new sessions, default `'daemon'`
@@ -1303,11 +1315,26 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
   reopened to read only new hook lines), a session whose process ended while the app was away is ended normally (its
   last output logged, exit code kept, tree reaped, token revoked: not "interrupted"), a process whose session is gone
   is stopped, and one that cannot be taken back is marked interrupted for the wake queue.
+  - *A process that exits between the app's `list` and its `attach`* (QA): the daemon sent its exit only to the
+    connections attached at the time, so it was reattached as running with an exit that never came and a token that
+    never died. Now the attach snapshot decides: when it says the process ended, the session is ended like one that
+    ended while away (last output logged, exit code, released, token revoked), a chat's CLI leaves the chat asleep, and
+    a proxy primed on such a snapshot delivers that exit itself.
 - **Tokens and the peer check**: a session's token is the same row in `cmd_tokens` (hash only); the held process's pid
   is registered with the reaper again, so the command socket's peer check finds the caller in that session's tree and
   the token keeps working; it still dies when the session ends (`reaper` → `revokeOwner`). The founder's token stays
   refused from inside a held session: the tree, the env tag and the tty checks hold whatever the parent is, and a
   process with no terminal under the (scripted, launchd-adopted) daemon counts as detached from a session.
+- **A dropped connection is not a dead daemon** (QA): when the app's connection to a daemon closes unexpectedly, every
+  proxy on it is suspended (input queued, a spawn whose reply was lost not failed) and the app reconnects to the same
+  socket while the daemon's pid lives (0, 0.2, 0.5, 1, 2, 3 s; a different pid answering there means the old one is
+  gone). Reconnected, each process is attached again from the offsets the app has, so output printed meanwhile arrives
+  once, queued input goes out, and an exit that happened meanwhile is delivered. An attach in flight (boot reattach)
+  waits for the reconnect and is asked again there; `discard` goes to the new connection too. Only when the daemon is
+  really gone (pid dead, or nothing answers after the tries) are its sessions reported lost. (Before, any drop marked
+  every process lost: the reaper SIGKILLed trees still running in the daemon, and during boot reattach the sessions not
+  yet taken back were marked interrupted while their processes ran on unowned, so the wake queue started copies.) The
+  `onLost` handler is registered before the boot reattach, so a daemon that dies during it is handled the same way.
 - **The daemon going away** (`kill -9`): its ptys hang up and its chat CLIs see stdin close. The app marks those
   sessions interrupted (crash) and, once a fresh daemon answers, the wake queue brings them back two at a time, five
   seconds apart (`WakeQueue.more`). A chat whose daemon went away ends instead of restarting its CLI itself, so the
@@ -1317,12 +1344,15 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
   sessions a quit stops (so with only kept sessions it asks nothing), `markQuit` leaves them out, the quit's reaper
   sweep skips their trees, and the updater's "work in progress" count leaves them out (an update restart does not wait
   for them). Off: a quit stops them as before (marked to come back at the next start), then an idle daemon is told to
-  exit. A daemon with nothing live and no app connected exits after 10 minutes.
+  exit. A daemon exits after 10 minutes with no app connected and nothing kept for it: no live process, no exited
+  process the app has not released, no hold (QA: before, only live processes counted, so 10 minutes after a session
+  ended while the app was away its last output and exit code were gone and it came back "interrupted", and chats
+  asleep at quit lost their hold). Exits nobody takes are kept 24 h, holds 7 days; then it may go.
 - **Update handover** (§13.3 "an app update must reattach to a previous-version daemon or hand over"): a daemon's name
   is `<app version>+<build>` (build = mtime + size of its script). At start the app connects to every retired socket and
   to the main one. A daemon of the same protocol major but another build is asked to `retire`: it moves its socket aside
-  (`daemon-v1-retired-<pid>.sock`), starts nothing new, keeps serving what it holds and exits once nothing is live or
-  held. The app keeps talking to it for those sessions and starts a daemon of its own build for new ones. Nothing is
+  (`daemon-v1-retired-<pid>.sock`), starts nothing new, keeps serving what it holds and exits once nothing is live,
+  held or waiting to be released. The app keeps talking to it for those sessions and starts a daemon of its own build for new ones. Nothing is
   killed. A daemon of another major refuses the app and is left alone (its sessions run on). A retired daemon ends its
   connections gracefully, so a process's last exit reaches the app before the daemon leaves (otherwise it read as a
   lost daemon and the session was "brought back").

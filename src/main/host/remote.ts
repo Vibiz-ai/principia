@@ -4,7 +4,7 @@
  * and live events overlap. The app's position in the output is saved in the daemon (`mark`) so a reattach knows what
  * the session's log on disk is missing. No Electron imports.
  */
-import type { DaemonEvent } from '../../daemon/protocol'
+import type { AttachResult, DaemonEvent, ExitInfo } from '../../daemon/protocol'
 import type { PtyLike } from '../sessions'
 import type { ChildLike } from '../chat/streamProc'
 import type { DaemonClient } from './daemonClient'
@@ -20,6 +20,15 @@ abstract class RemoteProc {
   exited = false
   /** the daemon went away under it (not an exit of its own) */
   lost = false
+  /**
+   * The connection dropped and the host is reconnecting to the same daemon (the process runs on there): input is
+   * queued, a spawn that lost its reply is not a failure yet. rebind() + resume() end it; markLost() if it is gone.
+   */
+  suspended = false
+  /** the attach snapshot said it had already ended: prime() delivers that exit (no event will) */
+  exitedAtAttach: ExitInfo | null = null
+  private isSpawned = false
+  private queued: { m: string; p: Record<string, unknown> }[] = []
   readonly whenSpawned: Promise<number>
   private resolveSpawned!: (pid: number) => void
   private rejectSpawned!: (e: Error) => void
@@ -32,7 +41,7 @@ abstract class RemoteProc {
   private markTimer: NodeJS.Timeout | null = null
 
   constructor(
-    readonly client: DaemonClient,
+    public client: DaemonClient,
     readonly procId: string,
     readonly sessionId: string,
     attach: boolean
@@ -43,16 +52,89 @@ abstract class RemoteProc {
       this.rejectSpawned = rej
     })
     this.whenSpawned.catch(() => undefined)
-    client.on(procId, (e) => (this.primed ? this.onEvent(e) : this.buffered.push(e)))
+    this.listen(client)
+  }
+
+  private listen(client: DaemonClient): void {
+    client.on(this.procId, (e) => (this.primed ? this.onEvent(e) : this.buffered.push(e)))
   }
 
   protected spawned(pid: number): void {
     this.pid = pid
+    this.isSpawned = true
     this.resolveSpawned(pid)
   }
   protected spawnFailed(e: Error): void {
     this.rejectSpawned(e)
   }
+  /** A spawn request failed: a real failure, or only its connection dropped (the host finds out which). */
+  protected spawnRejected(client: DaemonClient, e: Error, fail: () => void): void {
+    if (this.exited) return
+    if (this.suspended || client.closed || this.client !== client) return
+    this.spawnFailed(e)
+    fail()
+  }
+
+  /** Casts that carry input (write, resize, signal): queued while the connection is being restored. */
+  protected send(m: string, p: Record<string, unknown>): boolean {
+    if (this.suspended) {
+      this.queued.push({ m, p })
+      return true
+    }
+    return this.client.cast(m, p)
+  }
+
+  /** The connection dropped; the host is reconnecting. */
+  suspend(): void {
+    if (this.exited) return
+    this.suspended = true
+    this.primed = false
+    if (this.markTimer) clearTimeout(this.markTimer)
+    this.markTimer = null
+  }
+
+  /** Same daemon, new connection: events for this process are buffered until resume(). */
+  rebind(client: DaemonClient): void {
+    this.client.off(this.procId)
+    this.client = client
+    this.primed = false
+    this.listen(client)
+  }
+
+  /** Where the app is in the process's rings (a reattach asks from there). */
+  offsets(): { out: number; err: number } {
+    return { out: this.outEnd, err: this.errEnd }
+  }
+
+  /**
+   * After rebind(): the snapshot from the app's offsets fills the gap (nothing shown twice), queued input goes out, and
+   * an exit that happened while the connection was down is delivered.
+   */
+  resume(snap: AttachResult): void {
+    if (this.exited) return
+    if (!this.isSpawned) this.spawned(snap.info.pid)
+    this.suspended = false
+    if (snap.out.data) this.onEvent({ t: 'ev', e: 'data', proc: this.procId, s: 'o', at: snap.out.start, d: snap.out.data })
+    if (snap.err.data) this.onEvent({ t: 'ev', e: 'data', proc: this.procId, s: 'e', at: snap.err.start, d: snap.err.data })
+    this.primed = true
+    for (const e of this.buffered.splice(0)) this.onEvent(e)
+    for (const q of this.queued.splice(0)) this.client.cast(q.m, q.p)
+    if (snap.info.exited && !this.exited) this.finish(snap.info.exited.code, snap.info.exited.signal)
+  }
+
+  /** The process is not in the daemon any more (released, or the spawn never happened). */
+  vanished(): void {
+    if (this.exited) return
+    this.suspended = false
+    this.queued = []
+    if (!this.isSpawned) {
+      this.spawnFailed(new Error('The session daemon lost the process before it started'))
+      this.failSpawn()
+      return
+    }
+    this.markLost()
+  }
+  protected abstract failSpawn(): void
 
   /** Reattach: the snapshot's ends are known; buffered events past them are delivered now. */
   prime(outEnd: number, errEnd = 0, pid?: number): void {
@@ -62,6 +144,9 @@ abstract class RemoteProc {
     if (pid) this.spawned(pid)
     this.primed = true
     for (const e of this.buffered.splice(0)) this.onEvent(e)
+    // it ended between the app's list and its attach: the daemon sent no exit event to this connection
+    const x = this.exitedAtAttach
+    if (x && !this.exited) this.finish(x.code, x.signal)
   }
 
   private onEvent(e: DaemonEvent): void {
@@ -97,6 +182,9 @@ abstract class RemoteProc {
   private finish(code: number | null, signal: number | null): void {
     if (this.exited) return
     this.exited = true
+    this.suspended = false
+    this.queued = []
+    if (!this.isSpawned) this.spawnFailed(new Error('The session daemon went away'))
     if (this.markTimer) clearTimeout(this.markTimer)
     this.markTimer = null
     this.client.off(this.procId)
@@ -119,7 +207,7 @@ abstract class RemoteProc {
   }
 
   protected signal(sig: string, group: boolean): void {
-    this.client.cast('signal', { procId: this.procId, sig, group })
+    this.send('signal', { procId: this.procId, sig, group })
   }
 
   protected abstract data(s: 'o' | 'e', d: string): void
@@ -135,11 +223,11 @@ export class RemotePty extends RemoteProc implements PtyLike {
     const p = new RemotePty(client, procId, sessionId, false)
     client.request<{ pid: number }>('spawn', { procId, sessionId, kind: 'pty', spec, meta }).then(
       (r) => p.spawned(r.pid),
-      (e: Error) => {
-        p.spawnFailed(e)
-        p.dataCbs.forEach((cb) => cb(`\r\n\x1b[31mCould not start ${spec.file}: ${e.message}\x1b[0m\r\n`))
-        p.finishFailed()
-      }
+      (e: Error) =>
+        p.spawnRejected(client, e, () => {
+          p.dataCbs.forEach((cb) => cb(`\r\n\x1b[31mCould not start ${spec.file}: ${e.message}\x1b[0m\r\n`))
+          p.finishFailed()
+        })
     )
     return p
   }
@@ -154,6 +242,9 @@ export class RemotePty extends RemoteProc implements PtyLike {
     this.client.off(this.procId)
     for (const cb of this.exitCbs) cb({ exitCode: 127 })
   }
+  protected failSpawn(): void {
+    this.finishFailed()
+  }
 
   onData(cb: (d: string) => void): unknown {
     this.dataCbs.push(cb)
@@ -164,10 +255,10 @@ export class RemotePty extends RemoteProc implements PtyLike {
     return { dispose: () => (this.exitCbs = this.exitCbs.filter((x) => x !== cb)) }
   }
   write(d: string): void {
-    if (!this.exited) this.client.cast('write', { procId: this.procId, d })
+    if (!this.exited) this.send('write', { procId: this.procId, d })
   }
   resize(cols: number, rows: number): void {
-    if (!this.exited) this.client.cast('resize', { procId: this.procId, cols, rows })
+    if (!this.exited) this.send('resize', { procId: this.procId, cols, rows })
   }
   kill(signal?: string): void {
     this.signal(signal ?? 'SIGHUP', false)
@@ -194,10 +285,7 @@ export class RemoteChild extends RemoteProc implements ChildLike {
     const c = new RemoteChild(client, procId, sessionId, false)
     client.request<{ pid: number }>('spawn', { procId, sessionId, kind: 'pipe', spec, meta }).then(
       (r) => c.spawned(r.pid),
-      (e: Error) => {
-        c.spawnFailed(e)
-        c.failed(e)
-      }
+      (e: Error) => c.spawnRejected(client, e, () => c.failed(e))
     )
     return c
   }
@@ -210,10 +298,10 @@ export class RemoteChild extends RemoteProc implements ChildLike {
     this.stdin = {
       write: (d: string) => {
         if (this.exited) return false
-        return this.client.cast('write', { procId: this.procId, d })
+        return this.send('write', { procId: this.procId, d })
       },
       end: () => {
-        if (!this.exited) this.client.cast('end', { procId: this.procId })
+        if (!this.exited) this.send('end', { procId: this.procId })
       },
       on: () => undefined
     }
@@ -226,6 +314,9 @@ export class RemoteChild extends RemoteProc implements ChildLike {
     this.exited = true
     this.client.off(this.procId)
     for (const cb of this.ev.error) cb(e)
+  }
+  protected failSpawn(): void {
+    this.failed(new Error('The session daemon lost the process before it started'))
   }
 
   on(ev: 'exit', cb: (code: number | null, signal: NodeJS.Signals | null) => void): unknown

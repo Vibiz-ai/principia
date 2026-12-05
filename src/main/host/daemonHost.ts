@@ -9,13 +9,20 @@
  * daemon that refuses this app (another major) is left alone: its sessions run on, untouched.
  *
  * When no daemon can be reached a spawn falls back to the in-app host (that session then ends with the app, as before)
- * and the daemon is started again in the background. No Electron imports.
+ * and the daemon is started again in the background.
+ *
+ * Only a daemon of THIS data folder is ever used: its hello's `userData` must resolve to the same real path as the
+ * app's. One of another folder (a symlinked `run/`, a stray socket) is left alone: never listed, retired or discarded.
+ *
+ * A connection that drops is not a dead daemon: while the daemon's pid lives the host reconnects to it, and every
+ * process takes up where it was (the rings fill the gap). Only when the daemon is gone are its sessions reported lost.
+ * No Electron imports.
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { HoldInfo, ProcInfo, AttachResult, DaemonStatus } from '../../daemon/protocol'
-import { daemonSocketPath, DAEMON_PROTO } from '../../daemon/protocol'
+import { ATTACH_CHUNK, daemonSocketPath, DAEMON_PROTO } from '../../daemon/protocol'
 import type { PtyLike } from '../sessions'
 import type { ChildLike } from '../chat/streamProc'
 import { DaemonClient, DaemonConnectError } from './daemonClient'
@@ -37,6 +44,10 @@ export interface DaemonHostOptions {
   connectTimeoutMs?: number
   /** how long a freshly started daemon gets to answer */
   launchWaitMs?: number
+  /** after a dropped connection, while the daemon's pid lives: the waits between reconnect tries */
+  reconnectDelaysMs?: number[]
+  /** is this pid running (tests) */
+  pidAlive?(pid: number): boolean
   log?: { info(m: string, meta?: Record<string, unknown>): void; warn(m: string, meta?: Record<string, unknown>): void }
 }
 
@@ -46,6 +57,27 @@ export interface DaemonHoldings {
   holds: HoldInfo[]
   procs: ProcInfo[]
 }
+
+/** Does a process with this pid run (EPERM: it does, as another user). */
+export function pidAlive(pid: number): boolean {
+  if (!(pid > 0)) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+function realDir(p: string): string {
+  try {
+    return fs.realpathSync(p)
+  } catch {
+    return path.resolve(p)
+  }
+}
+
+const isDisconnect = (c: DaemonClient): boolean => c.closed
 
 export function newProcId(): string {
   return `p_${Date.now().toString(36)}${randomBytes(5).toString('hex')}`
@@ -60,6 +92,12 @@ export class DaemonHost implements ProcessHost {
   private lostCbs: ((sessionIds: string[]) => void)[] = []
   private remotes = new Set<RemotePty | RemoteChild>()
   private stopped = false
+  /** a dropped connection -> the reconnect to the same daemon (null: it is gone) */
+  private successors = new Map<DaemonClient, Promise<DaemonClient | null>>()
+  /** where a client's daemon listens now (a retired one moved its socket) */
+  private paths = new WeakMap<DaemonClient, string>()
+  /** the last connect found a daemon of another data folder there */
+  private foreign = false
   /** the reason the last connect failed (status) */
   lastError: string | null = null
 
@@ -103,7 +141,8 @@ export class DaemonHost implements ProcessHost {
       this.adopt(old, false)
       this.others.push(old)
       try {
-        await old.request('retire', {})
+        const r = await old.request<{ socketPath?: string }>('retire', {})
+        if (typeof r?.socketPath === 'string') this.paths.set(old, r.socketPath)
       } catch (e) {
         // it keeps the main socket: new sessions go in-app until it is gone (nothing it holds is touched)
         this.o.log?.warn('daemon: the old daemon did not retire; new sessions run in-app until it ends', { e: String(e) })
@@ -136,9 +175,24 @@ export class DaemonHost implements ProcessHost {
     }
   }
 
+  /** Is this daemon the one of the app's own data folder (not reached through a symlink or a stray socket)? */
+  private ownsDataFolder(c: DaemonClient): boolean {
+    return typeof c.hello.userData === 'string' && !!c.hello.userData && realDir(c.hello.userData) === realDir(this.o.userData)
+  }
+
   private async tryConnect(p: string, timeoutMs = this.o.connectTimeoutMs ?? 2000): Promise<DaemonClient | null> {
+    this.foreign = false
     try {
-      return await DaemonClient.connect(p, { app: this.wantName(), timeoutMs })
+      const c = await DaemonClient.connect(p, { app: this.wantName(), timeoutMs })
+      if (!this.ownsDataFolder(c)) {
+        // never take back, retire or discard what another instance's daemon holds
+        this.foreign = true
+        c.close()
+        this.lastError = `the session daemon at ${p} belongs to another data folder (${c.hello.userData})`
+        this.o.log?.warn('daemon: refusing a daemon of another data folder', { socket: p, daemonUserData: c.hello.userData, userData: this.o.userData, pid: c.hello.pid })
+        return null
+      }
+      return c
     } catch (e) {
       if (e instanceof DaemonConnectError && e.kind !== 'absent') {
         this.lastError = e.message
@@ -160,22 +214,129 @@ export class DaemonHost implements ProcessHost {
       if (primary && this.primary === c) this.primary = null
       this.others = this.others.filter((x) => x !== c)
       if (expected || this.stopped) return
-      const lost = [...this.remotes].filter((r) => r.client === c && !r.exited)
-      const ids = [...new Set(lost.map((r) => r.sessionId))]
-      // a retired daemon leaves once its last session ended: nothing was lost
-      if (!ids.length && !primary) return
-      this.o.log?.warn('daemon: the session daemon went away', { sessions: ids.length, primary })
-      if (ids.length) for (const cb of this.lostCbs) {
-        try {
-          cb(ids)
-        } catch {
-          /* never block the others */
-        }
+      const mine = [...this.remotes].filter((r) => r.client === c && !r.exited)
+      // a drop is not a death: the processes run on in the daemon while its pid lives. Hold everything and reconnect.
+      for (const r of mine) r.suspend()
+      const rec = this.reconnect(c, primary)
+      this.successors.set(c, rec)
+      if (primary && !this.ensuring) {
+        // a spawn meanwhile waits for the same daemon instead of starting another
+        const gate: Promise<DaemonClient | null> = rec.then((n) => {
+          if (this.ensuring === gate) this.ensuring = null
+          return n
+        })
+        this.ensuring = gate
       }
-      for (const r of lost) r.markLost()
-      // the next session should not have to wait for it
-      if (primary && this.o.useForNew()) void this.ensure()
+      void rec.then(async (n) => {
+        if (n) {
+          this.o.log?.info('daemon: reconnected after a dropped connection', { pid: n.hello.pid, processes: mine.length })
+          for (const r of mine) await this.resumeOn(r, n)
+          return
+        }
+        if (this.stopped) return
+        const lost = mine.filter((r) => !r.exited)
+        const ids = [...new Set(lost.map((r) => r.sessionId))]
+        // a retired daemon leaves once its last session ended: nothing was lost
+        if (!ids.length && !primary) return
+        this.o.log?.warn('daemon: the session daemon went away', { sessions: ids.length, primary })
+        if (ids.length) for (const cb of this.lostCbs) {
+          try {
+            cb(ids)
+          } catch {
+            /* never block the others */
+          }
+        }
+        for (const r of lost) r.markLost()
+        // the next session should not have to wait for it
+        if (primary && this.o.useForNew()) void this.ensure()
+      })
     })
+  }
+
+  /** Reconnects to the daemon behind a dropped connection: the same pid, while it lives. */
+  private async reconnect(c: DaemonClient, primary: boolean): Promise<DaemonClient | null> {
+    const pid = c.hello.pid
+    const alive = this.o.pidAlive ?? pidAlive
+    const where = this.paths.get(c) ?? c.socketPath
+    for (const wait of this.o.reconnectDelaysMs ?? [0, 200, 500, 1000, 2000, 3000]) {
+      if (wait) await new Promise((r) => setTimeout(r, wait))
+      if (this.stopped || !alive(pid)) return null
+      const n = await this.tryConnect(where, 1000)
+      if (!n) {
+        if (this.foreign) return null
+        continue
+      }
+      if (this.stopped || n.hello.pid !== pid) {
+        // another daemon answers there now: the one that held these processes is gone
+        n.close()
+        return null
+      }
+      this.paths.set(n, where)
+      if (primary && !this.primary && n.hello.daemon === this.wantName() && !n.hello.retiring) this.setPrimary(n)
+      else {
+        this.adopt(n, false)
+        this.others.push(n)
+      }
+      return n
+    }
+    return null
+  }
+
+  /** The live connection to a client's daemon (after drops, its reconnect); null when that daemon is gone. */
+  private async current(c: DaemonClient): Promise<DaemonClient | null> {
+    let cur: DaemonClient | null = c
+    for (let i = 0; cur && cur.closed && i < 32; i++) {
+      const next = this.successors.get(cur)
+      cur = next ? await next : null
+    }
+    return cur && !cur.closed ? cur : null
+  }
+
+  /** A process whose connection dropped carries on over the new one, from where the app was. */
+  private async resumeOn(r: RemotePty | RemoteChild, n: DaemonClient): Promise<void> {
+    if (r.exited) return
+    r.rebind(n)
+    try {
+      const at = r.offsets()
+      const snap = await this.readAttach(n, r.procId, { out: at.out, err: at.err })
+      r.resume(snap)
+    } catch (e) {
+      // dropped again: the next reconnect takes it (it is bound to n now)
+      if (n.closed) return
+      this.o.log?.warn('daemon: a process could not be taken up again', { procId: r.procId, e: String(e) })
+      r.vanished()
+    }
+  }
+
+  /**
+   * attach, in bounded replies: a daemon of 1.1+ sends at most ATTACH_CHUNK of each ring per line and the rest comes
+   * through `read`. (One 2 MB ring of control bytes is ~12M units of JSON: over MAX_LINE, the line would drop the
+   * connection.) An older daemon sends the whole rings at once, as before.
+   */
+  private async readAttach(c: DaemonClient, procId: string, from: { out?: number; err?: number; in?: number }): Promise<AttachResult> {
+    const chunked = Array.isArray(c.hello.features) && c.hello.features.includes('attach-chunks')
+    const snap = await c.request<AttachResult>('attach', { procId, from: from.out ?? 0, errFrom: from.err ?? 0, inFrom: from.in ?? 0, ...(chunked ? { max: ATTACH_CHUNK } : {}) })
+    if (!chunked) return snap
+    for (const k of ['out', 'err', 'in'] as const) {
+      const part = snap[k]
+      const parts = [part.data]
+      let start = part.start
+      let end = part.start + part.data.length
+      const want = snap.info[k].end
+      while (end < want) {
+        const r = await c.request<{ start: number; data: string }>('read', { procId, ring: k, from: end, max: ATTACH_CHUNK })
+        if (!r.data) break
+        if (r.start > end) {
+          // the ring dropped what was not read yet: keep what follows (as an attach a moment later would have)
+          parts.length = 0
+          start = r.start
+        }
+        parts.push(r.data)
+        end = r.start + r.data.length
+      }
+      snap[k] = { start, data: parts.join('') }
+    }
+    return snap
   }
   private setPrimary(c: DaemonClient): void {
     this.primary = c
@@ -191,6 +352,8 @@ export class DaemonHost implements ProcessHost {
     this.ensuring = (async () => {
       try {
         let c = await this.tryConnect(this.socketPath, 1000)
+        // the socket path reaches another data folder's daemon: start nothing (it would refuse anyway)
+        if (!c && this.foreign) return null
         if (!c) {
           try {
             await this.o.launch()
@@ -203,6 +366,7 @@ export class DaemonHost implements ProcessHost {
           while (!c && Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 100))
             c = await this.tryConnect(this.socketPath, 1000)
+            if (this.foreign) return null
           }
         }
         if (!c) {
@@ -257,23 +421,41 @@ export class DaemonHost implements ProcessHost {
     return this.track(RemoteChild.spawn(c, newProcId(), tag.sessionId, { file, args, cwd: opts.cwd, env: opts.env }, { role: tag.role }))
   }
 
-  /** Takes a held process back: the proxy (prime it after using the snapshot) and the snapshot. */
+  /**
+   * Takes a held process back: the proxy (prime it after using the snapshot) and the snapshot. A connection that drops
+   * meanwhile is waited for (same daemon, new connection) and the attach asked again there.
+   * When the snapshot says the process already ended (it exited after the app's list), prime() delivers that exit.
+   */
   async attach(client: DaemonClient, proc: ProcInfo, from: { out?: number; err?: number; in?: number } = {}): Promise<{ remote: RemotePty | RemoteChild; snap: AttachResult }> {
-    const remote = proc.kind === 'pty' ? RemotePty.attach(client, proc.procId, proc.sessionId) : RemoteChild.attach(client, proc.procId, proc.sessionId)
-    // known now (the reaper and the peer check need it before the snapshot is used)
-    remote.pid = proc.pid
-    const snap = await client.request<AttachResult>('attach', { procId: proc.procId, from: from.out ?? 0, errFrom: from.err ?? 0, inFrom: from.in ?? 0 })
-    if (!snap.info.exited) this.track(remote)
-    return { remote, snap }
+    for (let tries = 0; ; tries++) {
+      const c = await this.current(client)
+      if (!c) throw new Error('The session daemon went away')
+      const remote = proc.kind === 'pty' ? RemotePty.attach(c, proc.procId, proc.sessionId) : RemoteChild.attach(c, proc.procId, proc.sessionId)
+      // known now (the reaper and the peer check need it before the snapshot is used)
+      remote.pid = proc.pid
+      let snap: AttachResult
+      try {
+        snap = await this.readAttach(c, proc.procId, from)
+      } catch (e) {
+        c.off(proc.procId)
+        if (isDisconnect(c) && tries < 3) continue
+        throw e
+      }
+      remote.exitedAtAttach = snap.info.exited
+      if (!snap.info.exited) this.track(remote)
+      return { remote, snap }
+    }
   }
 
-  /** A held process the app does not take back (its session is gone): stopped and forgotten. */
+  /** A held process the app does not take back (its session is gone): stopped and forgotten (the daemon keeps no exit for it). */
   async discard(client: DaemonClient, proc: ProcInfo): Promise<void> {
+    const c = await this.current(client)
+    if (!c) return
     try {
       if (!proc.exited) {
-        await client.request('signal', { procId: proc.procId, sig: proc.kind === 'pty' ? 'SIGHUP' : 'SIGTERM', group: true })
-        setTimeout(() => void client.request('signal', { procId: proc.procId, sig: 'SIGKILL', group: true }).catch(() => undefined), 1500).unref?.()
-      } else await client.request('release', { procId: proc.procId })
+        await c.request('signal', { procId: proc.procId, sig: proc.kind === 'pty' ? 'SIGHUP' : 'SIGTERM', group: true, release: true })
+        setTimeout(() => void c.request('signal', { procId: proc.procId, sig: 'SIGKILL', group: true, release: true }).catch(() => undefined), 1500).unref?.()
+      } else await c.request('release', { procId: proc.procId })
     } catch {
       /* gone already */
     }

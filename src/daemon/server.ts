@@ -12,7 +12,9 @@ import {
   DAEMON_FEATURES,
   DAEMON_PROTO,
   DAEMON_PROTO_MINOR,
+  ATTACH_CHUNK,
   EXITED_KEEP_MS,
+  HOLD_KEEP_MS,
   IDLE_EXIT_MS,
   LineReader,
   RING_CAP,
@@ -75,6 +77,7 @@ export interface DaemonServerOptions {
   ringCap?: number
   sideCap?: number
   exitedKeepMs?: number
+  holdKeepMs?: number
   /** how often idle / retention is checked (default 15 s) */
   tickMs?: number
   /** ends the daemon process (default process.exit) */
@@ -96,6 +99,8 @@ interface Proc {
   exited: ExitInfo | null
   pty: DaemonPty | null
   child: DaemonChild | null
+  /** the app discarded it: forgotten as soon as it ends (nobody will take its exit back) */
+  releaseOnExit: boolean
 }
 
 interface Client {
@@ -140,6 +145,7 @@ export class DaemonServer {
   private tick: NodeJS.Timeout | null = null
   private idleSince: number | null
   private retiring = false
+  private retireExit: NodeJS.Timeout | null = null
   private closing = false
   readonly startedAt: string
   socketPath: string
@@ -248,12 +254,30 @@ export class DaemonServer {
     return n
   }
 
-  /** Idle = no live process and no app connected; after idleMs the daemon exits. A retiring daemon exits as soon as nothing is live or held. */
+  /**
+   * Is anything kept for the app: a live process, an exited one it has not released (its exit code and last output:
+   * the session ends normally when the app comes back), or a hold (a chat asleep). Only with none of them may the
+   * daemon go, or a session would come back from the crash path instead of as it was.
+   */
+  private keepsSomething(): boolean {
+    return this.procs.size > 0 || this.holds.size > 0
+  }
+
+  /**
+   * Idle = nothing kept and no app connected; after idleMs the daemon exits. A retiring daemon exits as soon as
+   * nothing is kept.
+   */
   private updateIdle(): void {
-    const idle = this.liveCount() === 0 && this.appClients() === 0
+    const idle = !this.keepsSomething() && this.appClients() === 0
     if (idle && this.idleSince === null) this.idleSince = this.now()
     if (!idle) this.idleSince = null
-    if (this.retiring && this.liveCount() === 0 && this.holds.size === 0 && !this.closing) void this.close({ kill: false, why: 'retired: nothing left' })
+    if (this.retiring && !this.keepsSomething() && !this.closing && !this.retireExit) {
+      // after the reply to what emptied it (a release) has gone out
+      this.retireExit = setTimeout(() => {
+        this.retireExit = null
+        if (this.retiring && !this.keepsSomething() && !this.closing) void this.close({ kill: false, why: 'retired: nothing left' })
+      }, 0)
+    }
   }
 
   onTick(): void {
@@ -263,6 +287,8 @@ export class DaemonServer {
     for (const [id, p] of this.procs) {
       if (p.exited && now - Date.parse(p.exited.at) > (this.o.exitedKeepMs ?? EXITED_KEEP_MS)) this.procs.delete(id)
     }
+    // holds of an app that never came back
+    for (const [id, h] of this.holds) if (now - Date.parse(h.heldAt) > (this.o.holdKeepMs ?? HOLD_KEEP_MS)) this.holds.delete(id)
     this.updateIdle()
     if (this.idleSince !== null && now - this.idleSince >= (this.o.idleMs ?? IDLE_EXIT_MS)) void this.close({ kill: false, why: 'idle' })
   }
@@ -378,6 +404,12 @@ export class DaemonServer {
         return { holds: [...this.holds.values()], procs: [...this.procs.values()].map((x) => this.info(x, true)) }
       case 'attach':
         return this.attach(c, p)
+      case 'read': {
+        // the rest of a ring after a chunked attach
+        const proc = this.need(p)
+        const ring = p.ring === 'err' ? proc.err : p.ring === 'in' ? proc.in : proc.out
+        return ring.since(typeof p.from === 'number' && Number.isFinite(p.from) ? p.from : 0, chunkMax(p.max))
+      }
       case 'detach': {
         c.attached.delete(String(p.procId ?? ''))
         return { ok: true }
@@ -421,14 +453,19 @@ export class DaemonServer {
         const proc = this.need(p)
         const sig = SIGNALS[String(p.sig ?? 'SIGTERM')]
         if (!sig) throw new ReqError('bad_request', `unknown signal ${String(p.sig)}`)
+        if (p.release === true) {
+          proc.releaseOnExit = true
+          if (proc.exited) {
+            this.forget(proc)
+            return { sent: false }
+          }
+        }
         return { sent: this.signal(proc, sig, p.group !== false) }
       }
       case 'release': {
         const proc = this.need(p)
         if (!proc.exited) throw new ReqError('conflict', 'that process is still running')
-        this.procs.delete(proc.procId)
-        for (const cl of this.clients) cl.attached.delete(proc.procId)
-        this.updateIdle()
+        this.forget(proc)
         return { ok: true }
       }
       case 'mark': {
@@ -550,7 +587,8 @@ export class DaemonServer {
       mark: 0,
       exited: null,
       pty: null,
-      child: null
+      child: null,
+      releaseOnExit: false
     }
     try {
       if (kind === 'pty') {
@@ -590,8 +628,16 @@ export class DaemonServer {
   private attach(c: Client, p: Record<string, unknown>): AttachResult {
     const proc = this.need(p)
     const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+    // an app of 1.1+ asks for chunks (`max`) and reads the rest; an older one gets the whole rings, as before
+    const max = p.max === undefined ? Infinity : chunkMax(p.max)
     c.attached.add(proc.procId)
-    return { info: this.info(proc), out: proc.out.since(num(p.from)), err: proc.err.since(num(p.errFrom)), in: proc.in.since(num(p.inFrom)) }
+    return { info: this.info(proc), out: proc.out.since(num(p.from), max), err: proc.err.since(num(p.errFrom), max), in: proc.in.since(num(p.inFrom), max) }
+  }
+
+  private forget(proc: Proc): void {
+    this.procs.delete(proc.procId)
+    for (const cl of this.clients) cl.attached.delete(proc.procId)
+    this.updateIdle()
   }
 
   private output(proc: Proc, s: 'o' | 'e', d: string): void {
@@ -608,7 +654,8 @@ export class DaemonServer {
     proc.pty = null
     this.o.log?.info('daemon: exited', { procId: proc.procId, code, signal })
     for (const c of this.clients) if (c.attached.has(proc.procId)) this.send(c, { t: 'ev', e: 'exit', proc: proc.procId, code, signal })
-    this.updateIdle()
+    if (proc.releaseOnExit) this.forget(proc)
+    else this.updateIdle()
   }
 
   private signal(proc: Proc, sig: NodeJS.Signals, group: boolean): boolean {
@@ -623,6 +670,12 @@ export class DaemonServer {
       return false
     }
   }
+}
+
+/** A chunk size asked for, never above ATTACH_CHUNK (one reply line stays far below MAX_LINE). */
+function chunkMax(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return ATTACH_CHUNK
+  return Math.min(Math.floor(v), ATTACH_CHUNK)
 }
 
 function clampInt(v: unknown, min: number, max: number, dflt: number): number {
