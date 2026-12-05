@@ -30,7 +30,9 @@ export interface ProcessHost {
 
 /** Which host ran a process: a daemon-held one says so (SessionManager keeps it at quit). */
 export function hostOf(p: unknown): HostKind {
-  return !!p && typeof p === 'object' && (p as { hosted?: unknown }).hosted === 'daemon' ? 'daemon' : 'in-app'
+  if (!p || typeof p !== 'object') return 'in-app'
+  const o = p as { hosted?: unknown; processHost?: unknown }
+  return o.hosted === 'daemon' || o.processHost === 'daemon' ? 'daemon' : 'in-app'
 }
 
 export class InAppHost implements ProcessHost {

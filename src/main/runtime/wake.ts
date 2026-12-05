@@ -61,8 +61,15 @@ export function markInterruptedAtQuit(db: DB, ids: readonly { id: Id; open: bool
 }
 
 /** Startup: rows still 'running' were cut off by a crash. Called by Store.recoverSessions before it ends them. */
-export function markInterruptedByCrash(db: DB, now: Date = new Date()): number {
-  return db.prepare("UPDATE sessions SET interrupted_at = ?, interrupted_reason = 'crash', interrupted_open = 0, wake_state = 'pending', wake_note = NULL, resumed_as = NULL WHERE status = 'running'").run(now.toISOString()).changes
+export function markInterruptedByCrash(db: DB, now: Date = new Date(), only?: readonly Id[]): number {
+  if (!only) return db.prepare("UPDATE sessions SET interrupted_at = ?, interrupted_reason = 'crash', interrupted_open = 0, wake_state = 'pending', wake_note = NULL, resumed_as = NULL WHERE status = 'running'").run(now.toISOString()).changes
+  // CLI-FIRST.md §13.3: these only (the rest is held by the session daemon, or its daemon went away while the app ran)
+  const st = db.prepare("UPDATE sessions SET interrupted_at = ?, interrupted_reason = 'crash', interrupted_open = 0, wake_state = 'pending', wake_note = NULL, resumed_as = NULL WHERE id = ? AND status = 'running'")
+  let n = 0
+  db.transaction(() => {
+    for (const id of only) n += st.run(now.toISOString(), id).changes
+  })()
+  return n
 }
 
 interface Row {
@@ -207,6 +214,22 @@ export class WakeQueue {
     for (const c of all) if (!kept.has(c.id)) this.record(c.id, 'skipped', { note: c.taskId ? TASK_NOTE : `more than ${WAKE_MAX} sessions were interrupted` })
     this.queue = order
     if (this.queue.length) this.d.log?.info('wake: sessions to bring back', { count: this.queue.length, paused: this.paused() })
+    this.schedule(0)
+  }
+
+  /**
+   * CLI-FIRST.md §13.3: more sessions were interrupted while Principia runs (the session daemon went away): they join
+   * the queue, still two at a time and five seconds apart. No-op before start (resumeSessions off).
+   */
+  more(): void {
+    if (!this.started) return
+    const since = new Date(this.now() - WAKE_MAX_AGE_MS).toISOString()
+    const queued = new Set(this.queue.map((c) => c.id))
+    const done = new Set(this.events.map((e) => e.id))
+    const add = wakeOrder(pendingWake(this.d.db, since).filter((c) => !c.taskId && !queued.has(c.id) && !done.has(c.id)), this.d.generalId)
+    if (!add.length) return
+    this.queue.push(...add)
+    this.d.log?.info('wake: sessions to bring back', { count: add.length, paused: this.paused() })
     this.schedule(0)
   }
 

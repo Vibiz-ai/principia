@@ -709,9 +709,19 @@ export class LiveStore {
 
   // ---------- boot + retention ----------
   /** Boot recovery (LIVE.md §1.2): live agents -> failed "Hive quit"; open asks -> canceled. */
-  bootRecover(): { agents: number; asks: number } {
+  bootRecover(keepSessions: ReadonlySet<string> = new Set()): { agents: number; asks: number } {
     const at = this.ts()
     return this.db.transaction(() => {
+      // CLI-FIRST.md §13.3: a session the session daemon kept running is taken back with a fresh live tree; its old
+      // one ends quietly ('done'), never "Hive quit"
+      const kept = [...keepSessions]
+      if (kept.length) {
+        const st = this.db.prepare(
+          `UPDATE agents SET status = 'done', needs = NULL, activity = 'Principia restarted', ended_at = COALESCE(ended_at, ?), updated_at = ?
+           WHERE session_id = ? AND status IN ('starting','working','needs_you','idle')`
+        )
+        for (const sid of kept) st.run(at, at, sid)
+      }
       const asks = this.db
         // approval asks stay open: their draft survives restarts (AUTHORING.md §2.1, §10)
         // CLI-FIRST.md §5: command approvals stay open too (their own timeout closes them)

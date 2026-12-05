@@ -503,20 +503,61 @@ export class Store {
     this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id)
   }
   /** Boot recovery: running -> exited (exit_code null). Returns ids. */
-  recoverSessions(): Id[] {
-    const ids = (this.db.prepare("SELECT id FROM sessions WHERE status = 'running'").all() as { id: string }[]).map(
-      (r) => r.id
-    )
+  /**
+   * Boot: rows still 'running' were cut off (the app crashed, or the session daemon that held them is gone): they end
+   * and the wake queue brings them back. `keep` = sessions the session daemon still holds (taken back, not ended).
+   */
+  recoverSessions(keep: ReadonlySet<string> = new Set()): Id[] {
+    const ids = (this.db.prepare("SELECT id FROM sessions WHERE status = 'running'").all() as { id: string }[]).map((r) => r.id).filter((id) => !keep.has(id))
+    if (!ids.length) return ids
     // CLI-FIRST.md §13.3: still 'running' = cut off by a crash; the wake queue brings them back
     try {
-      markInterruptedByCrash(this.db)
+      markInterruptedByCrash(this.db, new Date(), ids)
     } catch {
       /* an old db without the columns: they are only not brought back */
     }
-    this.db
-      .prepare("UPDATE sessions SET status = 'exited', pid = NULL, exit_code = NULL, ended_at = ? WHERE status = 'running'")
-      .run(this.ts())
+    const st = this.db.prepare("UPDATE sessions SET status = 'exited', pid = NULL, exit_code = NULL, ended_at = ? WHERE id = ? AND status = 'running'")
+    const at = this.ts()
+    this.db.transaction(() => {
+      for (const id of ids) st.run(at, id)
+    })()
     return ids
+  }
+
+  /**
+   * CLI-FIRST.md §13.3: the session daemon went away while the app runs: these sessions were cut off like a crash
+   * (interrupted, the wake queue brings them back) and end. Returns the ids that were still running.
+   */
+  markSessionsInterrupted(ids: readonly Id[], now: Date = new Date()): Id[] {
+    const running = ids.filter((id) => (this.db.prepare('SELECT status FROM sessions WHERE id = ?').get(id) as { status: string } | undefined)?.status === 'running')
+    if (!running.length) return running
+    try {
+      markInterruptedByCrash(this.db, now, running)
+    } catch {
+      /* an old db without the columns */
+    }
+    const st = this.db.prepare("UPDATE sessions SET status = 'exited', pid = NULL, exit_code = NULL, ended_at = ? WHERE id = ? AND status = 'running'")
+    this.db.transaction(() => {
+      for (const id of running) st.run(now.toISOString(), id)
+    })()
+    return running
+  }
+
+  /** CLI-FIRST.md §13.3: where a session's process runs ('daemon' survives a quit; 'in-app' ends with the app). */
+  setSessionHost(id: Id, host: 'daemon' | 'in-app'): void {
+    try {
+      this.db.prepare('UPDATE sessions SET host = ? WHERE id = ?').run(host, id)
+    } catch {
+      /* an old db without the column */
+    }
+  }
+  sessionHost(id: Id): 'daemon' | 'in-app' | null {
+    try {
+      const r = this.db.prepare('SELECT host FROM sessions WHERE id = ?').get(id) as { host: string | null } | undefined
+      return r?.host === 'daemon' ? 'daemon' : r?.host === 'in-app' ? 'in-app' : null
+    } catch {
+      return null
+    }
   }
   /** Exited sessions that ended before `before`. */
   staleSessions(before: string): { id: Id; logPath: string; artifactsDir: string }[] {

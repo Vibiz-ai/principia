@@ -10,6 +10,8 @@ export interface TailerOptions {
   pollMs?: number
   /** start this many bytes before the end of a file that is already longer (its first, partial line is dropped) */
   backlog?: number
+  /** CLI-FIRST.md §13.3: start at the current end (a reattached session's lines from before are not read again) */
+  fromEnd?: boolean
   onLine(line: unknown): void
   onBadLine?(text: string): void
 }
@@ -31,6 +33,13 @@ export class JsonlTailer {
   ) {}
 
   start(): void {
+    if (this.opts.fromEnd && this.offset === 0) {
+      try {
+        this.offset = fs.statSync(this.file).size
+      } catch {
+        /* not there yet */
+      }
+    }
     const max = this.opts.backlog
     if (max !== undefined && this.offset === 0) {
       try {

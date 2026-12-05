@@ -294,8 +294,15 @@ export class MemoryStore {
     this.tx(() => this.db.prepare('UPDATE mem_grant SET closed_at = ? WHERE id = ? AND closed_at IS NULL').run(this.ts(), id))
   }
   /** Boot recovery: every grant left open by a previous Hive process is closed. Returns how many. */
-  closeAllOpenGrants(): number {
-    return this.tx(() => this.db.prepare('UPDATE mem_grant SET closed_at = ? WHERE closed_at IS NULL').run(this.ts()).changes)
+  /** Boot: grants a previous run left open are closed, except those of sessions the session daemon kept running. */
+  closeAllOpenGrants(keepSessions: ReadonlySet<string> = new Set()): number {
+    return this.tx(() => {
+      const open = this.db.prepare('SELECT id, session_id FROM mem_grant WHERE closed_at IS NULL').all() as { id: string; session_id: string | null }[]
+      const st = this.db.prepare('UPDATE mem_grant SET closed_at = ? WHERE id = ?')
+      let n = 0
+      for (const g of open) if (!g.session_id || !keepSessions.has(g.session_id)) n += st.run(this.ts(), g.id).changes
+      return n
+    })
   }
   listGrants(q: { runId?: Id; sessionId?: Id }): MemoryGrantInfo[] {
     const where: string[] = []
@@ -1678,9 +1685,12 @@ export class VaultGrantStore {
     return this.get(id)
   }
   /** Boot recovery: the grants a previous process left open, now closed (their spool dirs are swept by the caller). */
-  closeAllOpen(): VaultGrantRow[] {
-    const open = this.db.prepare('SELECT * FROM mem_grant WHERE closed_at IS NULL').all() as VaultGrantRow[]
-    if (open.length) this.db.prepare('UPDATE mem_grant SET closed_at = ? WHERE closed_at IS NULL').run(this.now().toISOString())
+  /** Boot: closes what a previous run left open, except the grants of sessions the session daemon kept running. */
+  closeAllOpen(keepSessions: ReadonlySet<string> = new Set()): VaultGrantRow[] {
+    const open = (this.db.prepare('SELECT * FROM mem_grant WHERE closed_at IS NULL').all() as VaultGrantRow[]).filter((g) => !g.session_id || !keepSessions.has(g.session_id))
+    const st = this.db.prepare('UPDATE mem_grant SET closed_at = ? WHERE id = ?')
+    const at = this.now().toISOString()
+    for (const g of open) st.run(at, g.id)
     return open
   }
   open(): VaultGrantRow[] {

@@ -228,9 +228,16 @@ export class Tokens {
     for (const [owner, t] of this.live) if (t.id === id) this.live.delete(owner)
   }
   /** Startup: tokens of owners from an earlier run cannot be live (their processes were reaped). */
-  revokeAllOwned(): number {
+  revokeAllOwned(keepOwners: ReadonlySet<string> = new Set()): number {
     this.live.clear()
-    return this.db.prepare('UPDATE cmd_tokens SET revoked_at = ? WHERE owner_id IS NOT NULL AND revoked_at IS NULL').run(new Date(this.now()).toISOString()).changes
+    // CLI-FIRST.md §13.3: a session the session daemon kept running keeps its token (it is in that process's env)
+    if (!keepOwners.size) return this.db.prepare('UPDATE cmd_tokens SET revoked_at = ? WHERE owner_id IS NOT NULL AND revoked_at IS NULL').run(new Date(this.now()).toISOString()).changes
+    const rows = this.db.prepare('SELECT id, owner_id FROM cmd_tokens WHERE owner_id IS NOT NULL AND revoked_at IS NULL').all() as { id: string; owner_id: string }[]
+    const st = this.db.prepare('UPDATE cmd_tokens SET revoked_at = ? WHERE id = ?')
+    const at = new Date(this.now()).toISOString()
+    let n = 0
+    for (const r of rows) if (!keepOwners.has(r.owner_id)) n += st.run(at, r.id).changes
+    return n
   }
   /** Drop rows that ended more than 30 days ago. */
   prune(): void {

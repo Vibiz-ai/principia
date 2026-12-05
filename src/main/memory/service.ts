@@ -221,9 +221,9 @@ export class PassportRuntime {
    * Boot: close grants a previous process left open, sweep their spools, start the bridge, open every vault. Runs once
    * per runtime, before its first grant (MemoryService.passport), so it never closes a grant of this runtime.
    */
-  start(opts: { bridge?: boolean } = {}): void {
+  start(opts: { bridge?: boolean; keepSessions?: ReadonlySet<string> } = {}): void {
     if (this.running) return
-    const closed = this.grants.closeAllOpen()
+    const closed = this.grants.closeAllOpen(opts.keepSessions)
     for (const g of closed) removeSpoolDir(this.deps.userData, g.spool_dir)
     if (closed.length) this.deps.log.info('passport: closed grants left open by a previous run', { count: closed.length })
     if (opts.bridge !== false) this.bridge.start()
@@ -1014,9 +1014,13 @@ export class MemoryService implements MemoryBridge {
     this.store = new MemoryStore(this.db, { now: deps.now, fingerprints: () => this.fpCache })
   }
 
+  /** CLI-FIRST.md §13.3: sessions the session daemon kept running: their grants (and spawn files) stay open. */
+  private keepSessions: ReadonlySet<string> = new Set()
+
   /** Boot: close stale grants, sweep spawn files, write fingerprints, start the change poller. */
-  start(opts: { poll?: boolean } = {}): void {
-    const closed = this.store.closeAllOpenGrants()
+  start(opts: { poll?: boolean; keepSessions?: ReadonlySet<string> } = {}): void {
+    this.keepSessions = opts.keepSessions ?? new Set()
+    const closed = this.store.closeAllOpenGrants(this.keepSessions)
     if (closed) this.deps.log.info('memory: closed grants left open by a previous run', { count: closed })
     this.sweepSpawnDir()
     this.refreshFingerprints()
@@ -1056,10 +1060,31 @@ export class MemoryService implements MemoryBridge {
   }
 
   private sweepSpawnDir(): void {
+    // the spawn files of grants still open (sessions the daemon kept running) stay: their MCP servers read them
+    const keep = new Set<string>()
+    for (const sid of this.keepSessions) {
+      try {
+        for (const g of this.listGrants({ sessionId: sid })) if (!g.closedAt) keep.add(g.grantId)
+      } catch {
+        /* nothing kept for it */
+      }
+    }
     try {
-      for (const f of fs.readdirSync(this.paths.spawnDir)) fs.rmSync(path.join(this.paths.spawnDir, f), { force: true })
+      for (const f of fs.readdirSync(this.paths.spawnDir)) {
+        if ([...keep].some((id) => f.startsWith(`${id}.`))) continue
+        fs.rmSync(path.join(this.paths.spawnDir, f), { force: true })
+      }
     } catch {
       /* ignore */
+    }
+  }
+
+  /** CLI-FIRST.md §13.3: the open grant of a session taken back from the daemon (released when it ends). */
+  openGrantOf(sessionId: Id): Id | null {
+    try {
+      return (this.listGrants({ sessionId }) as { grantId: Id; closedAt: string | null }[]).filter((g) => !g.closedAt).pop()?.grantId ?? null
+    } catch {
+      return null
     }
   }
 
@@ -1281,7 +1306,7 @@ export class MemoryService implements MemoryBridge {
   passport(): PassportRuntime {
     const rt = this.passportRt ?? this.openRuntime()
     if (this.vaultMode()) {
-      if (!rt.isRunning()) rt.start()
+      if (!rt.isRunning()) rt.start({ keepSessions: this.keepSessions })
       if (this.cardFor !== rt) this.registerCard(rt)
     }
     return rt

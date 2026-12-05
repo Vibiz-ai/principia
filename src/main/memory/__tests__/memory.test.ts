@@ -1157,3 +1157,15 @@ d('revert + relation targets', () => {
     expect(store.userCreateEntity({ repoId: REPO, name: 'idempotency' }).type).toBe('concept')
   })
 })
+
+d('grants of sessions the session daemon kept running (CLI-FIRST.md §13.3)', () => {
+  it('boot closes every open grant except those sessions’ own', () => {
+    const kept = grant({ sessionId: 's_kept', runId: null })
+    const lost = grant({ sessionId: 's_lost', runId: null })
+    const run = grant()
+    expect(store.closeAllOpenGrants(new Set(['s_kept']))).toBe(2)
+    expect(store.getGrant(kept.id)!.closed_at).toBeNull()
+    expect(store.getGrant(lost.id)!.closed_at).not.toBeNull()
+    expect(store.getGrant(run.id)!.closed_at).not.toBeNull()
+  })
+})

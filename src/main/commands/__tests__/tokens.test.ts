@@ -77,6 +77,18 @@ d('session tokens (§3.2)', () => {
     expect(() => t2.verify(token)).toThrow()
   })
 
+  it('CLI-FIRST.md §13.3: a session the daemon kept running keeps its token across the restart, and it still dies with it', () => {
+    const f = makeFixture()
+    const { token } = f.tokens.mintForOwner('s_agenta')
+    const other = f.tokens.mintForOwner('s_agentb').token
+    const t2 = new Tokens(f.db, { now: () => f.clock.now })
+    expect(t2.revokeAllOwned(new Set(['s_agenta']))).toBe(1)
+    expect(t2.verify(token).caller).toMatchObject({ kind: 'agent', sessionId: 's_agenta' })
+    expect(() => t2.verify(other)).toThrow()
+    t2.revokeOwner('s_agenta')
+    expect(() => t2.verify(token)).toThrow(/ended/)
+  })
+
   it('the env carries the token, socket and schema, never argv', () => {
     const f = makeFixture()
     const env = f.tokens.envFor('s_agenta', '/tmp/p.sock')

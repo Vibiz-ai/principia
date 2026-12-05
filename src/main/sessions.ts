@@ -18,6 +18,7 @@ import { stripAnsi } from './engine/live/pty'
 import { log } from './log'
 import type { ChatPlacement } from './company/chatContext'
 import type { PtyHostInfo } from './chat/chatHub'
+import { hostOf, type HostKind } from './host/processHost'
 
 export const SESSION_TAIL_CHARS = 1024 * 1024 // in-memory replay tail
 /** What a pane replays on attach: enough for the visible screen + recent history, without parsing 1 MB on every remount. */
@@ -38,6 +39,8 @@ export interface PtyLike {
   kill(signal?: string): void
   /** CHAT-UI.md §3.1: a chat session stops its own (changing) processes; never signal its pid group directly. */
   readonly selfKill?: boolean
+  /** CLI-FIRST.md §13.3: a daemon-held process knows its pid once the daemon answered (pid is 0 until then) */
+  readonly whenSpawned?: Promise<number>
 }
 export type PtySpawn = (
   file: string,
@@ -64,6 +67,13 @@ export interface SessionDeps {
    * Absent = no companies (tests, older main): sessions are not stamped and repo-less chats use the scratch dir.
    */
   company?: CompanyBridge
+  /**
+   * CLI-FIRST.md §13.3: a quit leaves the sessions the session daemon holds running (Settings › "Keep agents running
+   * when Principia quits", default on); they are taken back at the next start. Absent / false = a quit stops them.
+   */
+  keepOnQuit?(): boolean
+  /** CLI-FIRST.md §13.3: where a session's process runs, stored on its row ('daemon' | 'in-app') */
+  onHost?(sessionId: Id, host: HostKind): void
   emitData(sessionId: Id, data: string): void
   emitExit(sessionId: Id, exitCode: number | null, signal: number | null): void
   emitUpdated(s: Session): void
@@ -200,6 +210,8 @@ export interface AgentChatSpawn {
 export const RESTART_DIVIDER = '\x1b[0m\x1b[?25h\r\n\r\n\x1b[2m— restarted —\x1b[0m\r\n\r\n'
 
 const defaultKillGroup = (pid: number, signal: NodeJS.Signals): boolean => {
+  // a daemon-held process whose spawn is not answered yet has no pid: -0 would be this app's own group
+  if (!(pid > 1)) return false
   try {
     process.kill(-pid, signal)
     return true
@@ -468,9 +480,25 @@ export class SessionManager {
       throw new HiveError('internal', `Could not start ${spec.file}: ${e instanceof Error ? e.message : String(e)}`)
     }
     try {
-      this.d.reaper?.register(id, pty.pid)
+      if (pty.pid > 0) this.d.reaper?.register(id, pty.pid)
     } catch {
       /* tagging never blocks a session */
+    }
+    // CLI-FIRST.md §13.3: a daemon-held process's pid comes once the daemon answered
+    if (!(pty.pid > 0) && pty.whenSpawned) {
+      void pty.whenSpawned.then(
+        (pid) => {
+          if (!this.live.has(id)) return
+          try {
+            this.d.reaper?.register(id, pid)
+            const s = this.d.store.updateSession(id, { pid })
+            this.d.emitUpdated(s)
+          } catch {
+            /* the row may be gone already */
+          }
+        },
+        () => undefined
+      )
     }
     const short = ADAPTER_SHORT[profile.adapter]
     const label = profile.name && profile.name !== short && !profile.name.startsWith(short) ? profile.name : short
@@ -486,7 +514,7 @@ export class SessionManager {
       repoId,
       cwd,
       status: 'running',
-      pid: pty.pid,
+      pid: pty.pid > 0 ? pty.pid : null,
       cols,
       rows,
       exitCode: null,
@@ -501,6 +529,11 @@ export class SessionManager {
       ...(cloud ? { location: 'cloud' as const } : {})
     }
     this.d.store.insertSession({ ...session, logPath })
+    try {
+      this.d.onHost?.(id, hostOf(pty))
+    } catch {
+      /* status only */
+    }
     if (repoId) this.d.store.updateSettings({ lastRepoId: repoId })
     let fd: number | null = null
     try {
@@ -543,6 +576,113 @@ export class SessionManager {
     )
     this.d.emitUpdated(session)
     return session
+  }
+
+  /**
+   * CLI-FIRST.md §13.3: a session the session daemon kept running while Principia was away, taken back: the same row,
+   * token, memory grant and live channel; its scrollback is the log on disk plus `missed` (what it printed since the
+   * app's last mark in the daemon). `pty` is the daemon-held process (or the chat that wraps it).
+   */
+  reattach(s: Session, pty: PtyLike, o: { missed?: string; channel?: LiveChannel | null; memoryGrantId?: Id | null } = {}): Session {
+    if (this.live.has(s.id)) throw new HiveError('conflict', 'That session is already running here')
+    const id = s.id
+    const logPath = this.d.store.sessionLogPath(id) ?? path.join(this.d.paths.sessionLogsDir, `${id}.log`)
+    const live: Live = {
+      pty,
+      tail: new TailBuffer(SESSION_TAIL_CHARS),
+      pending: '',
+      flushTimer: null,
+      resizeTimer: null,
+      log: { fd: null, bytes: 0, path: logPath },
+      exited: false,
+      exitWaiters: [],
+      disposables: [],
+      killedByHive: false,
+      reaping: false
+    }
+    live.tail.append(this.readLogTail(id, SESSION_TAIL_CHARS))
+    try {
+      fs.mkdirSync(path.dirname(logPath), { recursive: true })
+      live.log.fd = fs.openSync(logPath, 'a', 0o600)
+      live.log.bytes = fs.fstatSync(live.log.fd).size
+    } catch {
+      live.log.fd = null
+    }
+    this.live.set(id, live)
+    if (o.missed) {
+      const d = this.d.secrets.redact(o.missed)
+      live.tail.append(d)
+      this.writeLog(live, d)
+    }
+    try {
+      if (pty.pid > 0) this.d.reaper?.register(id, pty.pid)
+    } catch {
+      /* tagging never blocks a session */
+    }
+    if (o.memoryGrantId) this.memoryGrants.set(id, o.memoryGrantId)
+    let row = s
+    try {
+      row = this.d.store.updateSession(id, { status: 'running', pid: pty.pid > 0 ? pty.pid : null, exitCode: null, endedAt: null })
+      this.d.onHost?.(id, hostOf(pty))
+    } catch {
+      /* keep the row as it was */
+    }
+    try {
+      this.d.live?.start(row, o.channel ?? null)
+    } catch {
+      o.channel?.close()
+    }
+    live.disposables.push(
+      pty.onData((data) => {
+        live.pending += data
+        if (!live.flushTimer) live.flushTimer = setTimeout(() => this.flush(id), FLUSH_MS)
+      }),
+      pty.onExit(({ exitCode, signal }) => this.handleExit(id, exitCode, signal ?? null))
+    )
+    this.d.emitUpdated(row)
+    return row
+  }
+
+  /**
+   * CLI-FIRST.md §13.3: a session whose process ended while Principia was away: what it printed last goes to its log,
+   * whatever it left behind is reaped (its token dies with it), its memory grant is released, and it reads as exited.
+   */
+  finishAway(s: Session, exit: { code: number | null; signal: number | null }, o: { missed?: string; rootPid?: number | null; memoryGrantId?: Id | null } = {}): Session {
+    const logPath = this.d.store.sessionLogPath(s.id)
+    if (o.missed && logPath) {
+      try {
+        fs.appendFileSync(logPath, this.d.secrets.redact(o.missed), { mode: 0o600 })
+      } catch {
+        /* the row still ends */
+      }
+    }
+    if (o.memoryGrantId) {
+      try {
+        this.d.memory?.release(o.memoryGrantId)
+      } catch {
+        /* never block on memory */
+      }
+    }
+    if (this.d.reaper) void this.d.reaper.reap(s.id, { rootPids: o.rootPid ? [o.rootPid] : [] })
+    let row = s
+    try {
+      row = this.d.store.updateSession(s.id, { status: 'exited', exitCode: exit.code, endedAt: new Date().toISOString(), pid: null })
+    } catch {
+      /* gone */
+    }
+    this.d.emitExit(s.id, exit.code, exit.signal)
+    this.d.emitUpdated(row)
+    this.d.onExited?.(row)
+    return row
+  }
+
+  /** CLI-FIRST.md §13.3: live sessions whose process the session daemon holds. */
+  heldIds(): Id[] {
+    return [...this.live.entries()].filter(([, l]) => !l.exited && hostOf(l.pty) === 'daemon').map(([id]) => id)
+  }
+  isHeld(id: Id): boolean {
+    const l = this.live.get(id)
+    return !!l && !l.exited && hostOf(l.pty) === 'daemon'
   }
 
   private flush(id: Id): void {
@@ -900,17 +1040,56 @@ export class SessionManager {
    * a torn-down N-API env and the process aborts with "uncaught exception of type Napi::Error".
    */
   async shutdown(): Promise<void> {
+    // CLI-FIRST.md §13.3: what the daemon holds runs on (taken back at the next start) unless the founder said otherwise
+    const keep = this.keeping()
     const all = [...this.live.values()]
-    await Promise.all([...this.live.keys()].map((id) => this.kill(id).catch(() => undefined)))
+    for (const id of keep) this.detach(id)
+    await Promise.all([...this.live.keys()].filter((id) => !keep.includes(id)).map((id) => this.kill(id).catch(() => undefined)))
     for (const l of all) disposeAll(l)
+  }
+
+  /** The held sessions a quit leaves running (none when "Keep agents running" is off), those already let go included. */
+  keeping(): Id[] {
+    let keep = false
+    try {
+      keep = this.d.keepOnQuit?.() ?? false
+    } catch {
+      keep = false
+    }
+    return keep ? [...new Set([...this.heldIds(), ...this.detachedIds])] : []
+  }
+  /** sessions let go at quit (still running in the daemon): the quit's reaper must leave their trees alone */
+  private detachedIds = new Set<Id>()
+
+  /** Quit, keeping a held session: its output so far is logged and marked, the app lets go, nothing is killed. */
+  private detach(id: Id): void {
+    const live = this.live.get(id)
+    if (!live) return
+    this.flush(id)
+    if (live.flushTimer) clearTimeout(live.flushTimer)
+    if (live.resizeTimer) clearTimeout(live.resizeTimer)
+    disposeAll(live)
+    ;(live.pty as { detach?: () => void }).detach?.()
+    if (live.log.fd !== null) {
+      try {
+        fs.closeSync(live.log.fd)
+      } catch {
+        /* ignore */
+      }
+      live.log.fd = null
+    }
+    live.exited = true
+    this.live.delete(id)
+    this.detachedIds.add(id)
   }
 
   /** Last-resort quit fallback: SIGKILL every live process group now (sync). Returns the number signalled. */
   killAllNow(): number {
     const killGroup = this.d.killGroup ?? defaultKillGroup
+    const keep = new Set(this.keeping())
     let n = 0
-    for (const l of this.live.values()) {
-      if (l.exited) continue
+    for (const [id, l] of this.live) {
+      if (l.exited || keep.has(id)) continue
       if (l.pty.selfKill) {
         l.pty.kill('SIGKILL')
         n++

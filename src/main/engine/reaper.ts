@@ -547,15 +547,35 @@ export class Reaper implements ProcessReaper {
     this.sampler = null
   }
 
-  /** Quit: SIGKILL every tagged process of this userData now (sync; the app is going away). Returns the count. */
-  reapAllSync(): number {
+  /**
+   * Quit: SIGKILL every tagged process of this userData now (sync; the app is going away). Returns the count.
+   * `keep` (CLI-FIRST.md §13.3): owners the session daemon holds and a quit leaves running: their whole trees (group,
+   * descendants, env tags) and the daemon itself are skipped.
+   */
+  reapAllSync(keep: ReadonlySet<string> = new Set(), keepPids: readonly number[] = []): number {
     try {
       const rows = this.table.snapshotSync(true)
-      const rootPids = [...this.owners.values()].map((o) => o.rootPid)
-      const known = [...this.owners.keys()].flatMap((id) => this.knownOf(id))
-      const targets = collectTree(rows, { spawnIds: 'any', userData: this.userData, rootPids, known, selfPid: this.selfPid })
+      const owners = [...this.owners].filter(([id]) => !keep.has(id))
+      const rootPids = owners.map(([, o]) => o.rootPid)
+      const known = owners.flatMap(([id]) => this.knownOf(id))
+      const kept = keep.size
+        ? new Set(
+            collectTree(rows, {
+              spawnIds: [...keep],
+              userData: this.userData,
+              rootPids: [...keep].flatMap((id) => {
+                const o = this.owners.get(id)
+                return o ? [o.rootPid, ...(o.extra ?? [])] : []
+              }),
+              known: [...keep].flatMap((id) => this.knownOf(id)),
+              selfPid: this.selfPid
+            }).map((r) => r.pid)
+          )
+        : new Set<number>()
+      for (const p of keepPids) kept.add(p)
+      const targets = collectTree(rows, { spawnIds: 'any', userData: this.userData, rootPids, known, selfPid: this.selfPid }).filter((r) => !kept.has(r.pid))
       const groups = new Set<number>([...rootPids, ...targets.filter((r) => spawnIdOf(r.env) && r.pid === r.pgid).map((r) => r.pgid)])
-      for (const g of groups) if (g > 1 && g !== this.selfPid) this.table.signal(-g, 'SIGKILL')
+      for (const g of groups) if (g > 1 && g !== this.selfPid && !kept.has(g)) this.table.signal(-g, 'SIGKILL')
       for (const r of targets) this.table.signal(r.pid, 'SIGKILL')
       this.owners.clear()
       this.stopSamplerIfIdle()

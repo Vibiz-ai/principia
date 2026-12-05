@@ -36,12 +36,13 @@ export function liveRoot(userData: string): string {
   return path.join(userData, 'live')
 }
 
-/** Boot: remove every live dir left by a previous Hive process. */
-export function sweepLiveDirs(userData: string): number {
+/** Boot: remove every live dir left by a previous Hive process (not those of sessions the session daemon kept running). */
+export function sweepLiveDirs(userData: string, keep: ReadonlySet<string> = new Set()): number {
   const root = liveRoot(userData)
   let n = 0
   try {
     for (const f of fs.readdirSync(root)) {
+      if (keep.has(f)) continue
       fs.rmSync(path.join(root, f), { recursive: true, force: true })
       n++
     }
@@ -62,89 +63,96 @@ export function resolveHookScript(mainDir: string): string {
   return unpacked !== p && fs.existsSync(unpacked) ? unpacked : p
 }
 
-export function createLiveBridge(deps: LiveBridgeDeps): LiveBridge & { openChannels(): number } {
+export function createLiveBridge(deps: LiveBridgeDeps): LiveBridge & { openChannels(): number; reopen(owner: LiveOwner): LiveChannel } {
   const open = new Map<string, LiveChannel>()
-  return {
-    openChannels: () => open.size,
-    open(owner: LiveOwner): LiveChannel {
-      const ownerId = 'sessionId' in owner ? owner.sessionId : owner.stepId
-      if (!/^[a-z]+_[0-9a-z]+$/.test(ownerId)) throw new Error(`bad live owner id ${ownerId}`)
-      open.get(ownerId)?.close()
-      const root = liveRoot(deps.userData)
-      fs.mkdirSync(root, { recursive: true, mode: 0o700 })
-      const dir = path.join(root, ownerId)
-      fs.rmSync(dir, { recursive: true, force: true })
-      fs.mkdirSync(path.join(dir, 'answers'), { recursive: true, mode: 0o700 })
-      try {
-        fs.chmodSync(root, 0o700)
-        fs.chmodSync(dir, 0o700)
-      } catch {
-        /* best effort */
-      }
-      const events = path.join(dir, 'events.jsonl')
-      fs.writeFileSync(events, '', { mode: 0o600 })
-      const cbs: ((line: unknown) => void)[] = []
-      const queued: unknown[] = []
-      // eslint-disable-next-line prefer-const
-      let ch: LiveChannel
-      const tailer = new JsonlTailer(events, {
-        pollMs: deps.pollMs,
-        onLine: (line) => {
-          if (isAuthorLine(line)) {
-            if (!deps.onAuthor) {
-              const id = (line as { call_id?: unknown }).call_id
-              if (line.hive === 'author_call' && typeof id === 'string' && GATE_ID.test(id)) ch.writeAnswer(id, { ok: false, error: 'Hive authoring is not available' })
-              return
-            }
-            try {
-              deps.onAuthor(owner, line, (callId, payload) => ch.writeAnswer(callId, payload))
-            } catch (e) {
-              deps.log?.warn('live: author line failed', { ownerId, e: String(e) })
-            }
+  /**
+   * `reopen`: CLI-FIRST.md §13.3, a session taken back from the session daemon. Its live dir stays as it is (its hooks
+   * and its `hive` server write there) and only what it writes from now on is read.
+   */
+  const make = (owner: LiveOwner, reopen: boolean): LiveChannel => {
+    const ownerId = 'sessionId' in owner ? owner.sessionId : owner.stepId
+    if (!/^[a-z]+_[0-9a-z]+$/.test(ownerId)) throw new Error(`bad live owner id ${ownerId}`)
+    open.get(ownerId)?.close()
+    const root = liveRoot(deps.userData)
+    fs.mkdirSync(root, { recursive: true, mode: 0o700 })
+    const dir = path.join(root, ownerId)
+    if (!reopen) fs.rmSync(dir, { recursive: true, force: true })
+    fs.mkdirSync(path.join(dir, 'answers'), { recursive: true, mode: 0o700 })
+    try {
+      fs.chmodSync(root, 0o700)
+      fs.chmodSync(dir, 0o700)
+    } catch {
+      /* best effort */
+    }
+    const events = path.join(dir, 'events.jsonl')
+    if (!reopen || !fs.existsSync(events)) fs.writeFileSync(events, '', { mode: 0o600 })
+    const cbs: ((line: unknown) => void)[] = []
+    const queued: unknown[] = []
+    // eslint-disable-next-line prefer-const
+    let ch: LiveChannel
+    const tailer = new JsonlTailer(events, {
+      pollMs: deps.pollMs,
+      fromEnd: reopen,
+      onLine: (line) => {
+        if (isAuthorLine(line)) {
+          if (!deps.onAuthor) {
+            const id = (line as { call_id?: unknown }).call_id
+            if (line.hive === 'author_call' && typeof id === 'string' && GATE_ID.test(id)) ch.writeAnswer(id, { ok: false, error: 'Hive authoring is not available' })
             return
           }
-          if (!cbs.length) {
-            if (queued.length < 1000) queued.push(line)
-            return
-          }
-          for (const cb of cbs) cb(line)
-        },
-        onBadLine: (t) => deps.log?.warn('live: dropped a non-JSON line', { ownerId, line: t.slice(0, 80) })
-      })
-      tailer.start()
-      let closed = false
-      ch = {
-        dir,
-        hookCommand: hookCommandFor(deps.execPath, deps.hookScript, dir),
-        mcpEnv: { HIVE_LIVE_DIR: dir },
-        onLine(cb) {
-          cbs.push(cb)
-          for (const l of queued.splice(0)) cb(l)
-        },
-        writeAnswer(gateId, payload) {
-          if (closed) return
-          if (!GATE_ID.test(gateId)) throw new Error(`bad gate id ${gateId}`)
-          const ans = path.join(dir, 'answers')
-          fs.mkdirSync(ans, { recursive: true, mode: 0o700 })
-          const file = path.join(ans, `${gateId}.json`)
-          const tmp = `${file}.tmp`
-          fs.writeFileSync(tmp, JSON.stringify(payload ?? null), { mode: 0o600 })
-          fs.renameSync(tmp, file)
-        },
-        close() {
-          if (closed) return
-          closed = true
-          tailer.close()
-          if (open.get(ownerId) === ch) open.delete(ownerId)
           try {
-            fs.rmSync(dir, { recursive: true, force: true })
-          } catch {
-            /* best effort; swept at boot */
+            deps.onAuthor(owner, line, (callId, payload) => ch.writeAnswer(callId, payload))
+          } catch (e) {
+            deps.log?.warn('live: author line failed', { ownerId, e: String(e) })
           }
+          return
+        }
+        if (!cbs.length) {
+          if (queued.length < 1000) queued.push(line)
+          return
+        }
+        for (const cb of cbs) cb(line)
+      },
+      onBadLine: (t) => deps.log?.warn('live: dropped a non-JSON line', { ownerId, line: t.slice(0, 80) })
+    })
+    tailer.start()
+    let closed = false
+    ch = {
+      dir,
+      hookCommand: hookCommandFor(deps.execPath, deps.hookScript, dir),
+      mcpEnv: { HIVE_LIVE_DIR: dir },
+      onLine(cb) {
+        cbs.push(cb)
+        for (const l of queued.splice(0)) cb(l)
+      },
+      writeAnswer(gateId, payload) {
+        if (closed) return
+        if (!GATE_ID.test(gateId)) throw new Error(`bad gate id ${gateId}`)
+        const ans = path.join(dir, 'answers')
+        fs.mkdirSync(ans, { recursive: true, mode: 0o700 })
+        const file = path.join(ans, `${gateId}.json`)
+        const tmp = `${file}.tmp`
+        fs.writeFileSync(tmp, JSON.stringify(payload ?? null), { mode: 0o600 })
+        fs.renameSync(tmp, file)
+      },
+      close() {
+        if (closed) return
+        closed = true
+        tailer.close()
+        if (open.get(ownerId) === ch) open.delete(ownerId)
+        try {
+          fs.rmSync(dir, { recursive: true, force: true })
+        } catch {
+          /* best effort; swept at boot */
         }
       }
-      open.set(ownerId, ch)
-      return ch
     }
+    open.set(ownerId, ch)
+    return ch
+  }
+  return {
+    openChannels: () => open.size,
+    open: (owner: LiveOwner) => make(owner, false),
+    reopen: (owner: LiveOwner) => make(owner, true)
   }
 }

@@ -3,6 +3,7 @@
  * resolves their responses, and reports exit. No Electron imports; the child is injectable for tests.
  */
 import { spawn as nodeSpawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 
 /** The slice of a ChildProcess this module uses. */
 export interface ChildLike {
@@ -15,6 +16,8 @@ export interface ChildLike {
   kill(signal?: NodeJS.Signals): boolean
   /** docs/CLOUD-CHATS.md: a remote child reports what it does before the CLI runs ("Waking your cloud…") */
   onStatus?(cb: (text: string) => void): void
+  /** CLI-FIRST.md §13.3: a daemon-held child knows its pid once the daemon answered (pid is 0 until then) */
+  whenSpawned?: Promise<number>
 }
 export type ChildSpawn = (file: string, args: string[], opts: { cwd: string; env: Record<string, string> }) => ChildLike
 
@@ -32,12 +35,15 @@ export interface StreamProcOptions {
   onStderr?(text: string): void
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (t: unknown) => void
+  /** CLI-FIRST.md §13.3: a reattached process's unfinished last line (the rest of it is still to come) */
+  seed?: string
 }
 
 export class StreamProc {
-  readonly pid: number
   private buf = ''
   private nextId = 0
+  /** our control request ids are unique per app run: a reattached CLI may still answer an earlier run's */
+  private readonly idPrefix = `hive_${randomBytes(3).toString('hex')}_`
   private pending = new Map<string, { resolve(v: Record<string, unknown>): void; reject(e: Error): void; timer: unknown }>()
   exited = false
   private stdinOpen = true
@@ -47,7 +53,7 @@ export class StreamProc {
     readonly child: ChildLike,
     private o: StreamProcOptions
   ) {
-    this.pid = child.pid ?? 0
+    this.buf = o.seed ?? ''
     child.stdout?.setEncoding?.('utf8')
     child.stdout?.on('data', (d) => this.onData(typeof d === 'string' ? d : d.toString('utf8')))
     child.stderr?.on('data', (d) => {
@@ -112,6 +118,11 @@ export class StreamProc {
     this.o.onLine(o)
   }
 
+  /** 0 until a daemon-held child's spawn is answered */
+  get pid(): number {
+    return this.child.pid ?? 0
+  }
+
   get alive(): boolean {
     return !this.exited && this.stdinOpen
   }
@@ -129,7 +140,7 @@ export class StreamProc {
 
   /** A control request of ours (initialize, interrupt, set_model, …); resolves with its response body. */
   request(subtype: string, extra: Record<string, unknown> = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Record<string, unknown>> {
-    const id = `hive_${++this.nextId}`
+    const id = `${this.idPrefix}${++this.nextId}`
     return new Promise((resolve, reject) => {
       const set = this.o.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms))
       const timer = set(() => {
