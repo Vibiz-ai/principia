@@ -64,6 +64,7 @@ import { wireRuntime } from './runtime/wire'
 import { InAppHost } from './host/processHost'
 import { peerCredPath, startSessionDaemon } from './host/wire'
 import type { ChatHoldMeta } from './chat/chatHub'
+import type { Session } from '../shared/types'
 import { BusinessLogins, defaultSystemDir } from './business/logins'
 import { capServeLog, isHeadless, serveLogPath } from './runtime/serve'
 
@@ -264,6 +265,10 @@ if (!app.requestSingleInstanceLock()) {
     // recovery, memory grants, live dirs and tokens leave those sessions alone). Failure = sessions run in-app.
     const plainPty = (file: string, args: string[], opts: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string> }) => pty.spawn(file, args, opts)
     const inAppHost = new InAppHost(plainPty)
+    // §13.3.2: the daemon's peer check takes any ELECTRON_RUN_AS_NODE in a caller's env (empty too: `ps -E` cannot tell
+    // it from a space) as a script. The app never sets it; started with it (an empty value), its own daemon refuses it
+    // and its sessions wait for a start without it (never given up)
+    if (process.env.ELECTRON_RUN_AS_NODE !== undefined) log.warn('Principia was started with ELECTRON_RUN_AS_NODE in its env: the session daemon will refuse it; start it without that variable')
     try {
       // HIVE_SESSION_HOST=in-app (tests, smoke runs): no daemon is started; one already running is still taken back
       const forceInApp = process.env.HIVE_SESSION_HOST === 'in-app' || process.env.HIVE_SMOKE === '1'
@@ -647,22 +652,32 @@ if (!app.requestSingleInstanceLock()) {
     })
     // CLI-FIRST.md §13.3: take back what the session daemon kept running while Principia was away (before the wake queue
     // brings back the rest, and before the command layer revokes the tokens of sessions that are not running)
+    const reattachDeps = {
+      getSession: (id: string) => store.getSession(id),
+      sessions: h.sessions,
+      chats: h.chats,
+      reopenChannel: (s: Session) => (s.adapter === 'shell' ? null : h.safe(() => liveBridge.reopen({ sessionId: s.id }), null)),
+      grantOf: (sid: string) => h.memory?.openGrantOf(sid) ?? null,
+      interrupted: (s: Session) => void store.markSessionsInterrupted([s.id]),
+      log
+    }
     if (h.sessionDaemon?.held.length) {
       try {
-        const r = await h.sessionDaemon.reattach({
-          getSession: (id) => store.getSession(id),
-          sessions: h.sessions,
-          chats: h.chats,
-          reopenChannel: (s) => (s.adapter === 'shell' ? null : h.safe(() => liveBridge.reopen({ sessionId: s.id }), null)),
-          grantOf: (sid) => h.memory?.openGrantOf(sid) ?? null,
-          interrupted: (s) => void store.markSessionsInterrupted([s.id]),
-          log
-        })
+        const r = await h.sessionDaemon.reattach(reattachDeps)
         if (r.reattached.length) h.statusChanged()
       } catch (e) {
         log.error('session daemon: taking sessions back failed', { e: String(e) })
       }
     }
+    // §13.3.2: a daemon that lives but did not answer at start (slow, or it refused this app): its sessions were kept as
+    // they are; they are taken back when it answers, or come back (interrupted, 2 at a time) if it is gone
+    h.sessionDaemon?.followPending({
+      ...reattachDeps,
+      onTaken: (r) => {
+        if (r.reattached.length || r.finished.length) h.statusChanged()
+        if (r.interrupted.length) h.safe(() => h.runtime?.wake.more(), undefined)
+      }
+    })
     const pruned = h.sessions.pruneOld(7)
     if (pruned) log.info('pruned old exited sessions', { count: pruned })
     // agent trees of sessions pruneOld just deleted (LIVE.md §2 retention)

@@ -70,12 +70,12 @@ describe('QA: ELECTRON_RUN_AS_NODE=0 is a script too', () => {
     expect(await reaper.escapedOwner(903)).toMatch(/detached/)
   })
 
-  it('any non-empty value is a script (=false, =no, =""), an empty one is the app', async () => {
-    for (const v of ['false', 'no', '""', '00']) {
-      const t = table([...rows, row(950, 1, ` ELECTRON_RUN_AS_NODE=${v} `, EXE)], { 950: EXE })
+  it('any value is a script (=false, =no, ="", and an empty one: in `ps -E` it cannot be told from " ")', async () => {
+    for (const v of ['false', 'no', '""', '00', '', ' ']) {
+      const t = table([...rows, row(950, 1, ` ELECTRON_RUN_AS_NODE=${v} PATH=/bin `, EXE)], { 950: EXE })
       expect(await refuseReason(950, { ...opts, table: t })).toMatch(/script/)
     }
-    const t = table([...rows, row(951, 1, ' ELECTRON_RUN_AS_NODE= PATH=/bin ', EXE)], { 951: EXE })
+    const t = table([...rows, row(951, 1, ' PATH=/bin ', EXE)], { 951: EXE })
     expect(await refuseReason(951, { ...opts, table: t })).toBeNull()
   })
 })

@@ -395,9 +395,10 @@ export interface ProcessReaper {
   collect(spawnId: string, rootPids?: number[]): Promise<ReaperRow[]>
   /**
    * Kill the owner's whole tree (group + descendants + env-tagged), SIGTERM then SIGKILL. Never throws.
-   * `exitedRootPids`: leaders that ended a while ago (their pid may be anyone's now): only what is left of their group.
+   * `exitedRoots`: leaders that ended a while ago (their pid may be anyone's now): only what is left of their group, and
+   * only members that kept it since before the exit (`at`, ms). `exitedRootPids`: exit time unknown, tagged ones only.
    */
-  reap(spawnId: string, opts?: { rootPids?: number[]; exitedRootPids?: number[]; pre?: ReaperRow[] }): Promise<number>
+  reap(spawnId: string, opts?: { rootPids?: number[]; exitedRoots?: { pid: number; at: number | null }[]; exitedRootPids?: number[]; pre?: ReaperRow[] }): Promise<number>
   /** Quit: SIGKILL every tagged process of this userData (sync); `keep`: owners the session daemon holds run on. */
   reapAllSync(keep?: ReadonlySet<string>, keepPids?: readonly number[]): number
   /** Tagged processes of this userData whose owner is not in `live` (and not Hive's own children). */

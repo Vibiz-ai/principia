@@ -13,13 +13,18 @@
  * The dropped-connection path already does the right thing (the daemon's pid lives → wait and reconnect); the start path
  * does not look at the pid at all. Expected: while the daemon's pid lives its sessions are not given up (wait for it, or
  * keep them held and reattach when it answers), never resumed as copies.
+ * Fixed: start gives a daemon that is there but slow more tries with growing timeouts (startPatienceMs); one that still
+ * does not answer, or refuses the app, while its pid lives is `pending`: its sessions (its sessions file) are kept as
+ * they are and taken back when it answers (watchPending), reported lost only once it is gone. No second daemon is
+ * started over it. wire.test.ts checks the app side (keep), reaper.qa-daemon-owned.test.ts the quit sweep.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DaemonServer, type DaemonPty } from '../../../daemon/server'
-import { daemonSocketPath } from '../../../daemon/protocol'
+import { daemonSessionsPath, daemonSocketPath, type ProcInfo } from '../../../daemon/protocol'
+import type { DaemonHoldings } from '../daemonHost'
 import { DaemonHost } from '../daemonHost'
 import { InAppHost } from '../processHost'
 import type { PtyLike } from '../../sessions'
@@ -49,7 +54,7 @@ afterEach(async () => {
 const inApp = new InAppHost(() => ({ pid: 1, onData: () => null, onExit: () => null, write: () => undefined, resize: () => undefined, kill: () => undefined }) as PtyLike)
 
 describe('QA: a live daemon that answers the app late at start', () => {
-  it.fails('still hands its sessions back (they are not given up and resumed as copies)', async () => {
+  it('still hands its sessions back (they are not given up and resumed as copies)', async () => {
     const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'pqs-'))
     dirs.push(ud)
     let slowMs = 0
@@ -87,5 +92,115 @@ describe('QA: a live daemon that answers the app late at start', () => {
     hosts.push(h2)
     const held = await h2.start()
     expect(held.flatMap((x) => x.procs.filter((q) => !q.exited).map((q) => q.sessionId))).toContain('s_live')
+  })
+
+  function server(ud: string, peer: () => Promise<string | null>): DaemonServer {
+    const srv = new DaemonServer({
+      userData: ud,
+      version: '1.0.0',
+      build: 'b1',
+      socketPath: daemonSocketPath(ud),
+      sessionsFile: daemonSessionsPath(ud, process.pid),
+      spawnPty: () => new FakePty(),
+      spawnPipe: () => {
+        throw new Error('no')
+      },
+      killGroup: () => false,
+      exit: () => undefined,
+      tickMs: 20,
+      peer
+    })
+    servers.push(srv)
+    return srv
+  }
+
+  async function withLiveSession(ud: string): Promise<void> {
+    const h1 = new DaemonHost({ userData: ud, appVersion: '1.0.0', build: () => 'b1', launch: async () => undefined, useForNew: () => true, inApp, launchWaitMs: budget(1000) })
+    await h1.start()
+    const p = h1.spawnPty('/bin/zsh', [], { name: 'xterm', cols: 80, rows: 24, cwd: '/', env: {} }, { sessionId: 's_live', role: 'pty' })
+    await (p as unknown as { whenSpawned: Promise<number> }).whenSpawned
+    await h1.stop({ keep: true })
+  }
+
+  it('a daemon that refuses the app while it lives: its sessions wait (pending), no second daemon, taken back once it answers', async () => {
+    const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'pqs-'))
+    dirs.push(ud)
+    let refuse = false
+    const srv = server(ud, async () => (refuse ? 'its terminal is a session\'s (a false positive)' : null))
+    await srv.listen()
+    await withLiveSession(ud)
+    // the daemon says which sessions it keeps
+    const file = JSON.parse(fs.readFileSync(daemonSessionsPath(ud, process.pid), 'utf8')) as { pid: number; sessions: string[]; socket: string }
+    expect(file).toMatchObject({ pid: process.pid, sessions: ['s_live'], socket: daemonSocketPath(ud) })
+
+    refuse = true
+    let launches = 0
+    const h2 = new DaemonHost({ userData: ud, appVersion: '1.0.0', build: () => 'b1', launch: async () => void launches++, useForNew: () => true, inApp, launchWaitMs: budget(500), connectTimeoutMs: 200, daemonAlive: () => true, pendingDelaysMs: [30] })
+    hosts.push(h2)
+    expect(await h2.start()).toEqual([])
+    expect([...h2.pendingSessions()]).toEqual(['s_live'])
+    expect(h2.lastError).toMatch(/false positive/)
+    // a spawn meanwhile runs in-app and starts no daemon over the one that is there
+    const inAppPty = h2.spawnPty('/bin/zsh', [], { name: 'xterm', cols: 80, rows: 24, cwd: '/', env: {} }, { sessionId: 's_new', role: 'pty' })
+    expect(inAppPty.pid).toBe(1)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(launches).toBe(0)
+
+    const taken = new Promise<{ h: DaemonHoldings; ids: string[] }>((resolve) => h2.watchPending(async (h, ids) => resolve({ h, ids })))
+    await new Promise((r) => setTimeout(r, 100))
+    refuse = false
+    const got = await taken
+    expect(got.ids).toEqual(['s_live'])
+    expect(got.h.procs.filter((q: ProcInfo) => !q.exited).map((q) => q.sessionId)).toEqual(['s_live'])
+    expect(h2.pendingSessions().size).toBe(0)
+    // and it is the daemon new sessions go to now
+    expect(h2.connected()).toBe(true)
+  })
+
+  it('a pending daemon that dies: its sessions are reported lost (interrupted, resumed), never before', async () => {
+    const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'pqs-'))
+    dirs.push(ud)
+    const srv = server(ud, async () => 'refused')
+    await srv.listen()
+    // the sessions file of a daemon that refuses from the start (written by hand: the server above refuses everyone)
+    fs.writeFileSync(daemonSessionsPath(ud, 4242), JSON.stringify({ pid: 4242, socket: daemonSocketPath(ud), userData: ud, sessions: ['s_a', 's_b'] }))
+    let alive = true
+    const h = new DaemonHost({ userData: ud, appVersion: '1.0.0', build: () => 'b1', launch: async () => undefined, useForNew: () => true, inApp, connectTimeoutMs: 200, daemonAlive: (pid) => pid === 4242 && alive, pendingDelaysMs: [30] })
+    hosts.push(h)
+    await h.start()
+    expect([...h.pendingSessions()].sort()).toEqual(['s_a', 's_b'])
+    const lost: string[][] = []
+    h.onLost((ids) => lost.push(ids))
+    h.watchPending(async () => undefined)
+    await new Promise((r) => setTimeout(r, 200))
+    expect(lost).toEqual([])
+    alive = false
+    for (let i = 0; i < 50 && !lost.length; i++) await new Promise((r) => setTimeout(r, 20))
+    expect(lost).toEqual([['s_a', 's_b']])
+    expect(h.pendingSessions().size).toBe(0)
+  })
+
+  it('a sessions file of a daemon that is gone is removed, one of another data folder is ignored', () => {
+    const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'pqs-'))
+    dirs.push(ud)
+    fs.mkdirSync(path.join(ud, 'run'), { recursive: true })
+    fs.writeFileSync(daemonSessionsPath(ud, 5001), JSON.stringify({ pid: 5001, socket: '/x.sock', userData: ud, sessions: ['s_1'] }))
+    fs.writeFileSync(daemonSessionsPath(ud, 5002), JSON.stringify({ pid: 5002, socket: '/x.sock', userData: '/somewhere/else', sessions: ['s_2'] }))
+    // a file whose name and content disagree on the pid
+    fs.writeFileSync(daemonSessionsPath(ud, 5003), JSON.stringify({ pid: 9, socket: '/x.sock', userData: ud, sessions: ['s_3'] }))
+    const h = new DaemonHost({ userData: ud, appVersion: '1.0.0', build: () => null, launch: async () => undefined, useForNew: () => false, inApp, daemonAlive: (pid) => pid !== 5001 })
+    expect(h.scanPending()).toEqual([])
+    expect(fs.existsSync(daemonSessionsPath(ud, 5001))).toBe(false)
+    expect(fs.existsSync(daemonSessionsPath(ud, 5002))).toBe(true)
+  })
+
+  it('the daemon removes its sessions file when it exits', async () => {
+    const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'pqs-'))
+    dirs.push(ud)
+    const srv = server(ud, async () => null)
+    await srv.listen()
+    expect(fs.existsSync(daemonSessionsPath(ud, process.pid))).toBe(true)
+    await srv.close({ kill: true })
+    expect(fs.existsSync(daemonSessionsPath(ud, process.pid))).toBe(false)
   })
 })

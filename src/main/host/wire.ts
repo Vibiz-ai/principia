@@ -19,8 +19,12 @@ export interface SessionDaemonWiring {
   host: DaemonHost
   /** what the daemons held at start, by session */
   held: HeldSession[]
-  /** the sessions taken back at start (their rows were running) */
+  /** the sessions taken back at start (their rows were running), and those of a daemon that lives but did not answer */
   keep: Set<Id>
+  /** sessions of a daemon that lives but did not answer at start: kept as they are until it does (or is gone) */
+  pending: Set<Id>
+  /** takes the pending sessions back once their daemon answers (call after the boot reattach) */
+  followPending(d: Omit<ReattachDeps, 'attach' | 'discard' | 'unhold'> & { onTaken?(r: ReattachResult): void }): void
   /** a quit leaves the held sessions running (Settings › "Keep agents running when Principia quits") */
   keepOnQuit(): boolean
   reattach(d: Omit<ReattachDeps, 'attach' | 'discard' | 'unhold'>): Promise<ReattachResult>
@@ -72,21 +76,45 @@ export async function startSessionDaemon(o: {
       if (timer) clearTimeout(timer)
     }
   } catch (e) {
-    o.log.warn('session daemon unavailable: sessions run in-app', { e: String(e) })
+    // a daemon that lives is still waited for (watchPending): its sessions are never given up here
+    host.abandonStart()
+    o.log.warn('session daemon unavailable: new sessions run in-app', { e: String(e) })
   }
   const keep = keptIds(held, o.rowOf)
   if (held.length) o.log.info('session daemon holds sessions', { held: held.length, keep: keep.size })
+  // §13.3.2: a daemon that lives but did not answer (slow, or it refused this app): its sessions are neither recovered
+  // nor resumed as copies; they are taken back when it answers, and come back (interrupted) only if it is gone
+  const pending = new Set([...host.pendingSessions()].filter((id) => !keep.has(id) && o.rowOf(id)?.status === 'running'))
+  for (const id of pending) keep.add(id)
+  if (pending.size) o.log.warn('session daemon did not answer: its sessions wait for it', { sessions: pending.size })
+  const reattachDeps = (d: Omit<ReattachDeps, 'attach' | 'discard' | 'unhold'>): ReattachDeps => ({
+    ...d,
+    attach: (c, p, from) => host.attach(c, p, from),
+    discard: (c, p) => host.discard(c, p),
+    unhold: (id) => host.unhold(id)
+  })
   return {
     host,
     held,
     keep,
     keepOnQuit: () => o.settings().keepAgentsRunning !== false,
-    reattach: (d) =>
-      reattachSessions(held, {
-        ...d,
-        attach: (c, p, from) => host.attach(c, p, from),
-        discard: (c, p) => host.discard(c, p),
-        unhold: (id) => host.unhold(id)
+    pending,
+    reattach: (d) => reattachSessions(held, reattachDeps(d)),
+    followPending: (d) =>
+      host.watchPending(async (h, ids) => {
+        const r = await reattachSessions(heldSessions([h]), reattachDeps(d))
+        // what it no longer holds (an exit kept past its retention): cannot come back as it was
+        const seen = new Set([...r.reattached, ...r.finished, ...r.interrupted])
+        for (const id of ids) {
+          if (seen.has(id) || !pending.has(id)) continue
+          const row = d.getSession(id)
+          if (row?.status === 'running') {
+            d.interrupted(row, 'the session daemon no longer holds it')
+            r.interrupted.push(id)
+          }
+        }
+        for (const id of ids) pending.delete(id)
+        d.onTaken?.(r)
       }),
     status: async () => {
       const st = await host.status()

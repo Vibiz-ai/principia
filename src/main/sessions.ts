@@ -647,7 +647,7 @@ export class SessionManager {
    * CLI-FIRST.md §13.3: a session whose process ended while Principia was away: what it printed last goes to its log,
    * whatever it left behind is reaped (its token dies with it), its memory grant is released, and it reads as exited.
    */
-  finishAway(s: Session, exit: { code: number | null; signal: number | null }, o: { missed?: string; exitedPid?: number | null; memoryGrantId?: Id | null } = {}): Session {
+  finishAway(s: Session, exit: { code: number | null; signal: number | null }, o: { missed?: string; exitedPid?: number | null; exitedAt?: string | null; memoryGrantId?: Id | null } = {}): Session {
     const logPath = this.d.store.sessionLogPath(s.id)
     if (o.missed && logPath) {
       try {
@@ -663,8 +663,12 @@ export class SessionManager {
         /* never block on memory */
       }
     }
-    // its process ended while the app was away, maybe hours ago: its pid may be anyone's by now (never reaped as such)
-    if (this.d.reaper) void this.d.reaper.reap(s.id, { exitedRootPids: o.exitedPid ? [o.exitedPid] : [] })
+    // its process ended while the app was away, maybe hours ago: its pid may be anyone's by now (never reaped as such),
+    // and its old group number too once that group emptied (the exit time tells the group's own members apart)
+    if (this.d.reaper) {
+      const at = o.exitedAt ? Date.parse(o.exitedAt) : NaN
+      void this.d.reaper.reap(s.id, o.exitedPid ? { exitedRoots: [{ pid: o.exitedPid, at: Number.isFinite(at) ? at : null }] } : {})
+    }
     let row = s
     try {
       row = this.d.store.updateSession(s.id, { status: 'exited', exitCode: exit.code, endedAt: new Date().toISOString(), pid: null })

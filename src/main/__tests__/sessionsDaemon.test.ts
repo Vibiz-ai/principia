@@ -191,12 +191,13 @@ d('SessionManager with the session daemon (CLI-FIRST.md §13.3)', () => {
     const s = mgr.create({ adapter: 'shell', cols: 80, rows: 24 })
     const exited: string[] = []
     const next = new SessionManager({ ...deps, onExited: (r) => exited.push(r.id) })
-    const row = next.finishAway(store.getSession(s.id)!, { code: 3, signal: null }, { missed: 'last words\r\n', exitedPid: 905 })
+    const row = next.finishAway(store.getSession(s.id)!, { code: 3, signal: null }, { missed: 'last words\r\n', exitedPid: 905, exitedAt: '2026-01-02T03:04:05.000Z' })
     expect(row).toMatchObject({ status: 'exited', exitCode: 3 })
     expect(next.attach(s.id).scrollback).toContain('last words')
     expect(reaped).toContain(s.id)
     // its old pid may be anyone's by now: handed over as an exited leader, never as a live root (QA: stale pid)
-    expect(reapOpts.find(([id]) => id === s.id)?.[1]).toEqual({ exitedRootPids: [905] })
+    // with its exit time, so the reaper can tell its old group from a later one that reused the number
+    expect(reapOpts.find(([id]) => id === s.id)?.[1]).toEqual({ exitedRoots: [{ pid: 905, at: Date.parse('2026-01-02T03:04:05.000Z') }] })
     expect(exited).toEqual([s.id])
   })
 })

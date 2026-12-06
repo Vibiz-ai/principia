@@ -69,6 +69,25 @@ export function daemonInfoPath(userData: string, proto = DAEMON_PROTO): string {
   return path.join(daemonRunDir(userData), `daemon-v${proto}.json`)
 }
 
+/**
+ * `<userData>/run/daemon-v1-<pid>.sessions.json` (0600): which sessions a daemon keeps (a live or unreleased process,
+ * or a hold) and where it listens, rewritten on every change and removed when it exits. An app that cannot get an
+ * answer from a daemon whose pid lives (it is slow, or refuses the app) keeps those sessions as they are instead of
+ * giving them up, and takes them back once the daemon answers (CLI-FIRST.md §13.3.2).
+ */
+export function daemonSessionsPath(userData: string, pid: number, proto = DAEMON_PROTO): string {
+  return path.join(daemonRunDir(userData), `daemon-v${proto}-${pid}.sessions.json`)
+}
+export const DAEMON_SESSIONS_RE = /^daemon-v(\d+)-(\d+)\.sessions\.json$/
+
+/** What a sessions file says. */
+export interface DaemonSessionsFile {
+  pid: number
+  socket: string
+  userData: string
+  sessions: string[]
+}
+
 export type ProcKind = 'pty' | 'pipe'
 
 export interface SpawnSpec {

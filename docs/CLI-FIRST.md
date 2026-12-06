@@ -1188,8 +1188,9 @@ Built (commits on `feat/cli-first`, command schema **1.2**):
     caller's ancestry has a terminal and its topmost ancestor was adopted by launchd while not being something launchd
     starts itself: an app bundle or a system daemon, judged by the executable it really runs (`lsof` txt), not its
     argv (a double fork + `setsid` out of a session). The founder's terminals, an app's agent (Claude, Raycast) and
-    system daemons still work. An app's binary run as a script (`ELECTRON_RUN_AS_NODE` with any non-empty value, `=0`
-    included: Electron runs it as node) is an interpreter, not an app launchd started (QA fix, §13.3.2).
+    system daemons still work. An app's binary run as a script (`ELECTRON_RUN_AS_NODE` in its env at all: Electron runs
+    any non-empty value as node, `=0` and `=' '` included, and `ps -E` cannot tell an empty value from a space) is an
+    interpreter, not an app launchd started (QA fixes, §13.3.2).
     *Residual, stated plainly:* a process of the founder's own user that reads a token file
     and has the OS start a new terminal or app for it (`open -a Terminal script`, `osascript`, a LaunchAgent it writes)
     looks like the founder to the kernel; no peer check can tell. §12.4's paired token must therefore not be a plain
@@ -1268,8 +1269,8 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
     first's took that daemon's sessions "back", found no rows for them and killed them.)
   - **Peer check** (`src/daemon/peer.ts`, LOCAL_PEERPID through `native/peercred`): another user is refused, and so is
     any process inside a session the daemon holds (its descendant, a process tagged with this data folder, a process on
-    a held terminal's tty), anything running as a script (`ELECTRON_RUN_AS_NODE` in its env with any non-empty value:
-    Electron runs `=0` and `=false` as node too), any executable other than the app's own, and anything detached from
+    a held terminal's tty), anything running as a script (`ELECTRON_RUN_AS_NODE` in its env at all: Electron runs any
+    non-empty value as node, `=0`, `=false` and `=' '` too), any executable other than the app's own, and anything detached from
     every terminal whose topmost ancestor launchd adopted and does not start itself (a shell or interpreter left behind
     by a double fork + `setsid` out of a session, as the reaper's `escapedOwner` for the founder's token; the app itself
     passes: launchd starts it, or a terminal or an app such as Claude or Finder is above it). An agent can therefore
@@ -1280,6 +1281,16 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
       process's env (raw `PRINCIPIA_TOKEN`s) and typed into another session's shell; in a dev build with
       `HIVE_DEV_FOUNDER_CLI` the same escape got the founder's token answered. One shared check now
       (`reaper.ts runsAsNode`).
+    - *Fixed (QA, second pass):* that check still read a value starting with whitespace (`ELECTRON_RUN_AS_NODE=' '`, a
+      tab, `' 1'`) as empty, but Electron runs node mode for it; an escaped `env -i ELECTRON_RUN_AS_NODE=' ' <Principia>
+      probe.js` was accepted again (it listed a held shell's token and typed into it). `ps -E` joins the env with
+      spaces, so an empty value and a space cannot be told apart: the variable's name in a process's env at all now
+      makes it a script, for the daemon and for the founder's token. The app never runs with it (`launch.ts` drops it
+      from the daemon's env; the app logs a warning when it was started with it, since its own daemon then refuses it
+      and its sessions wait, see Start).
+    - *Residual, stated plainly:* `ps -E` reads the env strings a process started with, from its own memory. A script
+      that loads a native addon of its own can overwrite them after it starts; the kernel keeps no other copy. Reading
+      them through `KERN_PROCARGS2` in the addon would read the same memory, so it would not close this.
     - *Residual, stated plainly:* the same as §3.3.1's for the founder's token. A process of the founder's user that
       has a fresh Principia started with a debugger (`--inspect-brk`; Playwright drives the packaged app through it in
       `e2e/packaged.spec.ts`, so the `nodeCliInspect` fuse stays on) or, in a dev build, Electron with another app
@@ -1332,11 +1343,28 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
   reopened to read only new hook lines), a session whose process ended while the app was away is ended normally (its
   last output logged, exit code kept, leftovers reaped, token revoked: not "interrupted"), a process whose session is gone
   is stopped, and one that cannot be taken back is marked interrupted for the wake queue.
+  - *A daemon that lives but does not answer* (QA): the app gave the hello 2 s and then took the daemon for absent, so
+    a daemon stopped for a moment (a loaded or swapping Mac) or one that refused the app lost every session: boot
+    recovery marked them interrupted, the wake queue started copies in-app (the same Claude conversation ran in two
+    CLIs), a second daemon was launched, and the next quit's sweep SIGKILLed the daemon's processes. Now a daemon that
+    is there but slow gets more tries with growing timeouts (`startPatienceMs`, 6 s). Every daemon writes which sessions
+    it keeps to `run/daemon-v1-<pid>.sessions.json` (0600; rewritten on each change, removed when it exits). A daemon
+    whose pid lives (and whose command line is this folder's `session-daemon.js`) but that gave no list, or refused the
+    app, is *pending*: its sessions with running rows join `keep` (not recovered, not resumed, grants, live dirs and
+    tokens kept), no second daemon is launched over it (new sessions run in-app meanwhile), and the app keeps trying
+    (1, 2, 5, then every 10 s). When it answers its sessions are taken back as at start and it becomes the daemon new
+    sessions go to; only when it is gone are they reported lost (interrupted, brought back two at a time). The same
+    applies when the 10 s start cap runs out.
   - *Its old pid is never reaped* (QA): that exit can be up to 24 h old and macOS reuses pids within hours, so the pid
     may now be the founder's editor or another session's process. `finishAway` hands it to the reaper as an exited
-    leader (`exitedRootPids`): never the pid itself or its group by number; only the processes still in its old group,
-    and only while no process holds that pid (the OS does not hand out a pid while a group with that id exists), each
-    signalled by pid, plus the session's tagged leftovers as always.
+    leader with its exit time (`exitedRoots: [{pid, at}]`): never the pid itself or its group by number; only the
+    processes still in its old group, only while no process holds that pid, and only when one member of that group
+    started before the exit, each signalled by pid, plus the session's tagged leftovers as always.
+    - *Fixed (QA):* "no process holds the pid" alone does not make a group the session's: once the old group empties,
+      the number can go to a process that makes a group and exits (every Chromium or Electron app's crashpad handler,
+      `cat f | less`), leaving an unrelated leaderless group of that id. A member that started before the exit kept the
+      id taken the whole time, so the group is still the session's; otherwise nothing is taken by group (`ps` start
+      times are to the second, so a doubt counts as "after"). Without an exit time only tagged leftovers are taken.
   - *A process that exits between the app's `list` and its `attach`* (QA): the daemon sent its exit only to the
     connections attached at the time, so it was reattached as running with an exit that never came and a token that
     never died. Now the attach snapshot decides: when it says the process ended, the session is ended like one that
@@ -1364,7 +1392,8 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
 - **Quit**: Settings › General › "Keep agents running when Principia quits" (`keepAgentsRunning`, default on). On: the
   sessions the daemon holds are let go (their output logged and marked), not killed; the "Quit?" dialog counts only the
   sessions a quit stops (so with only kept sessions it asks nothing), `markQuit` leaves them out, the quit's reaper
-  sweep skips their trees, and the updater's "work in progress" count leaves them out (an update restart does not wait
+  sweep skips their trees (and always everything this folder's daemon runs, taken back or not: `reaper.ts daemonOwned`,
+  its descendants and the groups they lead; nor are those listed as leftovers), and the updater's "work in progress" count leaves them out (an update restart does not wait
   for them). Off: a quit stops them as before (marked to come back at the next start), then an idle daemon is told to
   exit. A daemon exits after 10 minutes with no app connected and nothing kept for it: no live process, no exited
   process the app has not released, no hold (QA: before, only live processes counted, so 10 minutes after a session
@@ -1644,8 +1673,11 @@ Honest list of what this branch does not do (larger items, not part of the final
     unfinished part (finished messages come from the transcript).
   - The menu's Quit was not clicked (QA quit with SIGTERM, the same path minus the dialog); the idle exit after 10
     minutes and `principia serve` / the LaunchAgent with a daemon were not run live (tests only).
-  - When the daemon does not answer within 10 s at start, the sessions it holds are treated as crashed and resumed
-    while still running in it (two copies) until it is reachable again.
+  - A daemon that lives but does not answer (or refuses the app) keeps its sessions pending: their rows read as
+    running with nothing attached until it answers. A daemon that refuses the app for good (a peer-check false
+    positive) leaves them so until it exits; `principia daemon status` shows its `lastError`. The pending path was
+    checked with tests (a slow hello, a refusal, a pending daemon that dies, the 10 s cap with a stand-in daemon
+    process), not yet on a live instance.
 - **PWA Web Push** (§13.3): approval pushes go to the iPhone app only; the phone web app gets no push.
 - **Every view on `cmd()`** (§13.6.1 point 1): the remaining views still call the per-channel facade (which ends in
   the same layer as founder/ui), unpaged.

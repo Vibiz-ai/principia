@@ -6,8 +6,9 @@
  * browser, or another session's process. The reaper takes a root pid unconditionally (no tag, no command check): it
  * SIGTERMs it, its process group and every descendant, then SIGKILLs what survives.
  * Expected: an old exit reaps only the session's tagged leftovers, never whatever holds that pid now.
- * Fixed: reattach hands finishAway the old pid as `exitedPid`, which the reaper takes as `exitedRootPids` (never the pid
- * itself; only what is left of its group while no process holds that pid, each signalled by pid).
+ * Fixed: reattach hands finishAway the old pid as `exitedPid` (and its exit time), which the reaper takes as
+ * `exitedRoots` (never the pid itself; only what is left of its group while no process holds that pid and a member kept
+ * the group since before the exit, each signalled by pid; see reattach.qa-leaderless-group.test.ts).
  */
 import { describe, expect, it } from 'vitest'
 import { Reaper, type ProcRow, type ProcessTable } from '../../engine/reaper'
@@ -17,7 +18,7 @@ import type { DaemonClient } from '../daemonClient'
 import type { Session } from '../../../shared/types'
 
 const UD = '/tmp/qa-ud'
-const row = (pid: number, ppid: number, pgid: number, command: string, env: string | null = null): ProcRow => ({ pid, ppid, pgid, etimeMs: 60_000, command, env }) as ProcRow
+const row = (pid: number, ppid: number, pgid: number, command: string, env: string | null = null, etimeMs = 60_000): ProcRow => ({ pid, ppid, pgid, etimeMs, command, env }) as ProcRow
 
 function table(rows: ProcRow[]): ProcessTable & { signals: [number, string][] } {
   const signals: [number, string][] = []
@@ -44,7 +45,7 @@ function deps(reaper: Reaper, proc: ProcInfo, onReap: (p: Promise<number>) => vo
     sessions: {
       reattach: (s) => s,
       // what SessionManager.finishAway does with exitedPid (sessionsDaemon.test.ts checks the real one hands it over so)
-      finishAway: (s, _exit, o) => (onReap(reaper.reap(s.id, { exitedRootPids: o.exitedPid ? [o.exitedPid] : [] })), s)
+      finishAway: (s, _exit, o) => (onReap(reaper.reap(s.id, o.exitedPid ? { exitedRoots: [{ pid: o.exitedPid, at: o.exitedAt ? Date.parse(o.exitedAt) : null }] } : {})), s)
     },
     chats: null,
     reopenChannel: () => null,
@@ -71,12 +72,13 @@ describe('QA: a process that ended while the app was away', () => {
   })
 
   it("still reaps what is left of the old process's group and its tagged leftovers, by pid only", async () => {
-    // 905 is gone and nobody holds that pid: 910 (an untagged member of group 905, the tag dropped) and its child 911,
-    // and 920 (tagged, in a group of its own) are the session's leftovers; 930 is someone else's
+    // 905 is gone and nobody holds that pid: 910 (an untagged member of group 905 since before 905 exited 8 h ago, the
+    // tag dropped) and its child 911, and 920 (tagged, in a group of its own) are the session's leftovers; 930 is
+    // someone else's
     const t = table([
       row(1, 0, 1, '/sbin/launchd'),
       row(500, 1, 500, '/Applications/Principia.app/Contents/MacOS/Principia'),
-      row(910, 1, 905, 'sleep 1000'),
+      row(910, 1, 905, 'sleep 1000', null, 9 * 3600_000),
       row(911, 910, 911, 'sleep 999'),
       row(920, 1, 920, 'node server.js', ` HIVE_SPAWN_ID=s_1 HIVE_USER_DATA=${UD} `),
       row(930, 1, 930, '/Applications/TextEdit.app/Contents/MacOS/TextEdit')

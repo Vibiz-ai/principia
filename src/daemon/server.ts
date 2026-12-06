@@ -29,7 +29,8 @@ import {
   type HoldInfo,
   type ProcInfo,
   type ProcKind,
-  type SpawnSpec
+  type SpawnSpec,
+  type DaemonSessionsFile
 } from './protocol'
 import { Ring } from './ring'
 
@@ -82,6 +83,8 @@ export interface DaemonServerOptions {
   tickMs?: number
   /** ends the daemon process (default process.exit) */
   exit?(code: number): void
+  /** where the daemon says which sessions it keeps (daemonSessionsPath; main.ts). Absent = not written (tests). */
+  sessionsFile?: string
 }
 
 interface Proc {
@@ -194,6 +197,7 @@ export class DaemonServer {
     const every = this.o.tickMs ?? 15_000
     this.tick = setInterval(() => this.onTick(), every)
     this.tick.unref?.()
+    this.writeSessions()
     this.o.log?.info('daemon: listening', { socket: this.socketPath, version: this.o.version, pid: process.pid })
   }
 
@@ -232,6 +236,11 @@ export class DaemonServer {
         /* gone */
       }
     }
+    try {
+      this.removeSessions()
+    } catch {
+      /* gone */
+    }
     ;(this.o.exit ?? ((c: number) => process.exit(c)))(o.code ?? 0)
   }
 
@@ -263,11 +272,34 @@ export class DaemonServer {
     return this.procs.size > 0 || this.holds.size > 0
   }
 
+  /** The sessions this daemon keeps, for an app that cannot reach it (protocol.ts daemonSessionsPath). */
+  private sessionsWritten: string | null = null
+  private writeSessions(): void {
+    const file = this.o.sessionsFile
+    if (!file || this.closing) return
+    const sessions = [...new Set([...[...this.procs.values()].map((p) => p.sessionId), ...this.holds.keys()])].sort()
+    const body: DaemonSessionsFile = { pid: process.pid, socket: this.socketPath, userData: this.o.userData, sessions }
+    const text = JSON.stringify(body)
+    if (text === this.sessionsWritten) return
+    try {
+      const tmp = `${file}.tmp`
+      fs.writeFileSync(tmp, text, { mode: 0o600 })
+      fs.renameSync(tmp, file)
+      this.sessionsWritten = text
+    } catch (e) {
+      this.o.log?.warn('daemon: could not write its sessions file', { e: String(e) })
+    }
+  }
+  private removeSessions(): void {
+    if (this.o.sessionsFile) fs.rmSync(this.o.sessionsFile, { force: true })
+  }
+
   /**
    * Idle = nothing kept and no app connected; after idleMs the daemon exits. A retiring daemon exits as soon as
    * nothing is kept.
    */
   private updateIdle(): void {
+    this.writeSessions()
     const idle = !this.keepsSomething() && this.appClients() === 0
     if (idle && this.idleSince === null) this.idleSince = this.now()
     if (!idle) this.idleSince = null

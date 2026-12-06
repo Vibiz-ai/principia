@@ -12,7 +12,7 @@ import path from 'node:path'
 import { nodePtyPath } from './ptyPath'
 import { spawn as nodeSpawn } from 'node:child_process'
 import { DaemonServer, type DaemonPty } from './server'
-import { daemonInfoPath, daemonSocketPath, DAEMON_PROTO } from './protocol'
+import { daemonInfoPath, daemonSessionsPath, daemonSocketPath, DAEMON_PROTO } from './protocol'
 import { makeDaemonPeerCheck, type PeerCredLike } from './peer'
 import { systemProcessTable } from '../main/engine/reaper'
 
@@ -104,6 +104,7 @@ async function main(): Promise<void> {
     version,
     build: scriptBuild(__filename),
     socketPath,
+    sessionsFile: daemonSessionsPath(userData, process.pid),
     spawnPty: (file, args, opts) => pty.spawn(file, args, opts),
     // own process group: a signal to the group reaches the CLI and its MCP children together
     spawnPipe: (file, args, opts) => nodeSpawn(file, args, { cwd: opts.cwd, env: opts.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true }),
