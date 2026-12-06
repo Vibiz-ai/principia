@@ -154,6 +154,19 @@ export function collectTree(rows: ProcRow[], q: TreeQuery): ProcRow[] {
 }
 
 /**
+ * Pure: what is left of the process groups of leaders that ended a while ago. A leader's pid that a process holds now
+ * was reused (the leader is gone): that process is never a leftover, and neither is its group. Otherwise the members
+ * of the group named by that pid are (the OS does not hand out a pid while a group with that id exists).
+ */
+export function exitedGroupLeftovers(rows: ProcRow[], exitedRootPids: number[], selfPid: number): ProcRow[] {
+  const byPid = new Map(rows.map((r) => [r.pid, r]))
+  const protect = new Set<number>([0, 1, selfPid, ...ancestors(rows, selfPid)])
+  const protectPgids = new Set<number>([0, 1, ...[...protect].map((p) => byPid.get(p)?.pgid ?? 0)])
+  const groups = new Set(exitedRootPids.filter((p) => p > 1 && !byPid.has(p) && !protectPgids.has(p)))
+  return rows.filter((r) => groups.has(r.pgid) && !protect.has(r.pid))
+}
+
+/**
  * Pure: tagged processes of this userData whose owner is not live and that are not part of Hive's own process tree.
  * Hive's own tree = itself, its ancestors (a dev copy's `node electron .` launcher), its descendants, and anything
  * carrying the HIVE_SPAWN_ID Hive itself inherited (a dev copy started from an agent pane inherits that pane's tag, and
@@ -222,8 +235,13 @@ export const LAUNCHD_STARTED_RE = /\.app\/Contents\/MacOS\/[^/]+$|^\/(System|usr
  * LAUNCHD_STARTED_RE, but they run whatever argv an agent gives them: never "an app launchd started".
  */
 export const BUNDLED_INTERPRETER_RE = /\.framework\/|\/Contents\/MacOS\/(python[\d.]*|perl[\d.]*|ruby[\d.]*|node|osascript|tclsh[\d.]*|wish[\d.]*|php[\d.]*|lua[\d.]*|java|deno|bun|swift[\w.-]*|(ba|z|da|k|tc|c|fi)?sh)$/i
-/** An app's executable run as a plain script interpreter (Electron's node mode): a script, not an app launchd started. */
-const RUNS_AS_NODE_RE = /(^|\s)ELECTRON_RUN_AS_NODE=(?!0|\s|$)/
+/**
+ * An app's executable run as a plain script interpreter (Electron's node mode): a script, not an app launchd started.
+ * Electron turns node mode on for ANY non-empty value, `0` and `false` included (`ELECTRON_RUN_AS_NODE=0 Electron -e`
+ * runs the script), so only an empty value or none is the app.
+ */
+export const RUNS_AS_NODE_RE = /(^|\s)ELECTRON_RUN_AS_NODE=(?!\s|$)/
+export const runsAsNode = (env: string | null | undefined): boolean => !!env && RUNS_AS_NODE_RE.test(env)
 
 const PS = '/bin/ps'
 const LSOF = '/usr/sbin/lsof'
@@ -436,7 +454,7 @@ export class Reaper implements ProcessReaper {
     if (top.pid === pid) return 'it runs detached, with no terminal and no app above it (as a session that forked away would)'
     const exe = (await this.table.exePath?.(top.pid)) ?? top.command
     // an app's binary running a script (ELECTRON_RUN_AS_NODE) is an interpreter, not an app launchd started
-    const scripted = !!top.env && RUNS_AS_NODE_RE.test(top.env)
+    const scripted = runsAsNode(top.env)
     if (LAUNCHD_STARTED_RE.test(exe) && !scripted && !BUNDLED_INTERPRETER_RE.test(exe)) return null
     return 'it runs detached, with no terminal, from a process launchd adopted (as a session that forked away would)'
   }
@@ -502,7 +520,15 @@ export class Reaper implements ProcessReaper {
    * Kills an owner's whole tree: SIGTERM, then SIGKILL whatever survives `graceMs`. `pre` = rows collected before
    * the leader was killed. Forgets the owner. Returns how many processes were signalled. Never throws.
    */
-  async reap(spawnId: string, opts: { rootPids?: number[]; pre?: ProcRow[] } = {}): Promise<number> {
+  /**
+   * `rootPids`: leaders that are live now (or just ended): each pid, its group and descendants are taken.
+   * `exitedRootPids`: leaders that ended a while ago (a session that ended while the app was away, CLI-FIRST.md §13.3).
+   * The OS may have handed such a pid to anything since (the founder's editor, another session's process), so the pid
+   * itself is never taken: only the members of its old process group, and only while no process holds that pid (a pid
+   * is not reused while a group with that id exists), each signalled by pid, never by group. Tagged leftovers are found
+   * by their tag as always.
+   */
+  async reap(spawnId: string, opts: { rootPids?: number[]; exitedRootPids?: number[]; pre?: ProcRow[] } = {}): Promise<number> {
     try {
       const own = this.owners.get(spawnId)
       const rootPids = [...new Set([...(opts.rootPids ?? []), ...(own?.rootPid ? [own.rootPid] : []), ...(own?.extra ?? [])])]
@@ -510,8 +536,10 @@ export class Reaper implements ProcessReaper {
       this.owners.delete(spawnId)
       this.stopSamplerIfIdle()
       this.ended(spawnId)
+      const rows = await this.table.snapshot(true)
+      for (const g of exitedGroupLeftovers(rows, opts.exitedRootPids ?? [], this.selfPid)) known.push({ pid: g.pid, command: g.command })
       const q: TreeQuery = { spawnIds: [spawnId], userData: this.userData, rootPids, known, selfPid: this.selfPid }
-      const first = collectTree(await this.table.snapshot(true), q)
+      const first = collectTree(rows, q)
       if (!first.length) return 0
       return await this.terminate(first, q)
     } catch (e) {
