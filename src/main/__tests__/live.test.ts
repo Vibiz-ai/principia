@@ -250,6 +250,13 @@ d('LiveStore', () => {
     expect(live.getAgent(r.id)!.activity).toBe('Hive quit')
   })
 
+  it('CLI-FIRST.md §13.3: boot recovery ends a kept session’s old live tree quietly', () => {
+    const r = live.insertAgent(agent({ sessionId: 's_keptkeept' }))
+    live.updateAgent(r.id, { status: 'working' })
+    live.bootRecover(new Set(['s_keptkeept']))
+    expect(live.getAgent(r.id)).toMatchObject({ status: 'done', activity: 'Principia restarted' })
+  })
+
   it('memReads sums the tree of a step', () => {
     const r = live.insertAgent(agent({ kind: 'step', stepId: 'st_aaaaaaaaaa', memReads: 2 }))
     live.insertAgent(agent({ kind: 'subagent', parentId: r.id, rootId: r.id, stepId: 'st_aaaaaaaaaa', memReads: 3 }))
@@ -297,6 +304,24 @@ describe('tailer, bridge, hook script', () => {
     expect(fs.existsSync(ch.dir)).toBe(false)
     bridge.open({ stepId: 'st_abcdefghij', runId: 'r_abcdefghij' })
     expect(sweepLiveDirs(userData)).toBe(1)
+  })
+
+  it('CLI-FIRST.md §13.3: a session the daemon kept running keeps its live dir; reopen reads only new lines', async () => {
+    const userData = path.join(tmp, 'UD keep')
+    const bridge = createLiveBridge({ userData, execPath: '/x', hookScript: '/y', pollMs: 20 })
+    const ch = bridge.open({ sessionId: 's_keptkeept' })
+    fs.appendFileSync(path.join(ch.dir, 'events.jsonl'), '{"old":1}\n')
+    bridge.open({ sessionId: 's_gonegonego' })
+    expect(sweepLiveDirs(userData, new Set(['s_keptkeept']))).toBe(1)
+    expect(fs.existsSync(ch.dir)).toBe(true)
+    const again = createLiveBridge({ userData, execPath: '/x', hookScript: '/y', pollMs: 20 }).reopen({ sessionId: 's_keptkeept' })
+    expect(again.dir).toBe(ch.dir)
+    fs.appendFileSync(path.join(ch.dir, 'events.jsonl'), '{"new":2}\n')
+    await sleep(60)
+    const got: unknown[] = []
+    again.onLine((l) => got.push(l))
+    expect(got).toEqual([{ new: 2 }])
+    again.close()
   })
 
   it('hook script: one envelope line with truncated big fields; gate waits for the answer file', async () => {

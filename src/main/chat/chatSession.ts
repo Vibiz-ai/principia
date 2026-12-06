@@ -13,8 +13,10 @@ import { permissionTitle, toolLine } from '../../shared/toolVerbs'
 import type { AskOption } from '../../shared/live'
 import { HiveError } from '../../shared/errors'
 import type { PtyLike, PtySpawn } from '../sessions'
-import { StreamProc, type ChildSpawn } from './streamProc'
+import { StreamProc, type ChildLike, type ChildSpawn } from './streamProc'
 import { toChatArgs, toTerminalArgs, withChoices, withConversation, withoutPrompt } from './chatArgs'
+import { planChatReplay } from './chatReplay'
+import { hostOf, type HostKind } from '../host/processHost'
 
 export const CHAT_IDLE_MS = 10 * 60_000
 const STOP_WAIT_MS = 2000
@@ -85,6 +87,28 @@ export interface ChatSessionDeps {
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (t: unknown) => void
+  /** CLI-FIRST.md §13.3: what a reattach needs changed (mode, conversation, model): the daemon keeps it */
+  onState?(state: ChatHoldState, host: HostKind): void
+  /** CLI-FIRST.md §13.3: take back a chat the session daemon kept while Principia was away (no new process starts) */
+  attach?: ChatAttach
+}
+
+/** CLI-FIRST.md §13.3: a chat's own state, kept by the session daemon (hold) so a reattach is the same chat. */
+export interface ChatHoldState {
+  mode: ChatMode
+  startedAs: ChatMode
+  convId: string | null
+  /** the conversation exists (resume it, never --session-id it again) */
+  started: boolean
+  model: string | null
+  permissionMode: string | null
+  titled: boolean
+}
+
+/** The process a reattached chat takes back: its stream-json CLI (with the daemon's rings) or its terminal; null = asleep. */
+export interface ChatAttach {
+  state: ChatHoldState
+  proc: { kind: 'chat'; child: ChildLike; out: string; input: string; truncated: boolean } | { kind: 'term'; pty: PtyLike } | null
 }
 
 type ExitCb = (e: { exitCode: number; signal?: number }) => void
@@ -138,6 +162,10 @@ export class ChatSession implements PtyLike {
   private stopTimer: unknown = null
   readonly bypass: boolean
   readonly startedAs: ChatMode
+  /** where its processes run (the last one started or taken back) */
+  private host: HostKind = 'in-app'
+  /** quit with "Keep agents running": the app let go, its processes run on in the daemon */
+  private detached = false
 
   constructor(private d: ChatSessionDeps) {
     const parsed = toChatArgs(d.interactiveArgs)
@@ -146,18 +174,142 @@ export class ChatSession implements PtyLike {
     this.promptPending = parsed.prompt
     this.bypass = d.interactiveArgs.includes('--dangerously-skip-permissions')
     this.meta.bypass = this.bypass
-    this.mode = d.mode
-    this.startedAs = d.mode
+    this.mode = d.attach?.state.mode ?? d.mode
+    this.startedAs = d.attach?.state.startedAs ?? d.mode
     this.reducer = new ChatReducer({ now: () => this.now(), who: () => this.who(), idPrefix: '' })
+    if (d.attach) {
+      this.takeBack(d.attach)
+      this.saveState()
+      return
+    }
     if (this.started && this.convId) this.replayInto(this.convId, 'Resumed this conversation')
     this.maybeTitle()
     if (d.mode === 'terminal') this.startTerminal()
     else this.startChat()
+    this.saveState()
+  }
+
+  /** CLI-FIRST.md §13.3: what a reattach needs (kept by the daemon). */
+  get state(): ChatHoldState {
+    return { mode: this.mode, startedAs: this.startedAs, convId: this.convId, started: this.started, model: this.chosenModel, permissionMode: this.bypass ? null : this.meta.permissionMode, titled: this.titled }
+  }
+  private saveState(): void {
+    if (this.exitFired || this.detached) return
+    try {
+      this.d.onState?.(this.state, this.host)
+    } catch {
+      /* the daemon keeps it next time */
+    }
+  }
+  /** CLI-FIRST.md §13.3: the session logged what its terminal printed (the chat's stream is not in that log) */
+  logged(bytes: number): void {
+    if (this.mode === 'terminal') this.term?.logged?.(bytes)
+  }
+  /** 'daemon' when its processes run in the session daemon (they outlive the app) */
+  get processHost(): HostKind {
+    return this.host
+  }
+
+  /**
+   * Takes back a chat the daemon kept running: its items come from Claude's transcript plus what the CLI printed since
+   * that the transcript does not have yet (the turn still running), its open requests open again (answered ones read
+   * as answered), and the stream goes on from where the daemon's ring ends. No process is started.
+   */
+  private takeBack(a: ChatAttach): void {
+    const st = a.state
+    this.host = 'daemon'
+    this.convId = st.convId
+    this.started = st.started
+    this.promptPending = null
+    this.chosenModel = st.model
+    if (st.permissionMode && !this.bypass) this.meta.permissionMode = st.permissionMode
+    this.titled = st.titled
+    if (a.proc?.kind === 'term') {
+      this.wireTerminal(a.proc.pty)
+      this.setTurn('terminal', null)
+      return
+    }
+    let records: unknown[] = []
+    if (this.started && this.convId) {
+      try {
+        records = this.d.transcript?.(this.convId) ?? []
+      } catch (e) {
+        this.d.log?.warn('chat: transcript replay failed', { error: String(e) })
+      }
+    }
+    // the same reducer as the live stream (its message block counters carry on into the replayed stdout)
+    for (const rec of records) this.reducer.line(rec)
+    if (!a.proc) {
+      this.reducer.settle('expired')
+      this.emit([{ op: 'reset', items: this.reducer.model.items.slice() }])
+      this.setTurn('sleeping', null)
+      return
+    }
+    const plan = planChatReplay({ out: a.proc.out, input: a.proc.input, truncated: a.proc.truncated, transcript: records })
+    this.emit([{ op: 'reset', items: this.reducer.model.items.slice() }])
+    const child = a.proc.child
+    const proc = new StreamProc(child, {
+      onLine: (o) => this.onLine(proc, o),
+      onExit: (code, signal) => this.onProcExit(proc, code, signal),
+      setTimer: this.d.setTimer,
+      clearTimer: this.d.clearTimer,
+      seed: plan.partial
+    })
+    this.proc = proc
+    this.lastPid = proc.pid || this.lastPid
+    if (proc.pid) this.d.registerPid?.(proc.pid)
+    this.ready = true
+    if (plan.init) this.applyInit(plan.init)
+    else this.setMeta({ permissionMode: this.bypass ? 'bypassPermissions' : this.meta.permissionMode, model: this.chosenModel ?? this.meta.model ?? argAfter(this.d.interactiveArgs, '--model') ?? 'default' })
+    for (const o of plan.lines) this.replayLine(proc, o, plan.answered)
+    if (!plan.inTurn && this.turn !== 'needs') {
+      this.setTurn('idle', null)
+      this.armIdle()
+    }
+    void this.refreshContext()
+  }
+
+  /** One replayed stdout line: a request already answered from Principia shows as answered and opens no ask. */
+  private replayLine(proc: StreamProc, o: Record<string, unknown>, answered: Map<string, 'allow' | 'deny'>): void {
+    if (o.type === 'control_request') {
+      const req = (o.request ?? {}) as Record<string, unknown>
+      const rid = typeof o.request_id === 'string' ? o.request_id : null
+      // nothing else the CLI asked is answered twice (an earlier run answered or refused it)
+      if (req.subtype !== 'can_use_tool' || !rid) return
+      const how = answered.get(rid)
+      if (how) {
+        this.emit(this.reducer.line(o))
+        const it = this.openItem(rid)
+        if (it) {
+          const set: Partial<ChatItem> =
+            it.kind === 'permission' ? { state: how === 'allow' ? 'allowed' : 'denied', outcome: how === 'allow' ? 'Allowed' : 'Denied' } : it.kind === 'question' ? { state: how === 'allow' ? 'answered' : 'skipped' } : { state: how === 'allow' ? 'approved' : 'rejected' }
+          this.emit(this.reducer.set(it.id, set))
+        }
+        return
+      }
+    }
+    this.onLine(proc, o)
+  }
+
+  /**
+   * Quit with "Keep agents running when Principia quits": the app lets go of the chat; its process runs on in the
+   * daemon (and is taken back at the next start). No exit is reported.
+   */
+  detach(): void {
+    this.saveState()
+    this.detached = true
+    this.clearIdle()
+    this.clearStopTimer()
+    for (const p of [this.proc?.child, this.term]) (p as { detach?: () => void } | null | undefined)?.detach?.()
   }
 
   // ---------- PtyLike ----------
   get pid(): number {
     return this.term?.pid ?? this.proc?.pid ?? this.lastPid
+  }
+  /** a daemon-held process's pid, once the daemon answered */
+  get whenSpawned(): Promise<number> | undefined {
+    return (this.term as { whenSpawned?: Promise<number> } | null)?.whenSpawned ?? this.proc?.child.whenSpawned
   }
   onData(cb: (d: string) => void): unknown {
     this.dataCbs.push(cb)
@@ -338,8 +490,18 @@ export class ChatSession implements PtyLike {
       clearTimer: this.d.clearTimer
     })
     this.proc = proc
+    this.host = hostOf(child)
     this.lastPid = proc.pid || this.lastPid
     if (proc.pid) this.d.registerPid?.(proc.pid)
+    else
+      void child.whenSpawned?.then(
+        (pid) => {
+          if (this.proc !== proc) return
+          this.lastPid = pid
+          this.d.registerPid?.(pid)
+        },
+        () => undefined
+      )
     this.hosted?.close()
     this.hosted = null
     if (this.d.cloud) {
@@ -349,6 +511,8 @@ export class ChatSession implements PtyLike {
         this.d.log?.warn('chat: hosted tools unavailable', { error: String(e) })
       }
     }
+    // a new process (woken from sleep, or after its daemon was replaced): the daemon keeps this chat for a reattach
+    if (this.started || this.mode === 'chat') this.saveState()
     const servers = this.hosted?.names() ?? []
     void proc.request('initialize', servers.length ? { sdkMcpServers: servers } : {}, this.d.cloud ? 10 * 60_000 : 60_000).then(
       (r) => this.onInitialized(proc, r),
@@ -366,6 +530,21 @@ export class ChatSession implements PtyLike {
     this.ready = true
     this.crashes = 0
     this.argRetry = 0
+    this.applyInit(r)
+    if (this.pendingMode) void this.setPermissionMode(this.pendingMode).catch(() => undefined)
+    if (this.pendingModel) void this.setModel(this.pendingModel).catch(() => undefined)
+    this.setTurn('idle', null)
+    if (this.promptPending) {
+      const p = this.promptPending
+      this.promptPending = null
+      this.writeUser(p, [])
+    } else this.flushQueue()
+    if (this.turn === 'idle') this.armIdle()
+    void this.refreshContext()
+  }
+
+  /** The CLI's answer to `initialize`: commands, models, agents, permission mode, version and plan for the menus. */
+  private applyInit(r: Record<string, unknown>): void {
     const arr = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? (v as unknown[]).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object') : [])
     const s = (v: unknown): string | null => (typeof v === 'string' ? v : null)
     const acct = (r.account ?? {}) as Record<string, unknown>
@@ -380,16 +559,6 @@ export class ChatSession implements PtyLike {
       // only the plan name: never the account email
       plan: s(acct.subscriptionType)
     })
-    if (this.pendingMode) void this.setPermissionMode(this.pendingMode).catch(() => undefined)
-    if (this.pendingModel) void this.setModel(this.pendingModel).catch(() => undefined)
-    this.setTurn('idle', null)
-    if (this.promptPending) {
-      const p = this.promptPending
-      this.promptPending = null
-      this.writeUser(p, [])
-    } else this.flushQueue()
-    if (this.turn === 'idle') this.armIdle()
-    void this.refreshContext()
   }
 
   private async refreshContext(): Promise<void> {
@@ -484,6 +653,7 @@ export class ChatSession implements PtyLike {
     if (type === 'user' && o.isReplay === true && !this.started && this.convId) {
       this.started = true
       this.d.onConversation?.(this.convId)
+      this.saveState()
     }
     if (type === 'user' && o.isReplay !== true) this.maybeTitle()
     if (type === 'result') {
@@ -548,7 +718,7 @@ export class ChatSession implements PtyLike {
   }
 
   private onProcExit(proc: StreamProc, code: number | null, signal: NodeJS.Signals | null): void {
-    if (this.proc !== proc) return
+    if (this.proc !== proc || this.detached) return
     this.proc = null
     this.hosted?.close()
     this.hosted = null
@@ -556,6 +726,13 @@ export class ChatSession implements PtyLike {
     this.clearIdle()
     if (this.ended) {
       this.fireExit(code ?? 0, signal ? 1 : undefined)
+      return
+    }
+    // CLI-FIRST.md §13.3: the session daemon holding it went away (killed): the session is interrupted, and the wake
+    // queue brings it back (resumed); restarting it here as well would run the conversation twice
+    if ((proc.child as { lost?: boolean }).lost) {
+      this.emit(this.reducer.settle('interrupted'))
+      this.fireExit(0, 9)
       return
     }
     const planned = this.stopping
@@ -807,6 +984,7 @@ export class ChatSession implements PtyLike {
     this.pendingMode = null
     await this.proc.request('set_permission_mode', { mode })
     this.setMeta({ permissionMode: mode })
+    this.saveState()
   }
 
   async setModel(model: string): Promise<void> {
@@ -820,6 +998,7 @@ export class ChatSession implements PtyLike {
     this.chosenModel = model
     await this.proc.request('set_model', { model })
     this.setMeta({ model })
+    this.saveState()
   }
 
   // ---------- Terminal hand-off (CHAT-UI.md §3.5) ----------
@@ -860,6 +1039,7 @@ export class ChatSession implements PtyLike {
     this.emit([{ op: 'mode', mode: 'terminal' }])
     this.d.onModeChanged?.('terminal')
     this.startTerminal()
+    this.saveState()
   }
 
   private startTerminal(): void {
@@ -871,17 +1051,32 @@ export class ChatSession implements PtyLike {
     } catch (e) {
       throw new HiveError('internal', `Could not start the terminal: ${e instanceof Error ? e.message : String(e)}`)
     }
-    this.term = pty
-    this.lastPid = pty.pid
-    this.d.registerPid?.(pty.pid)
+    this.wireTerminal(pty)
     // the TUI writes the conversation only from its first message on: Back to Chat checks the transcript
     if (this.convId && !this.started) this.d.onConversation?.(this.convId)
     this.setTurn('terminal', null)
+  }
+
+  /** The terminal's pty (started now, or taken back from the daemon) feeds the pane; its exit ends the session. */
+  private wireTerminal(pty: PtyLike): void {
+    this.term = pty
+    this.host = hostOf(pty)
+    this.lastPid = pty.pid || this.lastPid
+    if (pty.pid) this.d.registerPid?.(pty.pid)
+    else
+      void pty.whenSpawned?.then(
+        (pid) => {
+          if (this.term !== pty) return
+          this.lastPid = pid
+          this.d.registerPid?.(pid)
+        },
+        () => undefined
+      )
     pty.onData((data) => {
       if (this.term === pty) for (const cb of this.dataCbs) cb(data)
     })
     pty.onExit(({ exitCode, signal }) => {
-      if (this.term !== pty) return // switched back to chat on purpose
+      if (this.term !== pty || this.detached) return // switched back to chat on purpose, or let go at quit
       this.term = null
       this.fireExit(exitCode, signal)
     })
@@ -924,6 +1119,7 @@ export class ChatSession implements PtyLike {
     this.emit([{ op: 'mode', mode: 'chat' }])
     this.d.onModeChanged?.('chat')
     this.startChat()
+    this.saveState()
   }
 
   private conversationExists(convId: string): boolean {

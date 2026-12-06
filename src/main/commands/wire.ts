@@ -357,8 +357,12 @@ export async function registerCommandLayer(h: Hive): Promise<CommandWiring> {
   const audit = new Audit(db, redact)
   const approvals = new Approvals(db)
   const limits = new Limits(db)
-  // a fresh start: nothing from before the quit is still running
-  tokens.revokeAllOwned()
+  // a fresh start: nothing from before the quit is still running, except the sessions the session daemon kept running
+  // (taken back already, or pending: their daemon lives but did not answer yet; CLI-FIRST.md §13.3.2); their tokens
+  // keep working and still die when they end. A pending one that ends without being taken back loses its token then.
+  const sd = h.sessionDaemon
+  tokens.revokeAllOwned(new Set([...h.safe(() => h.sessions?.heldIds() ?? [], [] as string[]), ...h.safe(() => [...(sd?.pending ?? [])], [] as string[])]))
+  h.safe(() => sd?.onPendingEnded?.((ids) => ids.forEach((id) => tokens.revokeOwner(id))), undefined)
   requests.failInterrupted()
   approvals.setSink(askSink(h))
 

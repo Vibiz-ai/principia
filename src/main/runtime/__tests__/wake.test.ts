@@ -72,6 +72,46 @@ d('sessions come back after a restart or a crash', () => {
     expect(pendingWake(db, since)).toEqual([])
   })
 
+  it('CLI-FIRST.md §13.3: sessions the session daemon still holds are not interrupted at boot', () => {
+    session('s_kept')
+    session('s_lost')
+    expect(store.recoverSessions(new Set(['s_kept']))).toEqual(['s_lost'])
+    expect(store.getSession('s_kept')!.status).toBe('running')
+    expect(pendingWake(db, '2000-01-01').map((c) => c.id)).toEqual(['s_lost'])
+    store.setSessionHost('s_kept', 'daemon')
+    expect(store.sessionHost('s_kept')).toBe('daemon')
+    expect(store.sessionHost('s_lost')).toBeNull()
+  })
+
+  it('CLI-FIRST.md §13.3: the daemon going away while the app runs queues its sessions, still 2 at a time, 5 s apart', async () => {
+    const now = Date.parse('2026-12-04T10:00:00Z')
+    const ck = clock(now)
+    const restarted: { id: string; at: number }[] = []
+    const q = new WakeQueue({ db, generalId: GENERAL, restart: (id) => (restarted.push({ id, at: ck.now() }), `${id}_new`), remove: () => undefined, companyPaused: () => false, now: ck.now, setTimer: ck.setTimer, clearTimer: ck.clearTimer })
+    q.more() // before start: nothing
+    q.start()
+    await ck.advance(0)
+    expect(restarted).toEqual([])
+    for (const id of ['s_1', 's_2', 's_3']) session(id, { companyId: 'co_x' })
+    store.markSessionsInterrupted(['s_1', 's_2', 's_3'], new Date(now))
+    q.more()
+    await ck.advance(0)
+    expect(restarted).toHaveLength(2)
+    await ck.advance(5000)
+    expect(restarted).toHaveLength(3)
+    expect(restarted[2]!.at - restarted[0]!.at).toBeGreaterThanOrEqual(5000)
+    q.more() // nothing new: nothing twice
+    await ck.advance(10_000)
+    expect(restarted).toHaveLength(3)
+    // a quit: nothing more comes back in this run, even if the daemon goes away during it
+    q.stop()
+    session('s_4', { companyId: 'co_x' })
+    store.markSessionsInterrupted(['s_4'], new Date(now))
+    q.more()
+    await ck.advance(10_000)
+    expect(restarted).toHaveLength(3)
+  })
+
   it('orders open panes, then General, then the newest', () => {
     const c = (id: string, o: Partial<WakeCandidate>): WakeCandidate => ({ id, title: id, companyId: 'co_x', adapter: 'claude', startedAt: '2026-12-01', interruptedAt: '2026-12-01T01:00:00Z', reason: 'crash', open: false, ...o })
     const order = wakeOrder([c('old', { interruptedAt: '2026-12-01T00:00:00Z' }), c('new', {}), c('gen', { companyId: GENERAL }), c('open', { open: true })], GENERAL)

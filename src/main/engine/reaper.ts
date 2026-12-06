@@ -153,6 +153,58 @@ export function collectTree(rows: ProcRow[], q: TreeQuery): ProcRow[] {
   return rows.filter((r) => picked.has(r.pid))
 }
 
+/** A leader that ended a while ago: its pid and when it exited (ms since the epoch; null = not known). */
+export interface ExitedRoot {
+  pid: number
+  at: number | null
+}
+
+/**
+ * Pure: what is left of the process groups of leaders that ended a while ago. A leader's pid that a process holds now
+ * was reused (the leader is gone): that process is never a leftover, and neither is its group. A group with that id
+ * is the leader's only while it never emptied since the exit: the OS does not hand out a pid while a group with that id
+ * exists, but once the last member is gone the number is free, and a process that later gets it, makes it a group and
+ * exits (every Chromium app's crashpad handler, a shell pipeline whose first process ended) leaves an unrelated
+ * leaderless group of the same id. So a group is taken only when one of its members started before the leader exited
+ * (that member kept the id taken the whole time, so everyone in the group now joined the leader's own group). `ps`
+ * gives a start time to the second, rounded down here so a doubt counts as "after". Unknown exit time: nothing.
+ */
+export function exitedGroupLeftovers(rows: ProcRow[], exited: readonly ExitedRoot[], selfPid: number, now = Date.now()): ProcRow[] {
+  const byPid = new Map(rows.map((r) => [r.pid, r]))
+  const protect = new Set<number>([0, 1, selfPid, ...ancestors(rows, selfPid)])
+  const protectPgids = new Set<number>([0, 1, ...[...protect].map((p) => byPid.get(p)?.pgid ?? 0)])
+  const groups = new Set<number>()
+  for (const e of exited) {
+    if (!(e.pid > 1) || byPid.has(e.pid) || protectPgids.has(e.pid) || e.at === null || !Number.isFinite(e.at)) continue
+    const members = rows.filter((r) => r.pgid === e.pid)
+    // the latest a member can have started is now - etime (etime is rounded down to the second)
+    if (members.some((r) => r.etimeMs > 0 && now - r.etimeMs <= e.at!)) groups.add(e.pid)
+  }
+  return rows.filter((r) => groups.has(r.pgid) && !protect.has(r.pid))
+}
+
+/** Is this row the session daemon of this data folder (`session-daemon.js --user-data <userData>`, launch.ts)? */
+export function isSessionDaemonOf(r: ProcRow, userData: string): boolean {
+  if (!userData || !/[/\\]session-daemon\.js(\s|$)/.test(r.command)) return false
+  const flag = ` --user-data ${userData}`
+  return r.command.includes(`${flag} `) || r.command.endsWith(flag)
+}
+
+/**
+ * Pure (CLI-FIRST.md §13.3: "the reaper skips processes the daemon owns"): this data folder's session daemons and
+ * everything they run: their descendants by parent pid and the members of the process groups those lead (a session's
+ * child that left for launchd but kept its group). The app may not know what a daemon holds (it did not answer at
+ * start, or refused the app): its sessions are still running there, and only the daemon (or the session's own end)
+ * stops them. Never Hive itself or its ancestors.
+ */
+export function daemonOwned(rows: ProcRow[], userData: string, selfPid: number): Set<number> {
+  const daemons = rows.filter((r) => r.pid > 1 && r.pid !== selfPid && isSessionDaemonOf(r, userData))
+  if (!daemons.length) return new Set()
+  const children = rows.filter((r) => daemons.some((d) => d.pid === r.ppid)).map((r) => r.pid)
+  const tree = collectTree(rows, { spawnIds: [], userData, rootPids: children, selfPid })
+  return new Set([...daemons.map((d) => d.pid), ...tree.map((r) => r.pid)])
+}
+
 /**
  * Pure: tagged processes of this userData whose owner is not live and that are not part of Hive's own process tree.
  * Hive's own tree = itself, its ancestors (a dev copy's `node electron .` launcher), its descendants, and anything
@@ -176,8 +228,10 @@ export function findLeftovers(rows: ProcRow[], o: { userData: string; live: Read
     }
     return false
   }
+  // what this data folder's session daemon runs is its sessions' (held, or not taken back yet): never a leftover
+  const daemons = daemonOwned(rows, o.userData, o.selfPid)
   const isLeft = (r: ProcRow): boolean => {
-    if (own.has(r.pid)) return false
+    if (own.has(r.pid) || daemons.has(r.pid)) return false
     const id = spawnIdOf(r.env)
     if (!id || ownIds.has(id) || !ownedByUserData(r.env, o.userData) || o.live.has(id)) return false
     return !descendsFromSelf(r)
@@ -222,8 +276,15 @@ export const LAUNCHD_STARTED_RE = /\.app\/Contents\/MacOS\/[^/]+$|^\/(System|usr
  * LAUNCHD_STARTED_RE, but they run whatever argv an agent gives them: never "an app launchd started".
  */
 export const BUNDLED_INTERPRETER_RE = /\.framework\/|\/Contents\/MacOS\/(python[\d.]*|perl[\d.]*|ruby[\d.]*|node|osascript|tclsh[\d.]*|wish[\d.]*|php[\d.]*|lua[\d.]*|java|deno|bun|swift[\w.-]*|(ba|z|da|k|tc|c|fi)?sh)$/i
-/** An app's executable run as a plain script interpreter (Electron's node mode): a script, not an app launchd started. */
-const RUNS_AS_NODE_RE = /(^|\s)ELECTRON_RUN_AS_NODE=(?!0|\s|$)/
+/**
+ * An app's executable run as a plain script interpreter (Electron's node mode): a script, not an app launchd started.
+ * Electron turns node mode on for ANY non-empty value: `0`, `false`, a space or a tab included (`ELECTRON_RUN_AS_NODE=' '
+ * Electron -e` runs the script). `ps -E` joins the env with spaces, so an empty value and one made of whitespace read
+ * the same: the name being there at all is a script. The app itself never runs with it (launch.ts drops it from the
+ * daemon's env; index.ts warns when the app was started with it).
+ */
+export const RUNS_AS_NODE_RE = /(^|\s)ELECTRON_RUN_AS_NODE=/
+export const runsAsNode = (env: string | null | undefined): boolean => !!env && RUNS_AS_NODE_RE.test(env)
 
 const PS = '/bin/ps'
 const LSOF = '/usr/sbin/lsof'
@@ -436,7 +497,7 @@ export class Reaper implements ProcessReaper {
     if (top.pid === pid) return 'it runs detached, with no terminal and no app above it (as a session that forked away would)'
     const exe = (await this.table.exePath?.(top.pid)) ?? top.command
     // an app's binary running a script (ELECTRON_RUN_AS_NODE) is an interpreter, not an app launchd started
-    const scripted = !!top.env && RUNS_AS_NODE_RE.test(top.env)
+    const scripted = runsAsNode(top.env)
     if (LAUNCHD_STARTED_RE.test(exe) && !scripted && !BUNDLED_INTERPRETER_RE.test(exe)) return null
     return 'it runs detached, with no terminal, from a process launchd adopted (as a session that forked away would)'
   }
@@ -502,7 +563,16 @@ export class Reaper implements ProcessReaper {
    * Kills an owner's whole tree: SIGTERM, then SIGKILL whatever survives `graceMs`. `pre` = rows collected before
    * the leader was killed. Forgets the owner. Returns how many processes were signalled. Never throws.
    */
-  async reap(spawnId: string, opts: { rootPids?: number[]; pre?: ProcRow[] } = {}): Promise<number> {
+  /**
+   * `rootPids`: leaders that are live now (or just ended): each pid, its group and descendants are taken.
+   * `exitedRoots`: leaders that ended a while ago (a session that ended while the app was away, CLI-FIRST.md §13.3).
+   * The OS may have handed such a pid to anything since (the founder's editor, another session's process), so the pid
+   * itself is never taken: only the members of its old process group, only while no process holds that pid, and only
+   * when the group is still the leader's (exitedGroupLeftovers), each signalled by pid, never by group.
+   * `exitedRootPids`: the same with no exit time known: only tagged leftovers are taken. Tagged leftovers are found by
+   * their tag as always.
+   */
+  async reap(spawnId: string, opts: { rootPids?: number[]; exitedRoots?: ExitedRoot[]; exitedRootPids?: number[]; pre?: ProcRow[] } = {}): Promise<number> {
     try {
       const own = this.owners.get(spawnId)
       const rootPids = [...new Set([...(opts.rootPids ?? []), ...(own?.rootPid ? [own.rootPid] : []), ...(own?.extra ?? [])])]
@@ -510,8 +580,11 @@ export class Reaper implements ProcessReaper {
       this.owners.delete(spawnId)
       this.stopSamplerIfIdle()
       this.ended(spawnId)
+      const rows = await this.table.snapshot(true)
+      const exited = [...(opts.exitedRoots ?? []), ...(opts.exitedRootPids ?? []).map((pid) => ({ pid, at: null }))]
+      for (const g of exitedGroupLeftovers(rows, exited, this.selfPid)) known.push({ pid: g.pid, command: g.command })
       const q: TreeQuery = { spawnIds: [spawnId], userData: this.userData, rootPids, known, selfPid: this.selfPid }
-      const first = collectTree(await this.table.snapshot(true), q)
+      const first = collectTree(rows, q)
       if (!first.length) return 0
       return await this.terminate(first, q)
     } catch (e) {
@@ -547,15 +620,40 @@ export class Reaper implements ProcessReaper {
     this.sampler = null
   }
 
-  /** Quit: SIGKILL every tagged process of this userData now (sync; the app is going away). Returns the count. */
-  reapAllSync(): number {
+  /**
+   * Quit: SIGKILL every tagged process of this userData now (sync; the app is going away). Returns the count.
+   * `keep` (CLI-FIRST.md §13.3): owners the session daemon holds and a quit leaves running: their whole trees (group,
+   * descendants, env tags) are skipped. Whatever this data folder's session daemon runs is always skipped
+   * (daemonOwned): the app may not have taken it back (the daemon answered late or refused it), and with "Keep agents
+   * running" off the sessions were stopped through the daemon before this sweep.
+   */
+  reapAllSync(keep: ReadonlySet<string> = new Set(), keepPids: readonly number[] = []): number {
     try {
       const rows = this.table.snapshotSync(true)
-      const rootPids = [...this.owners.values()].map((o) => o.rootPid)
-      const known = [...this.owners.keys()].flatMap((id) => this.knownOf(id))
-      const targets = collectTree(rows, { spawnIds: 'any', userData: this.userData, rootPids, known, selfPid: this.selfPid })
+      const owners = [...this.owners].filter(([id]) => !keep.has(id))
+      const rootPids = owners.map(([, o]) => o.rootPid)
+      const known = owners.flatMap(([id]) => this.knownOf(id))
+      const kept = keep.size
+        ? new Set(
+            collectTree(rows, {
+              spawnIds: [...keep],
+              userData: this.userData,
+              rootPids: [...keep].flatMap((id) => {
+                const o = this.owners.get(id)
+                return o ? [o.rootPid, ...(o.extra ?? [])] : []
+              }),
+              known: [...keep].flatMap((id) => this.knownOf(id)),
+              selfPid: this.selfPid
+            }).map((r) => r.pid)
+          )
+        : new Set<number>()
+      for (const p of keepPids) kept.add(p)
+      // §13.3: never what this data folder's session daemon runs, taken back or not (one that did not answer this app
+      // at start still runs its sessions; they are taken back when it does)
+      for (const p of daemonOwned(rows, this.userData, this.selfPid)) kept.add(p)
+      const targets = collectTree(rows, { spawnIds: 'any', userData: this.userData, rootPids, known, selfPid: this.selfPid }).filter((r) => !kept.has(r.pid))
       const groups = new Set<number>([...rootPids, ...targets.filter((r) => spawnIdOf(r.env) && r.pid === r.pgid).map((r) => r.pgid)])
-      for (const g of groups) if (g > 1 && g !== this.selfPid) this.table.signal(-g, 'SIGKILL')
+      for (const g of groups) if (g > 1 && g !== this.selfPid && !kept.has(g)) this.table.signal(-g, 'SIGKILL')
       for (const r of targets) this.table.signal(r.pid, 'SIGKILL')
       this.owners.clear()
       this.stopSamplerIfIdle()

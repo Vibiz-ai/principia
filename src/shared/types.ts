@@ -598,6 +598,16 @@ export interface Settings {
    */
   resumeSessions?: boolean
   /**
+   * CLI-FIRST.md §13.3: where new sessions' processes run. 'daemon' (default): the session daemon holds them, so they
+   * survive a quit, a crash or an update; 'in-app': inside Principia (they end with it). Absent = 'daemon'.
+   */
+  sessionHost?: 'daemon' | 'in-app'
+  /**
+   * CLI-FIRST.md §13.3: Settings › "Keep agents running when Principia quits". On (default): a quit leaves the sessions
+   * the session daemon holds running and the next start takes them back. Off: a quit stops them, as before.
+   */
+  keepAgentsRunning?: boolean
+  /**
    * CLI-FIRST.md §13.3, §14: the linked cloud VM may run `principia serve` (the brain) instead of only chats and runs.
    * Founder only; default false and nothing turns it on. The brain stays on the Mac.
    */

@@ -223,6 +223,9 @@ function General(): React.JSX.Element {
       <SRow label="Launch Principia at login" desc="Schedules only fire while Principia is running. Principia starts hidden in the menu bar.">
         <Switch checked={s.launchAtLogin} onChange={(v) => void updateSettings({ launchAtLogin: v })} label="Launch at login" />
       </SRow>
+      <SRow label="Keep agents running when Principia quits" desc="Terminals and chats keep working while Principia is closed, crashed or updating, and come back with their scrollback when it opens. Off: quitting stops them.">
+        <Switch checked={s.keepAgentsRunning !== false} onChange={(v) => void updateSettings({ keepAgentsRunning: v })} label="Keep agents running when Principia quits" />
+      </SRow>
       <SRow label="Keep Mac awake while agents run" desc="Prevents app suspension while a session or run is active.">
         <Switch checked={s.keepAwake} onChange={(v) => void updateSettings({ keepAwake: v })} label="Keep awake" />
       </SRow>

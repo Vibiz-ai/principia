@@ -914,6 +914,8 @@ export const COMMANDS_ADDED_COLUMNS: [table: string, column: string, ddl: string
   ['sessions', 'wake_state', 'TEXT'],
   ['sessions', 'wake_note', 'TEXT'],
   ['sessions', 'resumed_as', 'TEXT'],
+  // §13.3: where the session's process runs ('daemon': the session daemon, it survives a quit; 'in-app')
+  ['sessions', 'host', 'TEXT'],
   // §12.4: a paired terminal's founder token (a label to list it by; expiry slides by sliding_ms on use, no idle cap)
   ['cmd_tokens', 'label', 'TEXT'],
   ['cmd_tokens', 'sliding_ms', 'INTEGER'],

@@ -12,7 +12,8 @@ import type { ChatDecision, ChatImage, ChatMode, ChatOp, ChatSnapshot, OpenChats
 import { EMPTY_CHAT_META } from '../../shared/chat'
 import { HiveError } from '../../shared/errors'
 import type { PtyLike, PtySpawn } from '../sessions'
-import { ChatSession, replayItems, type ChatAskBridge } from './chatSession'
+import { ChatSession, replayItems, type ChatAskBridge, type ChatAttach, type ChatHoldState } from './chatSession'
+import type { ProcessHost } from '../host/processHost'
 import { CodexChatSession } from './codexSession'
 import { HostedMcp, hostedServers } from './hostedMcp'
 import { defaultChildSpawn, type ChildSpawn } from './streamProc'
@@ -72,6 +73,32 @@ export interface ChatHubDeps {
   cloudSpawn?(sessionId: Id): ChildSpawn | null
   log?: { warn(m: string, meta?: Record<string, unknown>): void; info?(m: string, meta?: Record<string, unknown>): void }
   idleMs?: number
+  /**
+   * CLI-FIRST.md §13.3: where a local Claude chat's processes run (the session daemon, so they outlive the app).
+   * Absent = the spawnPty / spawnChild given (in-app). Cloud and Codex chats always stay in-app.
+   */
+  host?: ProcessHost
+  /** the daemon keeps a chat's state while the app is away (only chats whose processes it holds) */
+  hold?(sessionId: Id, meta: ChatHoldMeta): void
+  unhold?(sessionId: Id): void
+}
+
+/** CLI-FIRST.md §13.3: what the daemon keeps for a chat (`hold`): how to start its processes again, and its state. */
+export interface ChatHoldMeta {
+  kind: 'chat'
+  v: 1
+  file: string
+  interactiveArgs: string[]
+  cwd: string
+  env: Record<string, string>
+  cols: number
+  rows: number
+  state: ChatHoldState
+}
+
+export function isChatHoldMeta(m: unknown): m is ChatHoldMeta {
+  const o = m as Partial<ChatHoldMeta> | null
+  return !!o && o.kind === 'chat' && o.v === 1 && typeof o.file === 'string' && Array.isArray(o.interactiveArgs) && typeof o.cwd === 'string' && !!o.env && !!o.state
 }
 
 interface IndexRow {
@@ -102,6 +129,11 @@ export function redactDeep<T>(v: T, redact: (s: string) => string): T {
 
 export class ChatHub {
   private sessions = new Map<Id, ChatLike>()
+  /**
+   * CLI-FIRST.md §13.3: a chat taken back opens its requests again before its live root exists (the session is
+   * reattached right after): they wait here, by request id, until liveReady.
+   */
+  private awaitingLive = new Map<Id, Map<string, Parameters<ChatAskBridge['open']>[0]>>()
   private seq = new Map<Id, number>()
   private pending = new Map<Id, ChatOp[]>()
   private timers = new Map<Id, NodeJS.Timeout>()
@@ -178,7 +210,68 @@ export class ChatHub {
     }
     // a cloud chat is always a chat: the conversation lives on that machine, there is no terminal for it here
     const mode = cloud ? 'chat' : (host.mode ?? (host.resumeId ? this.modeOfConversation(host.resumeId) : null) ?? resolveChatMode(this.d.openChatsAs(), host))
-    const s = new ChatSession({
+    const s = this.makeChat(id, file, args, opts, { mode, cloud, remote, spawnPty })
+    this.remember(id, { mode, conv: s.conversationId, cwd: opts.cwd, ...(cloud ? { cloud: true } : {}) })
+    return s
+  }
+
+  /**
+   * CLI-FIRST.md §13.3: takes back a chat the session daemon kept while Principia was away (its stream-json CLI or its
+   * terminal still running, or asleep between processes). No process starts.
+   */
+  reattach(sessionId: Id, meta: ChatHoldMeta, proc: ChatAttach['proc']): ChatSession {
+    this.awaitingLive.set(sessionId, new Map())
+    const s = this.makeChat(sessionId, meta.file, meta.interactiveArgs, { cols: meta.cols, rows: meta.rows, cwd: meta.cwd, env: meta.env }, { mode: meta.state.mode, cloud: false, remote: null, attach: { state: meta.state, proc } })
+    this.remember(sessionId, { mode: s.mode, conv: s.conversationId, cwd: meta.cwd })
+    return s
+  }
+
+  /**
+   * CLI-FIRST.md §13.3: the live root of a chat taken back exists now: the requests it reopened while being taken back
+   * (still open) become its Needs-you asks.
+   */
+  liveReady(sessionId: Id): void {
+    const q = this.awaitingLive.get(sessionId)
+    if (!q) return
+    this.awaitingLive.delete(sessionId)
+    const b = this.d.asks?.(sessionId)
+    if (b) for (const e of q.values()) b.open(e)
+  }
+
+  /** A chat's asks bridge; while it is being taken back (no live root yet) its requests wait for liveReady. */
+  private askBridge(id: Id): ChatAskBridge {
+    return {
+      open: (e) => {
+        const b = this.d.asks?.(id)
+        if (b) return b.open(e)
+        const q = this.awaitingLive.get(id)
+        if (q && q.size < 200) q.set(e.requestId, e)
+      },
+      close: (rid, summary) => {
+        const b = this.d.asks?.(id)
+        if (b) return b.close(rid, summary)
+        this.awaitingLive.get(id)?.delete(rid)
+      },
+      stopped: () => this.d.asks?.(id)?.stopped?.(),
+      working: () => this.d.asks?.(id)?.working?.(),
+      turnEnded: (report) => this.d.asks?.(id)?.turnEnded?.(report)
+    }
+  }
+
+  private makeChat(
+    id: Id,
+    file: string,
+    args: string[],
+    opts: { cols: number; rows: number; cwd: string; env: Record<string, string> },
+    o: { mode: ChatMode; cloud: boolean; remote: ChildSpawn | null; spawnPty?: PtySpawn; attach?: ChatAttach }
+  ): ChatSession {
+    const { cloud, remote } = o
+    // local chats run where the host says (the daemon: they outlive the app); a cloud chat's link is this app's own
+    const ph = !cloud ? this.d.host : undefined
+    const spawnPty: PtySpawn | undefined = ph ? (f, a, po) => ph.spawnPty(f, a, po, { sessionId: id, role: 'term' }) : o.spawnPty
+    if (!spawnPty) throw new HiveError('internal', 'No terminal spawner for this chat')
+    const spawnChild: ChildSpawn = remote ?? (ph ? (f, a, co) => ph.spawnChild(f, a, co, { sessionId: id, role: 'chat' }) : (this.d.spawnChild ?? defaultChildSpawn))
+    const s: ChatSession = new ChatSession({
       sessionId: id,
       file,
       interactiveArgs: args,
@@ -186,9 +279,18 @@ export class ChatHub {
       env: opts.env,
       cols: opts.cols,
       rows: opts.rows,
-      mode,
+      mode: o.mode,
       spawnPty,
-      spawnChild: remote ?? this.d.spawnChild ?? defaultChildSpawn,
+      spawnChild,
+      ...(o.attach ? { attach: o.attach } : {}),
+      // the daemon keeps what a reattach needs, for chats whose processes it holds
+      onState: (state, where) => {
+        if (cloud) return
+        // its processes run in-app now (Settings changed while it slept): no daemon keeps it any more
+        if (where !== 'daemon') return void this.d.unhold?.(id)
+        if (!this.d.hold) return
+        this.d.hold(id, { kind: 'chat', v: 1, file, interactiveArgs: args, cwd: opts.cwd, env: opts.env, cols: opts.cols, rows: opts.rows, state })
+      },
       killGroup: this.d.killGroup,
       registerPid: (pid) => this.d.registerPid?.(id, pid),
       cloud,
@@ -202,13 +304,7 @@ export class ChatHub {
           }
         : {}),
       emit: (ops) => this.queueOps(id, ops),
-      asks: {
-        open: (e) => this.d.asks?.(id)?.open(e),
-        close: (rid, summary) => this.d.asks?.(id)?.close(rid, summary),
-        stopped: () => this.d.asks?.(id)?.stopped?.(),
-        working: () => this.d.asks?.(id)?.working?.(),
-        turnEnded: (report) => this.d.asks?.(id)?.turnEnded?.(report)
-      },
+      asks: this.askBridge(id),
       terminalWorking: () => this.d.terminalWorking?.(id) ?? false,
       speaker: () => this.d.speakerOf?.(id) ?? null,
       transcript: (conv) => this.transcript(conv, this.d.companyOf?.(id) ?? null),
@@ -223,10 +319,12 @@ export class ChatHub {
       ...(this.d.idleMs ? { idleMs: this.d.idleMs } : {})
     })
     this.sessions.set(id, s)
-    this.remember(id, { mode, conv: s.conversationId, cwd: opts.cwd, ...(cloud ? { cloud: true } : {}) })
     s.onExit(() => {
       this.flush(id)
       this.sessions.delete(id)
+      this.awaitingLive.delete(id)
+      // the session ended: nothing to keep for a reattach
+      if (!cloud) this.d.unhold?.(id)
     })
     return s
   }

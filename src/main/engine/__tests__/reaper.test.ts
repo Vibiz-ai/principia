@@ -178,6 +178,15 @@ describe('Reaper (fake process table)', () => {
     expect([...t.alive].sort((a, b) => a - b)).toEqual([1, 400, 500, 501, 800, 900])
   })
 
+  it('CLI-FIRST.md §13.3: reapAllSync leaves the trees a quit keeps running (the session daemon holds them)', () => {
+    const t = fakeTable(rows())
+    const r = new Reaper({ userData: UD, table: t, selfPid: 500, sampleMs: 0 })
+    r.register('s_aaa', 600)
+    expect(r.reapAllSync(new Set(['s_aaa']))).toBe(2)
+    expect([...t.alive].sort((a, b) => a - b)).toEqual([1, 400, 500, 501, 600, 601, 602, 603, 604, 800, 900])
+    expect(t.signals.some(([p]) => p === -600 || p === -603)).toBe(false)
+  })
+
   it('leftovers list command, cwd and age; stop re-verifies and skips live owners', async () => {
     const t = fakeTable(rows())
     const r = new Reaper({ userData: UD, table: t, selfPid: 500, graceMs: 20, sampleMs: 0 })

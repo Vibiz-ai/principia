@@ -279,6 +279,14 @@ export interface OpenAskQuery {
   rootId?: Id
 }
 
+/** CLI-FIRST.md §13.3: a session root's state when Principia went away, for the root its reattach starts. */
+/** CLI-FIRST.md §13.3: a terminal's open permission ask (channel 'pty') when Principia went away; its reattach reopens it. */
+export type PriorAsk = Pick<Ask, 'kind' | 'toolName' | 'toolInput' | 'title' | 'detail'>
+export type PriorRoot = Pick<AgentNode, 'status' | 'needs' | 'seen' | 'report' | 'activity' | 'model'> & {
+  /** the TUI still shows these prompts and fires no new hook for them: the reattached root asks them again */
+  asks?: PriorAsk[]
+}
+
 /** The whole body of a command card (approvals' FULL_ARGS_MAX of args, plus its labels and the command line). */
 export const ASK_CARD_DETAIL_MAX = 80 * 1024
 
@@ -708,10 +716,44 @@ export class LiveStore {
   }
 
   // ---------- boot + retention ----------
+  /** CLI-FIRST.md §13.3: per kept session, its root as it read when Principia went away (bootRecover). */
+  private restarted = new Map<Id, PriorRoot>()
+  /** The root a session the daemon kept had before the restart (once: its reattach takes it), or null. */
+  takeRestarted(sessionId: Id): PriorRoot | null {
+    const p = this.restarted.get(sessionId) ?? null
+    this.restarted.delete(sessionId)
+    return p
+  }
+
   /** Boot recovery (LIVE.md §1.2): live agents -> failed "Hive quit"; open asks -> canceled. */
-  bootRecover(): { agents: number; asks: number } {
+  bootRecover(keepSessions: ReadonlySet<string> = new Set()): { agents: number; asks: number } {
     const at = this.ts()
     return this.db.transaction(() => {
+      // CLI-FIRST.md §13.3: a session the session daemon kept running is taken back with a fresh live tree; its old
+      // one ends quietly ('done'), never "Hive quit"
+      const kept = [...keepSessions]
+      if (kept.length) {
+        // what its root read when Principia went away (idle, Needs you, working): its reattach starts from there
+        const last = this.db.prepare(
+          `SELECT id FROM agents WHERE session_id = ? AND kind = 'session' AND parent_id IS NULL AND status IN ('starting','working','needs_you','idle')
+           ORDER BY started_at DESC, rowid DESC LIMIT 1`
+        )
+        for (const sid of kept) {
+          const row = last.get(sid) as { id: Id } | undefined
+          const a = row ? this.getAgent(row.id) : null
+          if (!a) continue
+          // a terminal's permission prompt is still on its screen; the canceled ask below is reopened on its new root
+          const asks = this.listOpenAsks({ rootId: a.id })
+            .filter((k) => k.channel === 'pty' && k.kind === 'permission')
+            .map((k): PriorAsk => ({ kind: k.kind, toolName: k.toolName, toolInput: k.toolInput, title: k.title, detail: k.detail }))
+          this.restarted.set(sid, { status: a.status, needs: a.needs, seen: a.seen, report: a.report, activity: a.activity, model: a.model, ...(asks.length ? { asks } : {}) })
+        }
+        const st = this.db.prepare(
+          `UPDATE agents SET status = 'done', needs = NULL, activity = 'Principia restarted', ended_at = COALESCE(ended_at, ?), updated_at = ?
+           WHERE session_id = ? AND status IN ('starting','working','needs_you','idle')`
+        )
+        for (const sid of kept) st.run(at, at, sid)
+      }
       const asks = this.db
         // approval asks stay open: their draft survives restarts (AUTHORING.md §2.1, §10)
         // CLI-FIRST.md §5: command approvals stay open too (their own timeout closes them)

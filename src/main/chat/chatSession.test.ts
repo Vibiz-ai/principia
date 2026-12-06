@@ -568,3 +568,90 @@ describe("a cloud chat gets Principia's tools from this Mac (CLOUD-CHATS.md)", (
     expect(h.closed()).toBe(1)
   })
 })
+
+describe('ChatSession taken back from the session daemon (CLI-FIRST.md §13.3)', () => {
+  const j = (...o: unknown[]): string => o.map((x) => `${JSON.stringify(x)}\n`).join('')
+  const state = { mode: 'chat' as const, startedAs: 'chat' as const, convId: 'conv-1', started: true, model: 'opus', permissionMode: 'acceptEdits', titled: true }
+
+  it('shows the transcript plus the running turn, reopens an unanswered request, and streams on with no new process', async () => {
+    const child = new FakeChild()
+    const saved: unknown[] = []
+    const transcript = [
+      { type: 'user', uuid: 'u1', message: { role: 'user', content: 'deploy it' } },
+      { type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'On it' }] } }
+    ]
+    const out = j(
+      { type: 'control_response', response: { subtype: 'success', request_id: 'hive_aa_1', response: { commands: [{ name: 'compact', description: 'C' }], models: [] } } },
+      { type: 'user', uuid: 'u1', isReplay: true, message: { role: 'user', content: 'deploy it' } },
+      { type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'On it' }] } },
+      { type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'make' } }] } },
+      { type: 'control_request', request_id: 'r_old', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' }, tool_use_id: 'tu0' } },
+      { type: 'control_request', request_id: 'r_new', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'make' }, tool_use_id: 'tu1' } }
+    )
+    const input = j(
+      { type: 'control_request', request_id: 'hive_aa_1', request: { subtype: 'initialize' } },
+      { type: 'user', message: { role: 'user', content: 'deploy it' } },
+      { type: 'control_response', response: { subtype: 'success', request_id: 'r_old', response: { behavior: 'allow', updatedInput: {} } } }
+    )
+    const { s, children, asks } = setup({ transcript: () => transcript, attach: { state, proc: { kind: 'chat', child, out, input, truncated: false } }, onState: (st, host) => saved.push([st, host]) })
+    expect(children).toHaveLength(0) // nothing started
+    expect(s.processHost).toBe('daemon')
+    expect(s.meta.commands[0]!.name).toBe('compact')
+    expect(s.meta.permissionMode).toBe('acceptEdits')
+    expect(s.items.map((i) => i.id)).toEqual(['u1', 'b:m1:0', 'tool:tu1', 'perm:r_old', 'perm:r_new'])
+    expect(s.items.find((i) => i.id === 'perm:r_old')).toMatchObject({ state: 'allowed' })
+    // the answered request reads as answered, the open one asks again
+    expect(asks.open).toEqual(['r_new'])
+    expect(s.turn).toBe('needs')
+    expect(saved.at(-1)).toEqual([state, 'daemon'])
+    // the stream goes on and answers go to the same process
+    s.answer('r_new', { kind: 'allow' })
+    expect(child.lines.at(-1)).toMatchObject({ type: 'control_response', response: { request_id: 'r_new' } })
+    child.say({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'Built.' }] } })
+    child.say({ type: 'result', subtype: 'success' })
+    await flush()
+    expect(s.turn).toBe('idle')
+    expect(s.items.some((i) => i.kind === 'text' && i.md === 'Built.')).toBe(true)
+  })
+
+  it('a chat with no process left is asleep and its next message resumes the conversation', async () => {
+    const { s, children } = setup({ transcript: () => [{ type: 'user', uuid: 'u1', message: { role: 'user', content: 'hi' } }], attach: { state, proc: null } })
+    expect(s.turn).toBe('sleeping')
+    expect(children).toHaveLength(0)
+    await s.send('again')
+    const c = children[0]!
+    expect(c.args).toContain('--resume')
+    expect(c.args).toContain('conv-1')
+  })
+
+  it('a terminal taken back feeds the pane, and detach() lets go without an exit', () => {
+    const pty = new FakePty([])
+    const exits: unknown[] = []
+    const { s, ptys } = setup({ attach: { state: { ...state, mode: 'terminal' }, proc: { kind: 'term', pty } } })
+    s.onExit((e) => exits.push(e))
+    const seen: string[] = []
+    s.onData((d) => seen.push(d))
+    pty.data('$ ')
+    expect(seen).toEqual(['$ '])
+    expect(s.mode).toBe('terminal')
+    expect(ptys).toHaveLength(0)
+    s.detach()
+    pty.exit(0)
+    expect(exits).toEqual([])
+  })
+})
+
+describe('ChatSession whose daemon went away', () => {
+  it('ends (the wake queue resumes it) instead of restarting the CLI itself', async () => {
+    const exits: unknown[] = []
+    const { s, children } = setup()
+    s.onExit((e) => exits.push(e))
+    const c = children[0]!
+    await ready(c)
+    ;(c as unknown as { lost: boolean }).lost = true
+    c.exit(null, 'SIGKILL')
+    await flush()
+    expect(children).toHaveLength(1)
+    expect(exits).toEqual([{ exitCode: 0, signal: 9 }])
+  })
+})
