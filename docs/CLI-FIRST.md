@@ -1348,8 +1348,13 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
     met). The reattach used to start a fresh root (`starting`), tail the live dir from its end, and a held CLI fires no
     new SessionStart. Now `bootRecover` keeps each kept session's root as it read (`LiveStore.takeRestarted`), and the
     reattached root starts from it (`SessionLive.resumeAfterRestart`): idle stays idle, a finished turn waits for the
-    founder (its last words, `seen` as it was, no new "finished" notice), working stays working (Needs you on an ask
-    boot canceled reads working). A chat's own turn, replayed from the daemon's rings, has the last word (idle or asleep,
+    founder (its last words, `seen` as it was, no new "finished" notice), working stays working. A terminal waiting at
+    a permission prompt reads Needs you again: its TUI still blocks there and fires no new hook, so `bootRecover` keeps
+    the old root's open `pty` permission asks with its prior (`PriorRoot.asks`; the old rows are canceled with their
+    root) and `SessionLive.reopenPtyAsks` asks them again on the new root (same tool, input and title; one "needs you"
+    notice), where the hooks that follow (PostToolUse, Stop, typing in the pane) close them as before (QA: such a
+    terminal read "Working… / Thinking" with no ask after a restart). Needs you on a chat's canceled ask, or on a prior
+    with no kept ask, reads working until the chat reopens it. A chat's own turn, replayed from the daemon's rings, has the last word (idle or asleep,
     working, Needs you), and the requests it reopened while being taken back, before its root existed, become its
     Needs-you asks (`ChatHub.liveReady`). The live bridge keeps where it read each session's `events.jsonl`
     (`events.offset` in the live dir, the end of the last whole line read), so a reattach reads what the session's

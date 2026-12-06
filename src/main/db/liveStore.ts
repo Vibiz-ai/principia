@@ -280,7 +280,12 @@ export interface OpenAskQuery {
 }
 
 /** CLI-FIRST.md §13.3: a session root's state when Principia went away, for the root its reattach starts. */
-export type PriorRoot = Pick<AgentNode, 'status' | 'needs' | 'seen' | 'report' | 'activity' | 'model'>
+/** CLI-FIRST.md §13.3: a terminal's open permission ask (channel 'pty') when Principia went away; its reattach reopens it. */
+export type PriorAsk = Pick<Ask, 'kind' | 'toolName' | 'toolInput' | 'title' | 'detail'>
+export type PriorRoot = Pick<AgentNode, 'status' | 'needs' | 'seen' | 'report' | 'activity' | 'model'> & {
+  /** the TUI still shows these prompts and fires no new hook for them: the reattached root asks them again */
+  asks?: PriorAsk[]
+}
 
 /** The whole body of a command card (approvals' FULL_ARGS_MAX of args, plus its labels and the command line). */
 export const ASK_CARD_DETAIL_MAX = 80 * 1024
@@ -736,7 +741,12 @@ export class LiveStore {
         for (const sid of kept) {
           const row = last.get(sid) as { id: Id } | undefined
           const a = row ? this.getAgent(row.id) : null
-          if (a) this.restarted.set(sid, { status: a.status, needs: a.needs, seen: a.seen, report: a.report, activity: a.activity, model: a.model })
+          if (!a) continue
+          // a terminal's permission prompt is still on its screen; the canceled ask below is reopened on its new root
+          const asks = this.listOpenAsks({ rootId: a.id })
+            .filter((k) => k.channel === 'pty' && k.kind === 'permission')
+            .map((k): PriorAsk => ({ kind: k.kind, toolName: k.toolName, toolInput: k.toolInput, title: k.title, detail: k.detail }))
+          this.restarted.set(sid, { status: a.status, needs: a.needs, seen: a.seen, report: a.report, activity: a.activity, model: a.model, ...(asks.length ? { asks } : {}) })
         }
         const st = this.db.prepare(
           `UPDATE agents SET status = 'done', needs = NULL, activity = 'Principia restarted', ended_at = COALESCE(ended_at, ?), updated_at = ?

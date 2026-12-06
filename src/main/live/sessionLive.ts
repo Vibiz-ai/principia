@@ -113,7 +113,10 @@ function lastClear(data: string): number {
 /** CLI-FIRST.md §13.3: what a reattached session's root starts as. */
 export type ResumeTarget = 'fresh' | 'waiting' | 'working'
 
-/** The root before the restart, as a target: a turn that ended waits; Needs you on a canceled ask is still at work. */
+/**
+ * The root before the restart, as a target: a turn that ended waits; Needs you on a canceled ask is still at work (a
+ * terminal's permission prompt is asked again first: reopenPtyAsks).
+ */
 export function priorTarget(p: PriorRoot | null): ResumeTarget | null {
   if (!p) return null
   if (p.status === 'idle') return 'fresh'
@@ -234,9 +237,30 @@ export class SessionLive {
     if (!r || this.ended) return
     this.resuming = null
     const chat = chatTarget(chatTurn, r.prior)
+    if (!chat) this.reopenPtyAsks(r.prior)
     this.settleTo(chat ?? priorTarget(r.prior), r.prior)
     this.channel?.onLine((line) => this.onLine(line))
     if (chat) this.settleTo(chat, r.prior)
+  }
+
+  /**
+   * A terminal that was at a permission prompt when Principia went away: the TUI still blocks on it and fires no new
+   * hook, so its new root asks it again (Needs you, as before). A chat's stream reopens its own requests (liveReady).
+   */
+  private reopenPtyAsks(prior: PriorRoot | null): void {
+    const asks = prior?.status === 'needs_you' && prior.needs !== 'idle' ? (prior.asks ?? []) : []
+    if (!asks.length || this.ended || this.chat?.ownsAsks()) return
+    this.quietSeen = prior?.seen ?? true
+    try {
+      if (this.d.store.getAgent(this.root.id)?.status !== 'working') this.feed({ kind: 'prompt', background: false })
+      for (const a of asks) {
+        if (a.toolName) this.feed({ kind: 'permission', agent: null, name: a.toolName, input: a.toolInput, title: a.title, detail: a.detail })
+        else this.feed({ kind: 'notify_permission', message: a.title })
+      }
+      this.applier.flush()
+    } finally {
+      this.quietSeen = null
+    }
   }
 
   private settleTo(t: ResumeTarget | null, prior: PriorRoot | null): void {

@@ -175,6 +175,108 @@ d('a session taken back from the session daemon: its live root (CLI-FIRST.md §1
     s2.exit(0, true)
   })
 
+  it('QA repro: a terminal at a permission prompt reads Needs you again with its ask, not "Working… / Thinking"', () => {
+    let opened = 0
+    const asked = (): SessionLiveDeps => ({ ...deps(), onAsk: (_a, c) => void (c === 'opened' && opened++) })
+    before((s) => {
+      s.onLine(wrap({ hook_event_name: 'SessionStart' }))
+      s.onLine(wrap({ hook_event_name: 'UserPromptSubmit', prompt: 'clean up' }))
+      s.onLine(wrap({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }))
+    })
+    const prior = live.takeRestarted(session.id)
+    expect(prior).toMatchObject({ status: 'needs_you', needs: 'permission' })
+    expect(prior!.asks).toEqual([expect.objectContaining({ kind: 'permission', toolName: 'Bash', toolInput: { command: 'rm -rf build' } })])
+    // the old root's ask was canceled with it
+    expect(live.openAskCount()).toBe(0)
+    const s = new SessionLive(asked(), session, null, { resume: { prior } })
+    s.resumeAfterRestart(null)
+    const root = rootOf(s)
+    expect(root).toMatchObject({ status: 'needs_you', needs: 'permission' })
+    expect(root.activity).toMatch(/^Waiting for you: Bash rm -rf build/)
+    const asks = live.listOpenAsks({ rootId: s.root.id })
+    expect(asks).toHaveLength(1)
+    expect(asks[0]).toMatchObject({ kind: 'permission', channel: 'pty', toolName: 'Bash', title: prior!.asks![0].title })
+    expect(opened).toBe(1)
+    expect(live.needsYouCount()).toBe(1)
+    expect(idles).toBe(0)
+    // answered in the terminal afterwards: the tool's PostToolUse closes it and the turn goes on
+    s.onLine(wrap({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'rm -rf build' }, tool_response: 'ok' }))
+    s.applier.flush()
+    expect(live.listOpenAsks({ rootId: s.root.id })).toHaveLength(0)
+    expect(rootOf(s)).toMatchObject({ status: 'working', needs: null })
+    s.exit(0, true)
+  })
+
+  it('a Notification-only permission prompt (no tool name) is asked again too; typing in the pane answers it', () => {
+    before((s) => {
+      s.onLine(wrap({ hook_event_name: 'UserPromptSubmit', prompt: 'x' }))
+      s.onLine(wrap({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }))
+    })
+    const prior = live.takeRestarted(session.id)
+    expect(prior!.asks).toEqual([expect.objectContaining({ toolName: null, title: 'Claude needs your permission to use Bash' })])
+    const s = new SessionLive(deps(), session, null, { resume: { prior } })
+    s.resumeAfterRestart(null)
+    expect(rootOf(s)).toMatchObject({ status: 'needs_you', needs: 'permission' })
+    expect(live.listOpenAsks({ rootId: s.root.id }).map((a) => a.title)).toEqual(['Claude needs your permission to use Bash'])
+    s.onUserInput('1', true)
+    s.applier.flush()
+    expect(live.listOpenAsks({ rootId: s.root.id })).toHaveLength(0)
+    s.exit(0, true)
+  })
+
+  it('only a terminal reopens its prompt: a chat (it owns its asks), a turn that ended, or an older prior (no asks) do not', () => {
+    const p = { status: 'needs_you' as const, needs: 'permission' as const, seen: false, report: null, activity: null, model: null }
+    const asks = [{ kind: 'permission' as const, toolName: 'Bash', toolInput: { command: 'make' }, title: 'Bash make', detail: null }]
+    // a chat: its stream reopens its own requests (liveReady)
+    const c = new SessionLive(deps(), { ...session, id: 's_eeeeeeeeee' }, null, { resume: { prior: { ...p, asks } } })
+    c.chat = { ownsAsks: () => true, answer: (a) => a }
+    c.resumeAfterRestart('needs')
+    expect(live.listOpenAsks({ rootId: c.root.id })).toHaveLength(0)
+    expect(rootOf(c).status).toBe('working')
+    // a chat's own turn wins even in a pane that does not own asks
+    const c2 = new SessionLive(deps(), { ...session, id: 's_ffffffffff' }, null, { resume: { prior: { ...p, asks } } })
+    c2.resumeAfterRestart('idle')
+    expect(live.listOpenAsks({ rootId: c2.root.id })).toHaveLength(0)
+    // a turn that ended (needs idle) asks nothing
+    const w = new SessionLive(deps(), { ...session, id: 's_gggggggggg' }, null, { resume: { prior: { ...p, needs: 'idle', report: 'Done.', asks } } })
+    w.resumeAfterRestart(null)
+    expect(rootOf(w)).toMatchObject({ status: 'needs_you', needs: 'idle' })
+    expect(live.listOpenAsks({ rootId: w.root.id })).toHaveLength(0)
+    // a prior from before this fix (no asks): working, as before
+    const o = new SessionLive(deps(), { ...session, id: 's_hhhhhhhhhh' }, null, { resume: { prior: p } })
+    o.resumeAfterRestart(null)
+    expect(rootOf(o).status).toBe('working')
+    for (const x of [c, c2, w, o]) x.exit(0, true)
+  })
+
+  it('a terminal still at its prompt after a real restart (bridge): asked again, and its hook lines from then on still close it', async () => {
+    const b1 = createLiveBridge({ userData: tmp, execPath: '/x', hookScript: '/y', pollMs: 20 })
+    const ch1 = b1.open({ sessionId: session.id })
+    const s1 = new SessionLive(deps(), session, ch1)
+    const events = path.join(ch1.dir, 'events.jsonl')
+    fs.appendFileSync(events, hookLine({ hook_event_name: 'UserPromptSubmit', prompt: 'clean' }))
+    fs.appendFileSync(events, hookLine({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }))
+    await sleep(80)
+    expect(rootOf(s1)).toMatchObject({ status: 'needs_you', needs: 'permission' })
+    live.bootRecover(new Set([session.id]))
+    const prior = live.takeRestarted(session.id)
+    const ch2 = createLiveBridge({ userData: tmp, execPath: '/x', hookScript: '/y', pollMs: 20 }).reopen({ sessionId: session.id })
+    const s2 = new SessionLive(deps(), session, ch2, { resume: { prior } })
+    s2.resumeAfterRestart(null)
+    await sleep(60)
+    // nothing new from the TUI (still blocked at the prompt): Needs you, one ask, as before the quit
+    expect(rootOf(s2)).toMatchObject({ status: 'needs_you', needs: 'permission' })
+    expect(live.listOpenAsks({ rootId: s2.root.id })).toHaveLength(1)
+    // the founder answers in the terminal: the hooks say so
+    fs.appendFileSync(events, hookLine({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'rm -rf build' }, tool_response: 'ok' }))
+    fs.appendFileSync(events, hookLine({ hook_event_name: 'Stop', last_assistant_message: 'Cleaned.' }))
+    await sleep(80)
+    expect(live.listOpenAsks({ rootId: s2.root.id })).toHaveLength(0)
+    expect(rootOf(s2)).toMatchObject({ status: 'needs_you', needs: 'idle', report: 'Cleaned.' })
+    s1.exit(0, true)
+    s2.exit(0, true)
+  })
+
   it('a reopened live dir with no read position (an older build) reads from its end', async () => {
     const b1 = createLiveBridge({ userData: tmp, execPath: '/x', hookScript: '/y', pollMs: 20 })
     const ch1 = b1.open({ sessionId: session.id })
