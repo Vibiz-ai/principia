@@ -1355,6 +1355,11 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
     (1, 2, 5, then every 10 s). When it answers its sessions are taken back as at start and it becomes the daemon new
     sessions go to; only when it is gone are they reported lost (interrupted, brought back two at a time). The same
     applies when the 10 s start cap runs out.
+    - *Fixed (QA):* the command layer's boot sweep kept only the sessions already taken back, so a pending session's
+      token was revoked at start and `principia` inside it failed with `token_expired` for the rest of its life once
+      its daemon answered. The sweep now keeps the pending ones too; a pending session that ends without being taken
+      back (its daemon gone, it ended while the app was away, or the daemon no longer holds it) leaves `pending` and
+      its token is revoked then (`onPendingEnded` → `revokeOwner`); a resumed copy gets a fresh token.
   - *Its old pid is never reaped* (QA): that exit can be up to 24 h old and macOS reuses pids within hours, so the pid
     may now be the founder's editor or another session's process. `finishAway` hands it to the reaper as an exited
     leader with its exit time (`exitedRoots: [{pid, at}]`): never the pid itself or its group by number; only the

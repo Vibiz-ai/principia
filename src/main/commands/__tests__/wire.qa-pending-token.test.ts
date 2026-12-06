@@ -14,6 +14,9 @@
  * shell `principia agent-context` printed "This Principia token has ended (its session ended or it was revoked)
  * (token_expired)". The same command after a normal quit/relaunch (q4/r1) printed the session's caller.
  * Expected (spec): a session's token keeps working after reattach and still dies when the session ends.
+ *
+ * Fixed: the boot sweep keeps the tokens of `h.sessionDaemon.pending` too, and a pending session that ends without
+ * being taken back (its daemon gone, or no longer holding it) loses its token then (onPendingEnded).
  */
 import { describe, expect, it, vi } from 'vitest'
 
@@ -31,7 +34,7 @@ import type { Hive } from '../../hive'
 const d = nativeOk ? describe : describe.skip
 
 d('QA: the token of a session kept by a daemon that did not answer at start', () => {
-  it.fails('still works after the boot (the session is taken back later)', async () => {
+  it('still works after the boot (the session is taken back later)', async () => {
     const f = makeFixture()
     const pending = f.tokens.mintForOwner('s_agenta')
     const gone = f.tokens.mintForOwner('s_agentb')
@@ -58,5 +61,38 @@ d('QA: the token of a session kept by a daemon that did not answer at start', ()
     expect(() => t.verify(gone.token)).toThrow(/ended/)
     // the pending one runs on in the daemon and is taken back when it answers: its token must keep working
     expect(t.verify(pending.token).id).toBe(pending.id)
+  })
+
+  it('dies once the pending session ends without being taken back; a kept session that was never pending is untouched', async () => {
+    const f = makeFixture()
+    const held = f.tokens.mintForOwner('s_agenta')
+    const lost = f.tokens.mintForOwner('s_agentb')
+    const back = f.tokens.mintForOwner('s_general')
+    const ended: ((ids: string[]) => void)[] = []
+    const pending = new Set(['s_agentb', 's_general'])
+    const h = {
+      db: f.db,
+      vault: { redact: (s: string) => s },
+      sessions: { heldIds: () => ['s_agenta'] },
+      sessionDaemon: { keep: new Set(['s_agenta', 's_agentb', 's_general']), pending, onPendingEnded: (fn: (ids: string[]) => void) => ended.push(fn) },
+      reaper: null,
+      safe<T>(fn: () => T, fb: T): T {
+        try {
+          return fn()
+        } catch {
+          return fb
+        }
+      }
+    } as unknown as Hive
+    await registerCommandLayer(h).catch(() => undefined)
+    const t = f.tokens
+    expect(ended).toHaveLength(1)
+    for (const x of [held, lost, back]) expect(t.verify(x.token).id).toBe(x.id)
+    // s_general was taken back (it left pending without an end); s_agentb's daemon is gone
+    pending.clear()
+    ended[0]!(['s_agentb'])
+    expect(() => t.verify(lost.token)).toThrow(/ended/)
+    expect(t.verify(back.token).id).toBe(back.id)
+    expect(t.verify(held.token).id).toBe(held.id)
   })
 })

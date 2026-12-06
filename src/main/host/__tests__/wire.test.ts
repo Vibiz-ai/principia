@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { daemonSessionsPath, daemonSocketPath } from '../../../daemon/protocol'
 import type { Session } from '../../../shared/types'
-import { peerCredPath, startSessionDaemon } from '../wire'
+import { peerCredPath, settlePending, startSessionDaemon } from '../wire'
 import { InAppHost, hostOf } from '../processHost'
 import type { PtyLike } from '../../sessions'
 
@@ -72,12 +72,29 @@ describe('session daemon wiring (CLI-FIRST.md §13.3)', () => {
 
     const lost: string[][] = []
     sd.host.onLost((ids) => lost.push(ids))
+    const ended: string[][] = []
+    sd.onPendingEnded((ids) => ended.push(ids))
     sd.followPending({ getSession: () => null, sessions: { reattach: (s) => s, finishAway: (s) => s }, chats: null, reopenChannel: () => null, grantOf: () => null, interrupted: () => undefined })
     await new Promise((r) => setTimeout(r, 1300))
     expect(lost).toEqual([])
+    expect(ended).toEqual([])
     kid.kill('SIGKILL')
     for (let i = 0; i < 100 && !lost.length; i++) await new Promise((r) => setTimeout(r, 50))
     expect(lost).toEqual([['s_live', 's_gone']])
+    // the pending session ended without being taken back: it leaves pending, and its token dies (commands/wire.ts)
+    expect(ended).toEqual([['s_live']])
+    expect(sd.pending.size).toBe(0)
     await sd.host.stop({ keep: true })
   }, 20_000)
+
+  it('settlePending: every id leaves pending; only those not taken back are reported ended (their tokens die)', () => {
+    const pending = new Set(['s_back', 's_done', 's_gone'])
+    // the daemon answered for s_back (reattached), s_done (finished while away) and s_other (never pending)
+    expect(settlePending(pending, ['s_back', 's_done', 's_other'], ['s_back'])).toEqual(['s_done'])
+    expect([...pending]).toEqual(['s_gone'])
+    // the same ids again (a second report): nothing new ends
+    expect(settlePending(pending, ['s_back', 's_done'], [])).toEqual([])
+    expect(settlePending(pending, ['s_gone'], [])).toEqual(['s_gone'])
+    expect(pending.size).toBe(0)
+  })
 })

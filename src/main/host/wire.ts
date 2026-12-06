@@ -23,6 +23,11 @@ export interface SessionDaemonWiring {
   keep: Set<Id>
   /** sessions of a daemon that lives but did not answer at start: kept as they are until it does (or is gone) */
   pending: Set<Id>
+  /**
+   * A pending session that ends without being taken back (its daemon is gone, no longer holds it, or it ended while
+   * the app was away): it leaves `pending`, and its token dies (commands/wire.ts). One taken back stays alive.
+   */
+  onPendingEnded(fn: (ids: Id[]) => void): void
   /** takes the pending sessions back once their daemon answers (call after the boot reattach) */
   followPending(d: Omit<ReattachDeps, 'attach' | 'discard' | 'unhold'> & { onTaken?(r: ReattachResult): void }): void
   /** a quit leaves the held sessions running (Settings › "Keep agents running when Principia quits") */
@@ -36,6 +41,17 @@ export interface SessionDaemonWiring {
 export function peerCredPath(mainDir: string, resourcesPath: string | undefined, appPath: string): string | null {
   const c = [path.join(resourcesPath ?? '', 'native', 'peercred.node'), path.join(mainDir, '..', '..', 'native', 'peercred', 'build', 'Release', 'peercred.node'), path.join(appPath, 'native', 'peercred', 'build', 'Release', 'peercred.node')]
   return c.find((p) => fs.existsSync(p)) ?? null
+}
+
+/**
+ * A pending daemon answered (or is gone) for `ids`: every one of them leaves `pending`. Returns those that ended without
+ * being taken back (not in `reattached`): finished while the app was away, no longer held, or lost with the daemon.
+ */
+export function settlePending(pending: Set<Id>, ids: readonly Id[], reattached: readonly Id[]): Id[] {
+  const back = new Set(reattached)
+  const ended: Id[] = []
+  for (const id of ids) if (pending.delete(id) && !back.has(id)) ended.push(id)
+  return ended
 }
 
 export async function startSessionDaemon(o: {
@@ -87,6 +103,20 @@ export async function startSessionDaemon(o: {
   const pending = new Set([...host.pendingSessions()].filter((id) => !keep.has(id) && o.rowOf(id)?.status === 'running'))
   for (const id of pending) keep.add(id)
   if (pending.size) o.log.warn('session daemon did not answer: its sessions wait for it', { sessions: pending.size })
+  const endedCbs: ((ids: Id[]) => void)[] = []
+  const pendingEnded = (ids: readonly Id[]): void => {
+    const gone = settlePending(pending, ids, [])
+    if (!gone.length) return
+    for (const cb of endedCbs) {
+      try {
+        cb(gone)
+      } catch {
+        /* never block the others */
+      }
+    }
+  }
+  // a pending daemon found gone: its sessions come back as copies (index.ts onLost); the kept ones are over
+  host.onLost((ids) => pendingEnded(ids))
   const reattachDeps = (d: Omit<ReattachDeps, 'attach' | 'discard' | 'unhold'>): ReattachDeps => ({
     ...d,
     attach: (c, p, from) => host.attach(c, p, from),
@@ -99,6 +129,7 @@ export async function startSessionDaemon(o: {
     keep,
     keepOnQuit: () => o.settings().keepAgentsRunning !== false,
     pending,
+    onPendingEnded: (fn) => void endedCbs.push(fn),
     reattach: (d) => reattachSessions(held, reattachDeps(d)),
     followPending: (d) =>
       host.watchPending(async (h, ids) => {
@@ -113,7 +144,7 @@ export async function startSessionDaemon(o: {
             r.interrupted.push(id)
           }
         }
-        for (const id of ids) pending.delete(id)
+        pendingEnded(settlePending(pending, ids, r.reattached))
         d.onTaken?.(r)
       }),
     status: async () => {
