@@ -75,6 +75,7 @@ export async function startSessionDaemon(o: {
     launch: async () => {
       const pid = await launchDaemon({ execPath: o.execPath, script, userData: o.userData, version: o.version, env: process.env, peerCred: o.peerCred })
       o.log.info('session daemon started', { pid })
+      return pid
     },
     useForNew: () => o.settings().sessionHost !== 'in-app',
     inApp: o.inApp,

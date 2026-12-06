@@ -16,6 +16,7 @@ import {
   EXITED_KEEP_MS,
   HOLD_KEEP_MS,
   IDLE_EXIT_MS,
+  UNUSED_EXIT_MS,
   LineReader,
   RING_CAP,
   SIDE_RING_CAP,
@@ -75,6 +76,8 @@ export interface DaemonServerOptions {
   log?: DaemonLog
   now?(): number
   idleMs?: number
+  /** exit after this when no app has attached yet and nothing is held (tests) */
+  unusedMs?: number
   ringCap?: number
   sideCap?: number
   exitedKeepMs?: number
@@ -259,6 +262,9 @@ export class DaemonServer {
     for (const p of this.procs.values()) if (!p.exited) n++
     return n
   }
+  /** an app has attached since start (a daemon whose every app was refused exits sooner: UNUSED_EXIT_MS) */
+  private servedApp = false
+
   private appClients(): number {
     let n = 0
     for (const c of this.clients) if (c.role === 'app') n++
@@ -324,7 +330,8 @@ export class DaemonServer {
     // holds of an app that never came back
     for (const [id, h] of this.holds) if (now - Date.parse(h.heldAt) > (this.o.holdKeepMs ?? HOLD_KEEP_MS)) this.holds.delete(id)
     this.updateIdle()
-    if (this.idleSince !== null && now - this.idleSince >= (this.o.idleMs ?? IDLE_EXIT_MS)) void this.close({ kill: false, why: 'idle' })
+    const limit = this.servedApp ? (this.o.idleMs ?? IDLE_EXIT_MS) : (this.o.unusedMs ?? UNUSED_EXIT_MS)
+    if (this.idleSince !== null && now - this.idleSince >= limit) void this.close({ kill: false, why: this.servedApp ? 'idle' : 'no app attached' })
   }
 
   // ---------- connections ----------
@@ -380,6 +387,7 @@ export class DaemonServer {
         return
       }
       c.role = m.role === 'app' ? 'app' : 'probe'
+      if (c.role === 'app') this.servedApp = true
       const hello: DaemonHello = {
         t: 'hello',
         proto: DAEMON_PROTO,

@@ -37,13 +37,19 @@ import { DaemonClient, DaemonConnectError } from './daemonClient'
 import { RemoteChild, RemotePty } from './remote'
 import type { ChildOpts, ProcessHost, ProcTag, PtyOpts } from './processHost'
 
+/** after the daemon refuses this app, how long new sessions run in the app before it asks again */
+export const REFUSED_RETRY_MS = 5 * 60_000
+
 export interface DaemonHostOptions {
   userData: string
   /** this app's version and the build of the daemon script it would start (`<version>+<build>` is a daemon's name) */
   appVersion: string
   build(): string | null
   /** starts a daemon process for this data folder (launch.ts); resolves once it is spawned */
-  launch(): Promise<void>
+  /** starts a daemon; its pid when known (stopped again if it then refuses this app: it holds nothing yet) */
+  launch(): Promise<number | void>
+  /** signals a process (tests pass a fake) */
+  kill?: (pid: number, sig: NodeJS.Signals) => void
   /** new sessions go to the daemon (Settings › sessionHost); false = in-app, but what a daemon holds is still taken back */
   useForNew(): boolean
   /** the fallback when no daemon answers */
@@ -135,6 +141,8 @@ export class DaemonHost implements ProcessHost {
   private foreign = false
   /** why the last connect failed: nothing there, or something there that did not answer / refused */
   private lastKind: DaemonConnectError['kind'] | null = null
+  /** when the daemon last refused this app (ensure() does not ask again for REFUSED_RETRY_MS) */
+  private refusedAt: number | null = null
   /** daemons that live but did not answer at start: their sessions wait for them (watchPending) */
   private pending: PendingDaemon[] = []
   /** wire.ts gave up waiting for start: what start finds later is taken up by watchPending, not returned */
@@ -383,6 +391,7 @@ export class DaemonHost implements ProcessHost {
       return c
     } catch (e) {
       this.lastKind = e instanceof DaemonConnectError ? e.kind : null
+      if (this.lastKind === 'refused') this.refusedAt = Date.now()
       if (e instanceof DaemonConnectError && e.kind !== 'absent') {
         this.lastError = e.message
         this.o.log?.warn('daemon: could not use the daemon at', { socket: p, kind: e.kind, e: e.message })
@@ -530,6 +539,7 @@ export class DaemonHost implements ProcessHost {
   private setPrimary(c: DaemonClient): void {
     this.primary = c
     this.lastError = null
+    this.refusedAt = null
     this.adopt(c, true)
   }
 
@@ -538,16 +548,22 @@ export class DaemonHost implements ProcessHost {
     if (this.client) return Promise.resolve(this.client)
     if (this.stopped) return Promise.resolve(null)
     if (this.ensuring) return this.ensuring
+    // refused this app a moment ago: sessions run in the app meanwhile; ask again only after REFUSED_RETRY_MS
+    if (this.refusedAt !== null && Date.now() - this.refusedAt < REFUSED_RETRY_MS) return Promise.resolve(null)
     this.ensuring = (async () => {
       try {
         let c = await this.tryConnect(this.socketPath, 1000)
         // the socket path reaches another data folder's daemon: start nothing (it would refuse anyway)
         if (!c && this.foreign) return null
         // a daemon is there but did not answer (slow) or refused this app: never start a second one over it
-        if (!c && (this.lastKind === 'timeout' || this.lastKind === 'refused')) return null
+        if (!c && (this.lastKind === 'timeout' || this.lastKind === 'refused')) {
+          if (this.lastKind === 'refused') this.refusedAt = Date.now()
+          return null
+        }
         if (!c) {
+          let launched: number | void
           try {
-            await this.o.launch()
+            launched = await this.o.launch()
           } catch (e) {
             this.lastError = `could not start the session daemon: ${String(e)}`
             this.o.log?.warn('daemon: launch failed', { e: String(e) })
@@ -558,6 +574,20 @@ export class DaemonHost implements ProcessHost {
             await new Promise((r) => setTimeout(r, 100))
             c = await this.tryConnect(this.socketPath, 1000)
             if (this.foreign) return null
+            // it is up and refused this app (launched from a detached, launchd-adopted process): stop asking
+            if (!c && this.lastKind === 'refused') {
+              this.refusedAt = Date.now()
+              // the daemon this app just started holds nothing and will never serve it: do not leave it running
+              if (typeof launched === 'number' && launched > 0) {
+                try {
+                  ;(this.o.kill ?? ((pid, sig) => process.kill(pid, sig)))(launched, 'SIGTERM')
+                } catch {
+                  /* gone */
+                }
+                this.o.log?.warn('daemon: it refused this app; sessions run in the app', { pid: launched })
+              }
+              return null
+            }
           }
         }
         if (!c) {

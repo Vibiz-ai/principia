@@ -267,6 +267,34 @@ describe('session daemon', () => {
     expect(fs.existsSync(socketPath)).toBe(false)
   })
 
+  it('a daemon no app ever attached to (every app refused) exits after the unused time, not the idle time', async () => {
+    let now = 1_000_000
+    const { socketPath, exits, server } = await makeServer({ now: () => now, idleMs: 600_000, unusedMs: 60_000, peer: async () => 'it runs detached, from a process launchd adopted' })
+    await expect(connect(socketPath)).rejects.toThrow()
+    server.onTick()
+    now += 59_000
+    server.onTick()
+    expect(exits).toEqual([])
+    now += 2000
+    server.onTick()
+    await until(() => exits.length === 1)
+  })
+
+  it('once an app has attached, only the idle time applies', async () => {
+    let now = 1_000_000
+    const { socketPath, exits, server } = await makeServer({ now: () => now, idleMs: 600_000, unusedMs: 60_000 })
+    const a = await connect(socketPath)
+    a.close()
+    await new Promise((r) => setTimeout(r, 40))
+    server.onTick()
+    now += 120_000
+    server.onTick()
+    expect(exits).toEqual([])
+    now += 600_000
+    server.onTick()
+    await until(() => exits.length === 1)
+  })
+
   it('QA: never idles out while it keeps an exit or a hold for the app that is away (output, exit code, an asleep chat)', async () => {
     let now = 1_000_000
     const { socketPath, exits, server } = await makeServer({ now: () => now, idleMs: 600_000 })

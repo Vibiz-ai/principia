@@ -42,6 +42,8 @@ export const SIDE_RING_CAP = 256 * 1024
  * the app has not released, no hold.
  */
 export const IDLE_EXIT_MS = 10 * 60_000
+/** a daemon no app ever attached to (each one that came was refused) exits after this, holding nothing */
+export const UNUSED_EXIT_MS = 60_000
 /** An exited process is kept (exit code, last output) until the app releases it, at most this long. */
 export const EXITED_KEEP_MS = 24 * 3600_000
 /** A hold (a chat asleep while the app is away) is kept at most this long. */
