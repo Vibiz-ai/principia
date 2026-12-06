@@ -110,6 +110,15 @@ function lastClear(data: string): number {
   return at
 }
 
+/**
+ * CLI-FIRST.md §13.3: a session taken back from the session daemon. `prior`: its root before the restart; `screen`: its
+ * scrollback as reattached (log tail plus what the daemon kept), so a prompt still on screen can be answered (A9).
+ */
+export interface ResumeFrom {
+  prior: PriorRoot | null
+  screen?: string
+}
+
 /** CLI-FIRST.md §13.3: what a reattached session's root starts as. */
 export type ResumeTarget = 'fresh' | 'waiting' | 'working'
 
@@ -150,9 +159,16 @@ export class SessionLive {
     private d: SessionLiveDeps,
     readonly session: Pick<Session, 'id' | 'adapter' | 'repoId' | 'cwd' | 'title'>,
     private channel: LiveChannel | null,
-    o: { resume?: { prior: PriorRoot | null } } = {}
+    o: { resume?: ResumeFrom } = {}
   ) {
-    this.resuming = o.resume ?? null
+    this.resuming = o.resume ? { prior: o.resume.prior } : null
+    // CLI-FIRST.md §13.3: a TUI blocked at a prompt draws nothing new after a reattach; its screen is what the log and
+    // the daemon's `missed` end with. Seeded as onPtyData would have it (no quiet timer: no new screen ask opens).
+    if (o.resume?.screen) {
+      const t = o.resume.screen.slice(-RAW_TAIL)
+      const at = lastClear(t)
+      this.raw = at >= 0 ? t.slice(at) : t
+    }
     const now = d.now ?? (() => new Date())
     const ts = now().toISOString()
     const rootId = newId('agent')
@@ -639,7 +655,7 @@ export class SessionLiveHub {
   constructor(private d: SessionLiveDeps) {}
 
   /** `resume`: CLI-FIRST.md §13.3, taken back from the session daemon (then call resumeAfterRestart). */
-  open(session: Pick<Session, 'id' | 'adapter' | 'repoId' | 'cwd' | 'title'>, channel: LiveChannel | null, o: { resume?: { prior: PriorRoot | null } } = {}): SessionLive | null {
+  open(session: Pick<Session, 'id' | 'adapter' | 'repoId' | 'cwd' | 'title'>, channel: LiveChannel | null, o: { resume?: ResumeFrom } = {}): SessionLive | null {
     if (session.adapter === 'shell') {
       channel?.close()
       return null

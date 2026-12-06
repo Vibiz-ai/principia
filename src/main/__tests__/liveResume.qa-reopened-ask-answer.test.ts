@@ -9,6 +9,9 @@
  * Reproduced on an isolated instance (fake claude TUI that draws a real "Do you want to proceed? / ❯ 1. Yes" dialog):
  * before a quit, asks.answer allow -> answered/hive and the key reaches the TUI; after quit + relaunch,
  * asks.answer allow -> HiveError(conflict) "The prompt changed; open the terminal", no key, root "working".
+ *
+ * Fixed: SessionManager.reattach hands its scrollback (log tail plus `missed`) to live.start as `screen`, and the
+ * reattached SessionLive starts its screen from it (cut at the last clear, as onPtyData does; no new screen ask).
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -94,7 +97,7 @@ function manager(ptys: HeldPty[], lives: Map<string, SessionLive>): SessionManag
     live: {
       open: () => null,
       start: (s: Session, _ch, o) => {
-        const resume = o?.reattached ? { prior: live.takeRestarted(s.id) } : undefined
+        const resume = o?.reattached ? { prior: live.takeRestarted(s.id), screen: o.screen } : undefined
         const sl = new SessionLive(
           { store: live, emit: () => undefined, writePty: (id, data) => box.mgr?.write(id, data), isVisible: () => false },
           s,
@@ -114,8 +117,8 @@ function manager(ptys: HeldPty[], lives: Map<string, SessionLive>): SessionManag
 }
 
 d('QA: a reattached terminal at a permission prompt can be answered from its reopened card', () => {
-  it.fails('Allow once on the reopened ask types the answer into the terminal, as it did before the quit', async () => {
-    // first app run: a terminal-mode claude session shows its permission dialog; its hooks say so
+  /** First app run: a terminal-mode claude session at its permission dialog, kept by the daemon over a quit. */
+  async function atDialogThenQuit(): Promise<Session> {
     const ptys1: HeldPty[] = []
     const lives1 = new Map<string, SessionLive>()
     const m1 = manager(ptys1, lives1)
@@ -128,9 +131,13 @@ d('QA: a reattached terminal at a permission prompt can be answered from its reo
     sl1.applier.flush()
     expect(live.listOpenAsks({ rootId: sl1.root.id })).toHaveLength(1)
     await m1.shutdown() // kept by the daemon
-
-    // relaunch: boot recovery, then the daemon hands the same pty back
     live.bootRecover(new Set([s.id]))
+    return s
+  }
+
+  it('Allow once on the reopened ask types the answer into the terminal, as it did before the quit', async () => {
+    const s = await atDialogThenQuit()
+    // relaunch: the daemon hands the same pty back
     const ptys2: HeldPty[] = []
     const lives2 = new Map<string, SessionLive>()
     const m2 = manager(ptys2, lives2)
@@ -142,8 +149,52 @@ d('QA: a reattached terminal at a permission prompt can be answered from its reo
     const [ask] = live.listOpenAsks({ rootId: sl2.root.id })
     expect(ask).toMatchObject({ kind: 'permission', channel: 'pty' })
     // today: HiveError(conflict) "The prompt changed; open the terminal", nothing typed, the ask closed
+    // the phone's screen view of the reattached terminal shows the dialog too
+    expect(sl2.screen()).toContain('Do you want to proceed?')
     const answered = sl2.answer(ask!, { askId: ask!.id, optionId: 'allow' })
     expect(answered.answeredVia).toBe('hive')
     expect(pty.written).toEqual(['1'])
+    expect(live.listOpenAsks({ rootId: sl2.root.id })).toHaveLength(0)
+  })
+
+  it('the seeded screen opens no second ask while the reattached TUI stays quiet', async () => {
+    const s = await atDialogThenQuit()
+    const ptys2: HeldPty[] = []
+    const lives2 = new Map<string, SessionLive>()
+    const m2 = manager(ptys2, lives2)
+    m2.reattach(store.getSession(s.id)!, new HeldPty(4242), { missed: '' })
+    const sl2 = lives2.get(s.id)!
+    await sleep(60)
+    sl2.applier.flush()
+    expect(live.listOpenAsks({ rootId: sl2.root.id })).toHaveLength(1)
+    expect(live.getAgent(sl2.root.id)).toMatchObject({ status: 'needs_you', needs: 'permission' })
+  })
+
+  it('the dialog answered in the terminal while the app was away: the A9 guard still refuses to type blind', async () => {
+    const s = await atDialogThenQuit()
+    const ptys2: HeldPty[] = []
+    const lives2 = new Map<string, SessionLive>()
+    const m2 = manager(ptys2, lives2)
+    const pty = new HeldPty(4242)
+    // what the daemon kept since the app's last mark: the dialog was answered and the screen cleared and redrawn
+    m2.reattach(store.getSession(s.id)!, pty, { missed: '\x1b[2J\x1b[H⏺ Removed build/\r\n' })
+    const sl2 = lives2.get(s.id)!
+    expect(sl2.screen()).not.toContain('Do you want to proceed?')
+    const asks = live.listOpenAsks({ rootId: sl2.root.id })
+    expect(asks).toHaveLength(1)
+    for (const a of asks) expect(() => sl2.answer(a, { askId: a.id, optionId: 'allow' })).toThrow('The prompt changed; open the terminal')
+    expect(pty.written).toEqual([])
+  })
+
+  it('a reattached screen keeps only its last 16 KB, as live output does', async () => {
+    const s = await atDialogThenQuit()
+    const ptys2: HeldPty[] = []
+    const lives2 = new Map<string, SessionLive>()
+    const m2 = manager(ptys2, lives2)
+    m2.reattach(store.getSession(s.id)!, new HeldPty(4242), { missed: 'x'.repeat(40_000) })
+    const sl2 = lives2.get(s.id)!
+    const scr = sl2.screen() ?? ''
+    expect(scr).not.toContain('Do you want to proceed?')
+    expect(scr.length).toBeGreaterThan(0)
   })
 })

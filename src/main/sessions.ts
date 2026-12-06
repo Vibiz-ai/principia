@@ -137,9 +137,10 @@ export interface SessionLiveHooks {
   open(sessionId: Id, adapter: AgentProfile['adapter']): LiveChannel | null
   /**
    * After the session row exists: creates the root agent and starts consuming the channel. `reattached`: CLI-FIRST.md
-   * §13.3, taken back from the session daemon (its root starts where it was, not as a new start).
+   * §13.3, taken back from the session daemon (its root starts where it was, not as a new start); `screen` is then its
+   * scrollback as taken back (a TUI blocked at a prompt draws nothing new, so its live screen starts from this).
    */
-  start(session: Session, channel: LiveChannel | null, o?: { reattached?: boolean }): void
+  start(session: Session, channel: LiveChannel | null, o?: { reattached?: boolean; screen?: string }): void
   /** Redacted PTY output (quiet-tail detector). */
   data(sessionId: Id, data: string): void
   /** Input from the pane; typed=false: xterm generated it (replies, focus reports), not the user (A4b). */
@@ -635,7 +636,7 @@ export class SessionManager {
       /* keep the row as it was */
     }
     try {
-      this.d.live?.start(row, o.channel ?? null, { reattached: true })
+      this.d.live?.start(row, o.channel ?? null, { reattached: true, screen: live.tail.toString() })
     } catch {
       o.channel?.close()
     }

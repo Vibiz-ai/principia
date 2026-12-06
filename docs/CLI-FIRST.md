@@ -1353,7 +1353,10 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
     the old root's open `pty` permission asks with its prior (`PriorRoot.asks`; the old rows are canceled with their
     root) and `SessionLive.reopenPtyAsks` asks them again on the new root (same tool, input and title; one "needs you"
     notice), where the hooks that follow (PostToolUse, Stop, typing in the pane) close them as before (QA: such a
-    terminal read "Working… / Thinking" with no ask after a restart). Needs you on a chat's canceled ask, or on a prior
+    terminal read "Working… / Thinking" with no ask after a restart). Its card and the phone answer it as before: the
+    reattached `SessionLive` starts its screen (the A9 guard's and the phone's view) from the scrollback it was taken
+    back with (log tail plus `missed`, cut at the last full clear, last 16 KB; no quiet timer, so no second ask), since
+    a blocked TUI draws nothing new (QA: Allow failed with "The prompt changed" and the root read working). Needs you on a chat's canceled ask, or on a prior
     with no kept ask, reads working until the chat reopens it. A chat's own turn, replayed from the daemon's rings, has the last word (idle or asleep,
     working, Needs you), and the requests it reopened while being taken back, before its root existed, become its
     Needs-you asks (`ChatHub.liveReady`). The live bridge keeps where it read each session's `events.jsonl`
