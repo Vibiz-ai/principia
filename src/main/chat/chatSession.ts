@@ -201,6 +201,10 @@ export class ChatSession implements PtyLike {
       /* the daemon keeps it next time */
     }
   }
+  /** CLI-FIRST.md §13.3: the session logged what its terminal printed (the chat's stream is not in that log) */
+  logged(bytes: number): void {
+    if (this.mode === 'terminal') this.term?.logged?.(bytes)
+  }
   /** 'daemon' when its processes run in the session daemon (they outlive the app) */
   get processHost(): HostKind {
     return this.host

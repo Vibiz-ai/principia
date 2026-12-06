@@ -39,6 +39,8 @@ abstract class RemoteProc {
   private buffered: DaemonEvent[] = []
   private markedAt = 0
   private markTimer: NodeJS.Timeout | null = null
+  /** what the session's log on disk has: `out` up to `at`, the log `bytes` long (logged) */
+  private logged_: { at: number; bytes: number } | null = null
 
   constructor(
     public client: DaemonClient,
@@ -170,13 +172,24 @@ abstract class RemoteProc {
     }, MARK_EVERY_MS)
     this.markTimer.unref?.()
   }
+  /**
+   * The session wrote everything this process printed so far to its log, which is now `bytes` long: the next mark
+   * is that position with that length (a reattach after an unclean exit cuts the log back to it, nothing twice).
+   */
+  logged(bytes: number): void {
+    if (this.exited || !Number.isSafeInteger(bytes) || bytes < 0) return
+    this.logged_ = { at: this.outEnd, bytes }
+    this.scheduleMark()
+  }
   /** Tells the daemon what the app has (written to the session's log). */
   flushMark(): void {
     if (this.markTimer) clearTimeout(this.markTimer)
     this.markTimer = null
-    if (this.outEnd === this.markedAt || this.exited) return
-    this.markedAt = this.outEnd
-    this.client.cast('mark', { procId: this.procId, at: this.outEnd })
+    const l = this.logged_
+    const at = l ? l.at : this.outEnd
+    if (at <= this.markedAt || this.exited) return
+    this.markedAt = at
+    this.client.cast('mark', { procId: this.procId, at, ...(l ? { log: l.bytes } : {}) })
   }
 
   private finish(code: number | null, signal: number | null): void {

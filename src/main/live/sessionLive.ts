@@ -13,7 +13,8 @@ import type { AgentNode, Ask, AskAnswer, AskOption } from '../../shared/live'
 import type { LiveChannel } from '../../shared/engine'
 import { HiveError } from '../../shared/errors'
 import { newId } from '../../shared/ids'
-import type { LiveStore } from '../db/liveStore'
+import type { LiveStore, PriorRoot } from '../db/liveStore'
+import type { ChatTurn } from '../../shared/chat'
 import { classifyLimitText, classifyStopFailure, createAgentTracker, detectPtyPrompt, normalizeHook, ptyReplyKeys, stripAnsi, type LimitHit, type StallMonitor } from '../engine'
 import { LiveApplier, type AgentTracker, type HookEvent, type LiveEmit } from './apply'
 import { renderScreen } from './screen'
@@ -109,6 +110,25 @@ function lastClear(data: string): number {
   return at
 }
 
+/** CLI-FIRST.md §13.3: what a reattached session's root starts as. */
+export type ResumeTarget = 'fresh' | 'waiting' | 'working'
+
+/** The root before the restart, as a target: a turn that ended waits; Needs you on a canceled ask is still at work. */
+export function priorTarget(p: PriorRoot | null): ResumeTarget | null {
+  if (!p) return null
+  if (p.status === 'idle') return 'fresh'
+  if (p.status === 'needs_you') return p.needs === 'idle' ? 'waiting' : 'working'
+  if (p.status === 'working') return 'working'
+  return null
+}
+
+/** A chat's own turn (the truth: it replayed the CLI's output from the daemon), as a target; null = not a chat turn. */
+export function chatTarget(turn: ChatTurn | null, p: PriorRoot | null): ResumeTarget | null {
+  if (turn === 'working' || turn === 'needs') return 'working'
+  if (turn === 'idle' || turn === 'sleeping') return priorTarget(p) === 'fresh' ? 'fresh' : 'waiting'
+  return null
+}
+
 /** One interactive session's live wiring. */
 export class SessionLive {
   readonly root: AgentNode
@@ -118,12 +138,18 @@ export class SessionLive {
   private quietTimer: unknown = null
   private turnStartedAt: number | null = null
   private ended = false
+  /** CLI-FIRST.md §13.3: taken back from the session daemon; its hook lines wait for resumeAfterRestart */
+  private resuming: { prior: PriorRoot | null } | null
+  /** while a reattached root is set to where it was: `seen` as it was, no "finished" notice */
+  private quietSeen: boolean | null = null
 
   constructor(
     private d: SessionLiveDeps,
     readonly session: Pick<Session, 'id' | 'adapter' | 'repoId' | 'cwd' | 'title'>,
-    private channel: LiveChannel | null
+    private channel: LiveChannel | null,
+    o: { resume?: { prior: PriorRoot | null } } = {}
   ) {
+    this.resuming = o.resume ?? null
     const now = d.now ?? (() => new Date())
     const ts = now().toISOString()
     const rootId = newId('agent')
@@ -184,7 +210,7 @@ export class SessionLive {
     })
     this.applier.apply(this.tracker.begin())
     this.applier.touched(this.root.id)
-    channel?.onLine((line) => this.onLine(line))
+    if (!this.resuming) channel?.onLine((line) => this.onLine(line))
     // CONTRACT §13: only a root that is working can stall; idle / needs-you sessions wait on the user
     d.stall?.track(session.id, {
       waiting: () => d.store.getAgent(this.root.id)?.status !== 'working',
@@ -195,6 +221,36 @@ export class SessionLive {
         d.onStalled?.(r, since)
       }
     })
+  }
+
+  /**
+   * CLI-FIRST.md §13.3: a session taken back from the session daemon. A held CLI fires no new SessionStart, so its new
+   * root starts where it was: the chat's own turn when it is a chat (`chatTurn`), else the root before the restart.
+   * Quietly (no "finished" notice; seen as it was). Then what its hooks wrote while the app was away is read, and a
+   * chat's turn has the last word. Call once, after `chat` is set.
+   */
+  resumeAfterRestart(chatTurn: ChatTurn | null = null): void {
+    const r = this.resuming
+    if (!r || this.ended) return
+    this.resuming = null
+    const chat = chatTarget(chatTurn, r.prior)
+    this.settleTo(chat ?? priorTarget(r.prior), r.prior)
+    this.channel?.onLine((line) => this.onLine(line))
+    if (chat) this.settleTo(chat, r.prior)
+  }
+
+  private settleTo(t: ResumeTarget | null, prior: PriorRoot | null): void {
+    const r = t ? this.d.store.getAgent(this.root.id) : null
+    if (!t || !r || this.ended || this.d.store.listOpenAsks({ rootId: this.root.id }).length) return
+    this.quietSeen = prior?.seen ?? true
+    try {
+      if (t === 'fresh' && r.status === 'starting') this.feed({ kind: 'session_start', model: prior?.model ?? null })
+      else if (t === 'waiting' && !(r.status === 'needs_you' && r.needs === 'idle')) this.feed({ kind: 'stop', background: 0, report: prior?.report ?? null })
+      else if (t === 'working' && r.status !== 'working') this.feed({ kind: 'prompt', background: false })
+      this.applier.flush()
+    } finally {
+      this.quietSeen = null
+    }
   }
 
   /** Banner of the last cleared limit episode: a later screen redraw of that old line never re-flags the session. */
@@ -342,10 +398,11 @@ export class SessionLive {
     }
     if (enteringIdle) {
       const visible = this.d.isVisible(this.session.id)
-      out.seen = visible
+      const quiet = this.quietSeen
+      out.seen = visible || (quiet ?? false)
       const turnMs = this.turnStartedAt !== null ? this.nowMs() - this.turnStartedAt : 0
       this.turnStartedAt = null
-      if (!visible) queueMicrotask(() => this.d.onIdle?.({ ...cur, ...out } as AgentNode, turnMs))
+      if (!visible && quiet === null) queueMicrotask(() => this.d.onIdle?.({ ...cur, ...out } as AgentNode, turnMs))
       queueMicrotask(() => this.d.onNeedsChanged?.())
     } else if (leavingIdle) {
       out.seen = false
@@ -557,12 +614,13 @@ export class SessionLiveHub {
   private byId = new Map<Id, SessionLive>()
   constructor(private d: SessionLiveDeps) {}
 
-  open(session: Pick<Session, 'id' | 'adapter' | 'repoId' | 'cwd' | 'title'>, channel: LiveChannel | null): SessionLive | null {
+  /** `resume`: CLI-FIRST.md §13.3, taken back from the session daemon (then call resumeAfterRestart). */
+  open(session: Pick<Session, 'id' | 'adapter' | 'repoId' | 'cwd' | 'title'>, channel: LiveChannel | null, o: { resume?: { prior: PriorRoot | null } } = {}): SessionLive | null {
     if (session.adapter === 'shell') {
       channel?.close()
       return null
     }
-    const s = new SessionLive(this.d, session, channel)
+    const s = new SessionLive(this.d, session, channel, o)
     this.byId.set(session.id, s)
     return s
   }

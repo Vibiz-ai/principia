@@ -12,6 +12,13 @@ export interface TailerOptions {
   backlog?: number
   /** CLI-FIRST.md §13.3: start at the current end (a reattached session's lines from before are not read again) */
   fromEnd?: boolean
+  /**
+   * CLI-FIRST.md §13.3: start at this byte offset (the end of the last whole line an earlier app read; what its hooks
+   * wrote while the app was away is read now). Ignored when it is not a line start of the file (then fromEnd).
+   */
+  fromOffset?: number | null
+  /** After lines were read: the byte offset just past the last whole line read (where a later tail goes on from). */
+  onRead?(lineEnd: number): void
   onLine(line: unknown): void
   onBadLine?(text: string): void
 }
@@ -33,7 +40,9 @@ export class JsonlTailer {
   ) {}
 
   start(): void {
-    if (this.opts.fromEnd && this.offset === 0) {
+    const from = this.opts.fromOffset
+    if (from != null && this.offset === 0 && Number.isSafeInteger(from) && from > 0 && lineStartAt(this.file, from)) this.offset = from
+    else if (this.opts.fromEnd && this.offset === 0) {
       try {
         this.offset = fs.statSync(this.file).size
       } catch {
@@ -93,9 +102,18 @@ export class JsonlTailer {
         }
         if (size === this.offset) return
         const buf = Buffer.alloc(size - this.offset)
-        const n = fs.readSync(fd, buf, 0, buf.length, this.offset)
+        const at = this.offset
+        const n = fs.readSync(fd, buf, 0, buf.length, at)
         this.offset += n
         this.consume(this.decoder.write(buf.subarray(0, n)))
+        const nl = buf.subarray(0, n).lastIndexOf(0x0a)
+        if (nl >= 0) {
+          try {
+            this.opts.onRead?.(at + nl + 1)
+          } catch {
+            /* never stops the tail */
+          }
+        }
       } finally {
         fs.closeSync(fd)
       }
@@ -143,5 +161,20 @@ export class JsonlTailer {
     this.watcher = null
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+  }
+}
+
+/** True when `at` is the start of a line of `file` (its byte before is a newline) and within the file. */
+function lineStartAt(file: string, at: number): boolean {
+  let fd: number | null = null
+  try {
+    fd = fs.openSync(file, 'r')
+    if (fs.fstatSync(fd).size < at) return false
+    const b = Buffer.alloc(1)
+    return fs.readSync(fd, b, 0, 1, at - 1) === 1 && b[0] === 0x0a
+  } catch {
+    return false
+  } finally {
+    if (fd !== null) fs.closeSync(fd)
   }
 }

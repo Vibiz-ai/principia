@@ -587,10 +587,18 @@ if (!app.requestSingleInstanceLock()) {
         : undefined,
       live: {
         open: (sid, adapter) => (adapter === 'shell' ? null : liveBridge.open({ sessionId: sid })),
-        start: (s, channel) => {
-          const sl = h.sessionLive.open(s, channel)
+        start: (s, channel, o) => {
+          // CLI-FIRST.md §13.3: a session taken back from the session daemon starts its root where it was
+          const resume = o?.reattached ? { prior: h.safe(() => h.live.takeRestarted(s.id), null) } : undefined
+          const sl = h.sessionLive.open(s, channel, resume ? { resume } : {})
+          const chat = h.chats?.get(s.id) ?? null
           // CHAT-UI.md §3.2: a chat owns its asks from the first moment (before any hook line arrives)
-          if (sl && h.chats?.get(s.id)) sl.chat = chatLink(h, h.chats, s.id)
+          if (sl && chat && h.chats) sl.chat = chatLink(h, h.chats, s.id)
+          if (sl && resume) {
+            sl.resumeAfterRestart(chat && chat.mode === 'chat' ? chat.turn : null)
+            h.safe(() => h.chats?.liveReady(s.id), undefined)
+            h.statusChanged()
+          }
         },
         data: (sid, data) => h.sessionLive.get(sid)?.onPtyData(data),
         input: (sid, data, typed) => h.sessionLive.get(sid)?.onUserInput(data, typed),

@@ -41,6 +41,8 @@ export interface PtyLike {
   readonly selfKill?: boolean
   /** CLI-FIRST.md §13.3: a daemon-held process knows its pid once the daemon answered (pid is 0 until then) */
   readonly whenSpawned?: Promise<number>
+  /** CLI-FIRST.md §13.3: everything it printed so far is in the session's log, which is now `bytes` long */
+  logged?(bytes: number): void
 }
 export type PtySpawn = (
   file: string,
@@ -133,8 +135,11 @@ export interface SessionDeps {
 export interface SessionLiveHooks {
   /** Before spawn: opens <userData>/live/<sessionId>. null = no live wiring for this adapter. */
   open(sessionId: Id, adapter: AgentProfile['adapter']): LiveChannel | null
-  /** After the session row exists: creates the root agent and starts consuming the channel. */
-  start(session: Session, channel: LiveChannel | null): void
+  /**
+   * After the session row exists: creates the root agent and starts consuming the channel. `reattached`: CLI-FIRST.md
+   * §13.3, taken back from the session daemon (its root starts where it was, not as a new start).
+   */
+  start(session: Session, channel: LiveChannel | null, o?: { reattached?: boolean }): void
   /** Redacted PTY output (quiet-tail detector). */
   data(sessionId: Id, data: string): void
   /** Input from the pane; typed=false: xterm generated it (replies, focus reports), not the user (A4b). */
@@ -583,10 +588,12 @@ export class SessionManager {
    * token, memory grant and live channel; its scrollback is the log on disk plus `missed` (what it printed since the
    * app's last mark in the daemon). `pty` is the daemon-held process (or the chat that wraps it).
    */
-  reattach(s: Session, pty: PtyLike, o: { missed?: string; channel?: LiveChannel | null; memoryGrantId?: Id | null } = {}): Session {
+  reattach(s: Session, pty: PtyLike, o: { missed?: string; logAt?: number | null; channel?: LiveChannel | null; memoryGrantId?: Id | null } = {}): Session {
     if (this.live.has(s.id)) throw new HiveError('conflict', 'That session is already running here')
     const id = s.id
     const logPath = this.d.store.sessionLogPath(id) ?? path.join(this.d.paths.sessionLogsDir, `${id}.log`)
+    // `missed` starts at the daemon's mark: what the log got past it (an unclean exit before the mark went out) goes
+    if (o.missed !== undefined) cutLogBack(logPath, o.logAt)
     const live: Live = {
       pty,
       tail: new TailBuffer(SESSION_TAIL_CHARS),
@@ -628,7 +635,7 @@ export class SessionManager {
       /* keep the row as it was */
     }
     try {
-      this.d.live?.start(row, o.channel ?? null)
+      this.d.live?.start(row, o.channel ?? null, { reattached: true })
     } catch {
       o.channel?.close()
     }
@@ -647,8 +654,9 @@ export class SessionManager {
    * CLI-FIRST.md §13.3: a session whose process ended while Principia was away: what it printed last goes to its log,
    * whatever it left behind is reaped (its token dies with it), its memory grant is released, and it reads as exited.
    */
-  finishAway(s: Session, exit: { code: number | null; signal: number | null }, o: { missed?: string; exitedPid?: number | null; exitedAt?: string | null; memoryGrantId?: Id | null } = {}): Session {
+  finishAway(s: Session, exit: { code: number | null; signal: number | null }, o: { missed?: string; logAt?: number | null; exitedPid?: number | null; exitedAt?: string | null; memoryGrantId?: Id | null } = {}): Session {
     const logPath = this.d.store.sessionLogPath(s.id)
+    if (o.missed !== undefined && logPath) cutLogBack(logPath, o.logAt)
     if (o.missed && logPath) {
       try {
         fs.appendFileSync(logPath, this.d.secrets.redact(o.missed), { mode: 0o600 })
@@ -700,6 +708,14 @@ export class SessionManager {
     live.pending = ''
     live.tail.append(data)
     this.writeLog(live, data)
+    if (live.pty.logged && live.log.fd !== null) {
+      // CLI-FIRST.md §13.3: the daemon's mark says how long the log was at it (a reattach after a crash cuts back)
+      try {
+        live.pty.logged(fs.fstatSync(live.log.fd).size)
+      } catch {
+        /* the next flush tells it */
+      }
+    }
     this.d.emitData(id, data)
     try {
       this.d.live?.data(id, data)
@@ -1138,5 +1154,21 @@ function removeDirIfEmpty(dir: string): void {
     if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir)
   } catch {
     /* missing or non-empty */
+  }
+}
+
+/**
+ * CLI-FIRST.md §13.3: a session log cut back to `logAt` bytes, its length when the daemon's mark was saved (null or
+ * shorter: as it is). After an unclean exit the log may hold output past the mark; what follows the mark is added again
+ * from the daemon's ring, so nothing is in the log twice.
+ */
+export function cutLogBack(logPath: string, logAt: number | null | undefined): boolean {
+  if (logAt == null || !Number.isSafeInteger(logAt) || logAt < 0) return false
+  try {
+    if (fs.statSync(logPath).size <= logAt) return false
+    fs.truncateSync(logPath, logAt)
+    return true
+  } catch {
+    return false
   }
 }

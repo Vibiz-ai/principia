@@ -56,8 +56,8 @@ export interface ReattachDeps {
   unhold(sessionId: Id): void
   getSession(id: Id): Session | null
   sessions: {
-    reattach(s: Session, pty: PtyLike, o: { missed?: string; channel?: LiveChannel | null; memoryGrantId?: Id | null }): Session
-    finishAway(s: Session, exit: { code: number | null; signal: number | null }, o: { missed?: string; exitedPid?: number | null; exitedAt?: string | null; memoryGrantId?: Id | null }): Session
+    reattach(s: Session, pty: PtyLike, o: { missed?: string; logAt?: number | null; channel?: LiveChannel | null; memoryGrantId?: Id | null }): Session
+    finishAway(s: Session, exit: { code: number | null; signal: number | null }, o: { missed?: string; logAt?: number | null; exitedPid?: number | null; exitedAt?: string | null; memoryGrantId?: Id | null }): Session
   }
   chats: { reattach(sessionId: Id, meta: ChatHoldMeta, proc: ChatAttach['proc']): PtyLike } | null
   /** the session's live dir, kept as it is (its hooks write there) */
@@ -139,7 +139,7 @@ async function takeBack(row: Session, h: HeldSession, d: ReattachDeps): Promise<
       await releaseEnded()
       if (role === 'term') {
         d.unhold(row.id)
-        d.sessions.finishAway(row, { code: gone.code, signal: gone.signal }, { missed: snap.out.data, memoryGrantId: grant, exitedPid: cur.pid, exitedAt: gone.at })
+        d.sessions.finishAway(row, { code: gone.code, signal: gone.signal }, { missed: snap.out.data, logAt: cur.markLog ?? null, memoryGrantId: grant, exitedPid: cur.pid, exitedAt: gone.at })
         return 'finished'
       }
       const chat = d.chats.reattach(row.id, meta, null)
@@ -150,7 +150,7 @@ async function takeBack(row: Session, h: HeldSession, d: ReattachDeps): Promise<
     const proc: ChatAttach['proc'] =
       role === 'term' ? { kind: 'term', pty: remote as RemotePty } : { kind: 'chat', child: remote as RemoteChild, out: snap.out.data, input: snap.in.data, truncated: snap.out.start > 0 || snap.in.start > 0 }
     const chat = d.chats.reattach(row.id, { ...meta, state: { ...meta.state, mode: role === 'term' ? 'terminal' : 'chat' } }, proc)
-    d.sessions.reattach(row, chat, { ...(role === 'term' ? { missed: snap.out.data } : {}), channel: d.reopenChannel(row), memoryGrantId: grant })
+    d.sessions.reattach(row, chat, { ...(role === 'term' ? { missed: snap.out.data, logAt: cur.markLog ?? null } : {}), channel: d.reopenChannel(row), memoryGrantId: grant })
     remote.prime(snap.out.start + snap.out.data.length, snap.err.start + snap.err.data.length, cur.pid)
     return 'reattached'
   }
@@ -164,11 +164,11 @@ async function takeBack(row: Session, h: HeldSession, d: ReattachDeps): Promise<
       await d.discard(h.client, { ...cur, exited: gone })
       await releaseEnded()
       if (h.hold) d.unhold(row.id)
-      d.sessions.finishAway(row, { code: gone.code, signal: gone.signal }, { missed: snap.out.data, exitedPid: cur.pid, exitedAt: gone.at, memoryGrantId: grant })
+      d.sessions.finishAway(row, { code: gone.code, signal: gone.signal }, { missed: snap.out.data, logAt: cur.markLog ?? null, exitedPid: cur.pid, exitedAt: gone.at, memoryGrantId: grant })
       return 'finished'
     }
     await releaseEnded()
-    d.sessions.reattach(row, remote as RemotePty, { missed: snap.out.data, channel: d.reopenChannel(row), memoryGrantId: grant })
+    d.sessions.reattach(row, remote as RemotePty, { missed: snap.out.data, logAt: cur.markLog ?? null, channel: d.reopenChannel(row), memoryGrantId: grant })
     remote.prime(snap.out.start + snap.out.data.length, snap.err.start + snap.err.data.length, cur.pid)
     return 'reattached'
   }
@@ -178,7 +178,7 @@ async function takeBack(row: Session, h: HeldSession, d: ReattachDeps): Promise<
     const { snap } = await d.attach(h.client, last, { out: last.mark })
     await releaseEnded()
     if (h.hold) d.unhold(row.id)
-    d.sessions.finishAway(row, { code: last.exited?.code ?? null, signal: last.exited?.signal ?? null }, { missed: snap.out.data, exitedPid: last.pid, exitedAt: last.exited?.at ?? null, memoryGrantId: grant })
+    d.sessions.finishAway(row, { code: last.exited?.code ?? null, signal: last.exited?.signal ?? null }, { missed: snap.out.data, logAt: last.markLog ?? null, exitedPid: last.pid, exitedAt: last.exited?.at ?? null, memoryGrantId: grant })
     return 'finished'
   }
   // a hold with nothing to take back (not a chat's): the session cannot come back as it was

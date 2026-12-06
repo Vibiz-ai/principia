@@ -186,6 +186,32 @@ d('SessionManager with the session daemon (CLI-FIRST.md §13.3)', () => {
     expect(reaped).toContain(s.id)
   })
 
+  it('QA: after a kill -9 of the app the reattached log has no line twice (the log is cut back to the mark)', async () => {
+    const mgr = new SessionManager(deps)
+    const s = mgr.create({ adapter: 'shell', cols: 80, rows: 24 })
+    const pty = HeldPty.all[0]!
+    const sizes: number[] = []
+    ;(pty as HeldPty & { logged(b: number): void }).logged = (b) => void sizes.push(b)
+    pty.answer(904)
+    await sleep(0)
+    pty.emit('tick 1\r\n')
+    await sleep(40)
+    // the session told its pty how long the log is once the line was in it (the daemon's mark carries that)
+    const atMark = sizes.at(-1)!
+    expect(atMark).toBe(fs.statSync(store.sessionLogPath(s.id)!).size)
+    pty.emit('tick 2\r\n')
+    await sleep(40)
+    // killed here: the daemon's mark is still after "tick 1"; what it printed since comes back from its ring
+    const next = new SessionManager(deps)
+    const again = new HeldPty()
+    again.pid = 904
+    next.reattach(store.getSession(s.id)!, again, { missed: 'tick 2\r\ntick 3\r\n', logAt: atMark })
+    const sb = next.attach(s.id).scrollback
+    expect(sb.split('tick 2').length - 1).toBe(1)
+    expect(sb).toContain('tick 3')
+    expect(fs.readFileSync(store.sessionLogPath(s.id)!, 'utf8').split('tick 2').length - 1).toBe(1)
+  })
+
   it('a session whose process ended while the app was away ends normally with its last output logged', () => {
     const mgr = new SessionManager(deps)
     const s = mgr.create({ adapter: 'shell', cols: 80, rows: 24 })

@@ -99,6 +99,8 @@ interface Proc {
   err: Ring
   in: Ring
   mark: number
+  /** the app's log length at `mark` (ProcInfo.markLog) */
+  markLog: number | null
   exited: ExitInfo | null
   pty: DaemonPty | null
   child: DaemonChild | null
@@ -503,7 +505,11 @@ export class DaemonServer {
       case 'mark': {
         const proc = this.need(p)
         const at = typeof p.at === 'number' && Number.isFinite(p.at) ? p.at : 0
-        proc.mark = Math.max(proc.mark, Math.min(at, proc.out.end))
+        const next = Math.max(proc.mark, Math.min(at, proc.out.end))
+        // the log length belongs to exactly this mark: kept only when the mark is the one the app sent
+        const log = typeof p.log === 'number' && Number.isSafeInteger(p.log) && p.log >= 0 ? p.log : null
+        if (next !== proc.mark || next === at) proc.markLog = next === at ? log : null
+        proc.mark = next
         return { ok: true }
       }
       case 'meta': {
@@ -588,6 +594,7 @@ export class DaemonServer {
       err: { start: p.err.start, end: p.err.end },
       in: { start: p.in.start, end: p.in.end },
       mark: p.mark,
+      markLog: p.markLog,
       ...(withSpec ? { spec: p.spec } : {})
     }
   }
@@ -617,6 +624,7 @@ export class DaemonServer {
       err: new Ring(this.o.sideCap ?? SIDE_RING_CAP),
       in: new Ring(this.o.sideCap ?? SIDE_RING_CAP),
       mark: 0,
+      markLog: null,
       exited: null,
       pty: null,
       child: null,

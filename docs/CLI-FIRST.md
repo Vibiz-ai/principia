@@ -1343,6 +1343,24 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
   reopened to read only new hook lines), a session whose process ended while the app was away is ended normally (its
   last output logged, exit code kept, leftovers reaped, token revoked: not "interrupted"), a process whose session is gone
   is stopped, and one that cannot be taken back is marked interrupted for the wake queue.
+  - *Its live root starts where it was* (QA: idle chats read "Working…" after every restart until their next turn,
+    in the sidebar, the status bar count, the Phone API's `/now` and `/chats`, and `principia wait --for idle` never
+    met). The reattach used to start a fresh root (`starting`), tail the live dir from its end, and a held CLI fires no
+    new SessionStart. Now `bootRecover` keeps each kept session's root as it read (`LiveStore.takeRestarted`), and the
+    reattached root starts from it (`SessionLive.resumeAfterRestart`): idle stays idle, a finished turn waits for the
+    founder (its last words, `seen` as it was, no new "finished" notice), working stays working (Needs you on an ask
+    boot canceled reads working). A chat's own turn, replayed from the daemon's rings, has the last word (idle or asleep,
+    working, Needs you), and the requests it reopened while being taken back, before its root existed, become its
+    Needs-you asks (`ChatHub.liveReady`). The live bridge keeps where it read each session's `events.jsonl`
+    (`events.offset` in the live dir, the end of the last whole line read), so a reattach reads what the session's
+    hooks wrote while the app was away (a terminal whose turn ended then reads idle) and nothing twice; a live dir
+    without one (an older build) is read from its end as before. Plain shells have no live root.
+  - *No line twice after a crash* (QA: after a kill -9 of the app one shell line could show twice in the reattached
+    scrollback). The app wrote output to the session log at once (16 ms) but sent its `mark` only every 2 s, so a crash
+    in between left the log holding output past the mark, and the reattach appended everything since the mark again.
+    The mark is now the position the log has (not what merely arrived), and carries the log's length then
+    (`mark {at, log}` → `ProcInfo.markLog`); a reattach (or `finishAway`) cuts the log back to that length before
+    adding what the process printed since the mark. An older daemon or app sends no length: nothing is cut (as before).
   - *A daemon that lives but does not answer* (QA): the app gave the hello 2 s and then took the daemon for absent, so
     a daemon stopped for a moment (a loaded or swapping Mac) or one that refused the app lost every session: boot
     recovery marked them interrupted, the wake queue started copies in-app (the same Claude conversation ran in two
@@ -1360,6 +1378,11 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
       its daemon answered. The sweep now keeps the pending ones too; a pending session that ends without being taken
       back (its daemon gone, it ended while the app was away, or the daemon no longer holds it) leaves `pending` and
       its token is revoked then (`onPendingEnded` → `revokeOwner`); a resumed copy gets a fresh token.
+    - *Fixed (QA):* on the answer path (`followPending`) the ids were settled twice (`settlePending` inside
+      `pendingEnded`'s own `settlePending`), so the second found nothing and `onPendingEnded` never fired there: a
+      pending session the daemon no longer held when it answered (or whose take-back threw) was marked interrupted but
+      kept a live token. Each answer now settles its ids once and reports what it did not take back (finished,
+      interrupted, no longer held), whose tokens die; one taken back keeps its token.
   - *Its old pid is never reaped* (QA): that exit can be up to 24 h old and macOS reuses pids within hours, so the pid
     may now be the founder's editor or another session's process. `finishAway` hands it to the reaper as an exited
     leader with its exit time (`exitedRoots: [{pid, at}]`): never the pid itself or its group by number; only the

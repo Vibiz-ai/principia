@@ -27,6 +27,19 @@ const isAuthorLine = (l: unknown): l is { hive: 'author_call' | 'author_cancelle
 
 const GATE_ID = /^[A-Za-z0-9_.-]{1,128}$/
 
+/** CLI-FIRST.md §13.3: where a session's events.jsonl was read up to (bytes, the end of a whole line). */
+export const OFFSET_FILE = 'events.offset'
+
+function readOffset(file: string): number | null {
+  try {
+    const t = fs.readFileSync(file, 'utf8').trim()
+    if (!/^\d{1,15}$/.test(t)) return null
+    return Number(t)
+  } catch {
+    return null
+  }
+}
+
 /** POSIX single-quote a path for a `sh -c` command line (userData contains a space). */
 export function shQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`
@@ -86,13 +99,29 @@ export function createLiveBridge(deps: LiveBridgeDeps): LiveBridge & { openChann
     }
     const events = path.join(dir, 'events.jsonl')
     if (!reopen || !fs.existsSync(events)) fs.writeFileSync(events, '', { mode: 0o600 })
+    // CLI-FIRST.md §13.3: a session's read position is kept in its live dir, so a reattach reads what its hooks wrote
+    // while the app was away (an idle turn, a Stop) and nothing twice
+    const mark = 'sessionId' in owner ? path.join(dir, OFFSET_FILE) : null
     const cbs: ((line: unknown) => void)[] = []
     const queued: unknown[] = []
+    let closed = false
     // eslint-disable-next-line prefer-const
     let ch: LiveChannel
     const tailer = new JsonlTailer(events, {
       pollMs: deps.pollMs,
       fromEnd: reopen,
+      fromOffset: reopen && mark ? readOffset(mark) : null,
+      onRead: mark
+        ? (at) => {
+            if (closed) return
+            try {
+              fs.writeFileSync(`${mark}.tmp`, String(at), { mode: 0o600 })
+              fs.renameSync(`${mark}.tmp`, mark)
+            } catch {
+              /* a reattach then reads from the end */
+            }
+          }
+        : undefined,
       onLine: (line) => {
         if (isAuthorLine(line)) {
           if (!deps.onAuthor) {
@@ -115,8 +144,6 @@ export function createLiveBridge(deps: LiveBridgeDeps): LiveBridge & { openChann
       },
       onBadLine: (t) => deps.log?.warn('live: dropped a non-JSON line', { ownerId, line: t.slice(0, 80) })
     })
-    tailer.start()
-    let closed = false
     ch = {
       dir,
       hookCommand: hookCommandFor(deps.execPath, deps.hookScript, dir),
@@ -148,6 +175,8 @@ export function createLiveBridge(deps: LiveBridgeDeps): LiveBridge & { openChann
       }
     }
     open.set(ownerId, ch)
+    // after `ch` exists: a reopened tail may read lines (an author call) at once
+    tailer.start()
     return ch
   }
   return {

@@ -129,6 +129,11 @@ export function redactDeep<T>(v: T, redact: (s: string) => string): T {
 
 export class ChatHub {
   private sessions = new Map<Id, ChatLike>()
+  /**
+   * CLI-FIRST.md §13.3: a chat taken back opens its requests again before its live root exists (the session is
+   * reattached right after): they wait here, by request id, until liveReady.
+   */
+  private awaitingLive = new Map<Id, Map<string, Parameters<ChatAskBridge['open']>[0]>>()
   private seq = new Map<Id, number>()
   private pending = new Map<Id, ChatOp[]>()
   private timers = new Map<Id, NodeJS.Timeout>()
@@ -215,9 +220,42 @@ export class ChatHub {
    * terminal still running, or asleep between processes). No process starts.
    */
   reattach(sessionId: Id, meta: ChatHoldMeta, proc: ChatAttach['proc']): ChatSession {
+    this.awaitingLive.set(sessionId, new Map())
     const s = this.makeChat(sessionId, meta.file, meta.interactiveArgs, { cols: meta.cols, rows: meta.rows, cwd: meta.cwd, env: meta.env }, { mode: meta.state.mode, cloud: false, remote: null, attach: { state: meta.state, proc } })
     this.remember(sessionId, { mode: s.mode, conv: s.conversationId, cwd: meta.cwd })
     return s
+  }
+
+  /**
+   * CLI-FIRST.md §13.3: the live root of a chat taken back exists now: the requests it reopened while being taken back
+   * (still open) become its Needs-you asks.
+   */
+  liveReady(sessionId: Id): void {
+    const q = this.awaitingLive.get(sessionId)
+    if (!q) return
+    this.awaitingLive.delete(sessionId)
+    const b = this.d.asks?.(sessionId)
+    if (b) for (const e of q.values()) b.open(e)
+  }
+
+  /** A chat's asks bridge; while it is being taken back (no live root yet) its requests wait for liveReady. */
+  private askBridge(id: Id): ChatAskBridge {
+    return {
+      open: (e) => {
+        const b = this.d.asks?.(id)
+        if (b) return b.open(e)
+        const q = this.awaitingLive.get(id)
+        if (q && q.size < 200) q.set(e.requestId, e)
+      },
+      close: (rid, summary) => {
+        const b = this.d.asks?.(id)
+        if (b) return b.close(rid, summary)
+        this.awaitingLive.get(id)?.delete(rid)
+      },
+      stopped: () => this.d.asks?.(id)?.stopped?.(),
+      working: () => this.d.asks?.(id)?.working?.(),
+      turnEnded: (report) => this.d.asks?.(id)?.turnEnded?.(report)
+    }
   }
 
   private makeChat(
@@ -266,13 +304,7 @@ export class ChatHub {
           }
         : {}),
       emit: (ops) => this.queueOps(id, ops),
-      asks: {
-        open: (e) => this.d.asks?.(id)?.open(e),
-        close: (rid, summary) => this.d.asks?.(id)?.close(rid, summary),
-        stopped: () => this.d.asks?.(id)?.stopped?.(),
-        working: () => this.d.asks?.(id)?.working?.(),
-        turnEnded: (report) => this.d.asks?.(id)?.turnEnded?.(report)
-      },
+      asks: this.askBridge(id),
       terminalWorking: () => this.d.terminalWorking?.(id) ?? false,
       speaker: () => this.d.speakerOf?.(id) ?? null,
       transcript: (conv) => this.transcript(conv, this.d.companyOf?.(id) ?? null),
@@ -290,6 +322,7 @@ export class ChatHub {
     s.onExit(() => {
       this.flush(id)
       this.sessions.delete(id)
+      this.awaitingLive.delete(id)
       // the session ended: nothing to keep for a reattach
       if (!cloud) this.d.unhold?.(id)
     })

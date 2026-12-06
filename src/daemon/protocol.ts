@@ -127,6 +127,12 @@ export interface ProcInfo {
   in: RingRange
   /** the app's last saved position in `out` (its log on disk has everything before it) */
   mark: number
+  /**
+   * the length in bytes of the app's log on disk at `mark` (null: not told). After an unclean exit the log may hold
+   * output past the mark (written, the mark not sent yet): a reattach cuts the log back to this before adding what the
+   * process printed since the mark, so no line is in it twice.
+   */
+  markLog?: number | null
   /** list only: what it was started with (the env too: it never leaves the 0600 socket) */
   spec?: SpawnSpec
 }
