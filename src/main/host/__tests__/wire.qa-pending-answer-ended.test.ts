@@ -9,6 +9,8 @@
  * Only the "daemon gone" path (onLost) revokes. A session that ends there through `finishAway` still loses its token
  * via the reaper; one that is only marked interrupted (no longer held, or the take-back threw) keeps a live token for a
  * session that is over (the docstring and 628a082 say it dies "then").
+ *
+ * Fixed: each answer settles its ids once (wire.ts reportEnded) and what it did not take back is reported ended.
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { Session } from '../../../shared/types'
@@ -38,7 +40,7 @@ import { InAppHost } from '../processHost'
 import type { PtyLike } from '../../sessions'
 
 describe('QA: a pending session the daemon no longer holds when it answers', () => {
-  it.fails('is reported ended (its token dies), not only marked interrupted', async () => {
+  it('is reported ended (its token dies), not only marked interrupted', async () => {
     const inApp = new InAppHost(() => ({ pid: 1, onData: () => null, onExit: () => null, write: () => undefined, resize: () => undefined, kill: () => undefined }) as PtyLike)
     const sd = await startSessionDaemon({
       userData: '/nonexistent-qa',

@@ -104,19 +104,19 @@ export async function startSessionDaemon(o: {
   for (const id of pending) keep.add(id)
   if (pending.size) o.log.warn('session daemon did not answer: its sessions wait for it', { sessions: pending.size })
   const endedCbs: ((ids: Id[]) => void)[] = []
-  const pendingEnded = (ids: readonly Id[]): void => {
-    const gone = settlePending(pending, ids, [])
+  // `gone` = ids already settled (out of `pending`) that ended without being taken back: their tokens die
+  const reportEnded = (gone: readonly Id[]): void => {
     if (!gone.length) return
     for (const cb of endedCbs) {
       try {
-        cb(gone)
+        cb([...gone])
       } catch {
         /* never block the others */
       }
     }
   }
   // a pending daemon found gone: its sessions come back as copies (index.ts onLost); the kept ones are over
-  host.onLost((ids) => pendingEnded(ids))
+  host.onLost((ids) => reportEnded(settlePending(pending, ids, [])))
   const reattachDeps = (d: Omit<ReattachDeps, 'attach' | 'discard' | 'unhold'>): ReattachDeps => ({
     ...d,
     attach: (c, p, from) => host.attach(c, p, from),
@@ -144,7 +144,8 @@ export async function startSessionDaemon(o: {
             r.interrupted.push(id)
           }
         }
-        pendingEnded(settlePending(pending, ids, r.reattached))
+        // settled once: what it did not take back is over (finished, interrupted, no longer held), its token dies
+        reportEnded(settlePending(pending, ids, r.reattached))
         d.onTaken?.(r)
       }),
     status: async () => {
