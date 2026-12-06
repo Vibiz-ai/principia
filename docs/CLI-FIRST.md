@@ -1188,7 +1188,9 @@ Built (commits on `feat/cli-first`, command schema **1.2**):
     caller's ancestry has a terminal and its topmost ancestor was adopted by launchd while not being something launchd
     starts itself: an app bundle or a system daemon, judged by the executable it really runs (`lsof` txt), not its
     argv (a double fork + `setsid` out of a session). The founder's terminals, an app's agent (Claude, Raycast) and
-    system daemons still work. *Residual, stated plainly:* a process of the founder's own user that reads a token file
+    system daemons still work. An app's binary run as a script (`ELECTRON_RUN_AS_NODE` with any non-empty value, `=0`
+    included: Electron runs it as node) is an interpreter, not an app launchd started (QA fix, §13.3.2).
+    *Residual, stated plainly:* a process of the founder's own user that reads a token file
     and has the OS start a new terminal or app for it (`open -a Terminal script`, `osascript`, a LaunchAgent it writes)
     looks like the founder to the kernel; no peer check can tell. §12.4's paired token must therefore not be a plain
     file readable by every process of the user: keep it in the Keychain behind an access rule, or ask on the Mac for
@@ -1266,9 +1268,24 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
     first's took that daemon's sessions "back", found no rows for them and killed them.)
   - **Peer check** (`src/daemon/peer.ts`, LOCAL_PEERPID through `native/peercred`): another user is refused, and so is
     any process inside a session the daemon holds (its descendant, a process tagged with this data folder, a process on
-    a held terminal's tty), anything running as a script (`ELECTRON_RUN_AS_NODE` in its env) and any executable other
-    than the app's own. An agent can therefore never drive the daemon (write into another session, read its rings).
+    a held terminal's tty), anything running as a script (`ELECTRON_RUN_AS_NODE` in its env with any non-empty value:
+    Electron runs `=0` and `=false` as node too), any executable other than the app's own, and anything detached from
+    every terminal whose topmost ancestor launchd adopted and does not start itself (a shell or interpreter left behind
+    by a double fork + `setsid` out of a session, as the reaper's `escapedOwner` for the founder's token; the app itself
+    passes: launchd starts it, or a terminal or an app such as Claude or Finder is above it). An agent can therefore
+    not drive the daemon (write into another session, read its rings and spawn envs) by leaving its session's tree.
     Without the addon (a dev build that did not build it) the socket's mode is the guard and the log says so.
+    - *Fixed (QA):* both "is it a script?" checks skipped `ELECTRON_RUN_AS_NODE=0`, so `env -i
+      ELECTRON_RUN_AS_NODE=0 <Principia> probe.js` double-forked out of a session was accepted: it listed every held
+      process's env (raw `PRINCIPIA_TOKEN`s) and typed into another session's shell; in a dev build with
+      `HIVE_DEV_FOUNDER_CLI` the same escape got the founder's token answered. One shared check now
+      (`reaper.ts runsAsNode`).
+    - *Residual, stated plainly:* the same as §3.3.1's for the founder's token. A process of the founder's user that
+      has a fresh Principia started with a debugger (`--inspect-brk`; Playwright drives the packaged app through it in
+      `e2e/packaged.spec.ts`, so the `nodeCliInspect` fuse stays on) or, in a dev build, Electron with another app
+      folder, is Principia's executable running as an app and cannot be told apart by the kernel. `NODE_OPTIONS` is
+      already ignored by a packaged Electron (all but two options). Turning the inspect fuse off for releases only
+      would close the first.
 - **Protocol v1.1** (`src/daemon/protocol.ts`): NDJSON, 8 MB per line. The client says `hello {proto, minor, app, role}`;
   the daemon answers `hello {daemon: "<version>+<build>", proto, minor, features, minClientProto, retiring}` or closes
   with a reason (another major). Then `req {id, m, p}` → `res`, `cast` (no answer), and events `ev {proc, s, at, d}` /
@@ -1313,8 +1330,13 @@ Terminals and agent chats now survive a quit, a crash or an update of the app, t
   revoke their tokens. Once the session manager and the chat hub exist, each held session is taken back: the newest
   live process attached from its mark (log + what it printed meanwhile; the same row, token, memory grant and live dir
   reopened to read only new hook lines), a session whose process ended while the app was away is ended normally (its
-  last output logged, exit code kept, tree reaped, token revoked: not "interrupted"), a process whose session is gone
+  last output logged, exit code kept, leftovers reaped, token revoked: not "interrupted"), a process whose session is gone
   is stopped, and one that cannot be taken back is marked interrupted for the wake queue.
+  - *Its old pid is never reaped* (QA): that exit can be up to 24 h old and macOS reuses pids within hours, so the pid
+    may now be the founder's editor or another session's process. `finishAway` hands it to the reaper as an exited
+    leader (`exitedRootPids`): never the pid itself or its group by number; only the processes still in its old group,
+    and only while no process holds that pid (the OS does not hand out a pid while a group with that id exists), each
+    signalled by pid, plus the session's tagged leftovers as always.
   - *A process that exits between the app's `list` and its `attach`* (QA): the daemon sent its exit only to the
     connections attached at the time, so it was reattached as running with an exit that never came and a token that
     never died. Now the attach snapshot decides: when it says the process ended, the session is ended like one that

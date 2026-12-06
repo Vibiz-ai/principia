@@ -57,7 +57,7 @@ export interface ReattachDeps {
   getSession(id: Id): Session | null
   sessions: {
     reattach(s: Session, pty: PtyLike, o: { missed?: string; channel?: LiveChannel | null; memoryGrantId?: Id | null }): Session
-    finishAway(s: Session, exit: { code: number | null; signal: number | null }, o: { missed?: string; rootPid?: number | null; memoryGrantId?: Id | null }): Session
+    finishAway(s: Session, exit: { code: number | null; signal: number | null }, o: { missed?: string; exitedPid?: number | null; memoryGrantId?: Id | null }): Session
   }
   chats: { reattach(sessionId: Id, meta: ChatHoldMeta, proc: ChatAttach['proc']): PtyLike } | null
   /** the session's live dir, kept as it is (its hooks write there) */
@@ -121,7 +121,7 @@ async function takeBack(row: Session, h: HeldSession, d: ReattachDeps): Promise<
         // its terminal ended while the app was away: so did the session
         const last = ended[ended.length - 1]
         d.unhold(row.id)
-        d.sessions.finishAway(row, { code: last?.exited?.code ?? null, signal: last?.exited?.signal ?? null }, { memoryGrantId: grant, rootPid: last?.pid ?? null })
+        d.sessions.finishAway(row, { code: last?.exited?.code ?? null, signal: last?.exited?.signal ?? null }, { memoryGrantId: grant, exitedPid: last?.pid ?? null })
         return 'finished'
       }
       // a chat between processes (asleep, or its CLI stopped while the app was away): the next message starts one
@@ -139,7 +139,7 @@ async function takeBack(row: Session, h: HeldSession, d: ReattachDeps): Promise<
       await releaseEnded()
       if (role === 'term') {
         d.unhold(row.id)
-        d.sessions.finishAway(row, { code: gone.code, signal: gone.signal }, { missed: snap.out.data, memoryGrantId: grant, rootPid: cur.pid })
+        d.sessions.finishAway(row, { code: gone.code, signal: gone.signal }, { missed: snap.out.data, memoryGrantId: grant, exitedPid: cur.pid })
         return 'finished'
       }
       const chat = d.chats.reattach(row.id, meta, null)
@@ -164,7 +164,7 @@ async function takeBack(row: Session, h: HeldSession, d: ReattachDeps): Promise<
       await d.discard(h.client, { ...cur, exited: gone })
       await releaseEnded()
       if (h.hold) d.unhold(row.id)
-      d.sessions.finishAway(row, { code: gone.code, signal: gone.signal }, { missed: snap.out.data, rootPid: cur.pid, memoryGrantId: grant })
+      d.sessions.finishAway(row, { code: gone.code, signal: gone.signal }, { missed: snap.out.data, exitedPid: cur.pid, memoryGrantId: grant })
       return 'finished'
     }
     await releaseEnded()
@@ -178,7 +178,7 @@ async function takeBack(row: Session, h: HeldSession, d: ReattachDeps): Promise<
     const { snap } = await d.attach(h.client, last, { out: last.mark })
     await releaseEnded()
     if (h.hold) d.unhold(row.id)
-    d.sessions.finishAway(row, { code: last.exited?.code ?? null, signal: last.exited?.signal ?? null }, { missed: snap.out.data, rootPid: last.pid, memoryGrantId: grant })
+    d.sessions.finishAway(row, { code: last.exited?.code ?? null, signal: last.exited?.signal ?? null }, { missed: snap.out.data, exitedPid: last.pid, memoryGrantId: grant })
     return 'finished'
   }
   // a hold with nothing to take back (not a chat's): the session cannot come back as it was

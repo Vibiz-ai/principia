@@ -6,6 +6,8 @@
  * browser, or another session's process. The reaper takes a root pid unconditionally (no tag, no command check): it
  * SIGTERMs it, its process group and every descendant, then SIGKILLs what survives.
  * Expected: an old exit reaps only the session's tagged leftovers, never whatever holds that pid now.
+ * Fixed: reattach hands finishAway the old pid as `exitedPid`, which the reaper takes as `exitedRootPids` (never the pid
+ * itself; only what is left of its group while no process holds that pid, each signalled by pid).
  */
 import { describe, expect, it } from 'vitest'
 import { Reaper, type ProcRow, type ProcessTable } from '../../engine/reaper'
@@ -19,43 +21,83 @@ const row = (pid: number, ppid: number, pgid: number, command: string, env: stri
 
 function table(rows: ProcRow[]): ProcessTable & { signals: [number, string][] } {
   const signals: [number, string][] = []
+  let live = rows
   return {
     signals,
-    snapshot: async () => rows,
-    snapshotSync: () => rows,
-    signal: (pid, sig) => (signals.push([pid, sig]), true),
+    snapshot: async () => live,
+    snapshotSync: () => live,
+    signal: (pid, sig) => {
+      signals.push([pid, sig])
+      if (sig === 'SIGTERM') live = live.filter((r) => r.pid !== pid)
+      return true
+    },
     cwds: async () => new Map()
   }
 }
 
+function deps(reaper: Reaper, proc: ProcInfo, onReap: (p: Promise<number>) => void): ReattachDeps {
+  return {
+    attach: async () => ({ remote: {} as never, snap: { info: { exited: proc.exited }, out: { start: 0, data: 'bye\n' }, err: { start: 0, data: '' }, in: { start: 0, data: '' } } }),
+    discard: async () => undefined,
+    unhold: () => undefined,
+    getSession: (id) => ({ id, status: 'running' }) as Session,
+    sessions: {
+      reattach: (s) => s,
+      // what SessionManager.finishAway does with exitedPid (sessionsDaemon.test.ts checks the real one hands it over so)
+      finishAway: (s, _exit, o) => (onReap(reaper.reap(s.id, { exitedRootPids: o.exitedPid ? [o.exitedPid] : [] })), s)
+    },
+    chats: null,
+    reopenChannel: () => null,
+    grantOf: () => null,
+    interrupted: () => undefined
+  }
+}
+
+const exitedAt = new Date(Date.now() - 8 * 3600_000).toISOString()
+const proc: ProcInfo = { procId: 'p_1', sessionId: 's_1', kind: 'pty', pid: 905, startedAt: exitedAt, meta: { role: 'pty' }, exited: { code: 0, signal: null, at: exitedAt }, out: { start: 0, end: 4 }, err: { start: 0, end: 0 }, in: { start: 0, end: 0 }, mark: 0 }
+
 describe('QA: a process that ended while the app was away', () => {
-  it.fails('never reaps whatever process reuses its old pid now', async () => {
+  it('never reaps whatever process reuses its old pid now', async () => {
     // the session's shell exited 8 h ago as pid 905; pid 905 is now the founder's editor (untagged), with a child
     const t = table([row(1, 0, 1, '/sbin/launchd'), row(500, 1, 500, '/Applications/Principia.app/Contents/MacOS/Principia'), row(905, 1, 905, '/Applications/TextEdit.app/Contents/MacOS/TextEdit'), row(906, 905, 905, '/usr/libexec/helper')])
     const reaper = new Reaper({ userData: UD, table: t, selfPid: 500, sampleMs: 0, graceMs: 10 })
-    const exitedAt = new Date(Date.now() - 8 * 3600_000).toISOString()
-    const proc: ProcInfo = { procId: 'p_1', sessionId: 's_1', kind: 'pty', pid: 905, startedAt: exitedAt, meta: { role: 'pty' }, exited: { code: 0, signal: null, at: exitedAt }, out: { start: 0, end: 4 }, err: { start: 0, end: 0 }, in: { start: 0, end: 0 }, mark: 0 }
     const held: HeldSession[] = [{ sessionId: 's_1', client: {} as DaemonClient, hold: null, procs: [proc] }]
     let reaping: Promise<number> | null = null
-    const d: ReattachDeps = {
-      attach: async () => ({ remote: {} as never, snap: { info: { exited: proc.exited }, out: { start: 0, data: 'bye\n' }, err: { start: 0, data: '' }, in: { start: 0, data: '' } } }),
-      discard: async () => undefined,
-      unhold: () => undefined,
-      getSession: (id) => ({ id, status: 'running' }) as Session,
-      sessions: {
-        reattach: (s) => s,
-        // what SessionManager.finishAway does with rootPid
-        finishAway: (s, _exit, o) => ((reaping = reaper.reap(s.id, { rootPids: o.rootPid ? [o.rootPid] : [] })), s)
-      },
-      chats: null,
-      reopenChannel: () => null,
-      grantOf: () => null,
-      interrupted: () => undefined
-    }
-    const r = await reattachSessions(held, d)
+    const r = await reattachSessions(held, deps(reaper, proc, (p) => (reaping = p)))
     expect(r.finished).toEqual(['s_1'])
-    await reaping
+    expect(await reaping).toBe(0)
     // TextEdit (905), its group and its child must not be signalled
+    expect(t.signals).toEqual([])
+  })
+
+  it("still reaps what is left of the old process's group and its tagged leftovers, by pid only", async () => {
+    // 905 is gone and nobody holds that pid: 910 (an untagged member of group 905, the tag dropped) and its child 911,
+    // and 920 (tagged, in a group of its own) are the session's leftovers; 930 is someone else's
+    const t = table([
+      row(1, 0, 1, '/sbin/launchd'),
+      row(500, 1, 500, '/Applications/Principia.app/Contents/MacOS/Principia'),
+      row(910, 1, 905, 'sleep 1000'),
+      row(911, 910, 911, 'sleep 999'),
+      row(920, 1, 920, 'node server.js', ` HIVE_SPAWN_ID=s_1 HIVE_USER_DATA=${UD} `),
+      row(930, 1, 930, '/Applications/TextEdit.app/Contents/MacOS/TextEdit')
+    ])
+    const reaper = new Reaper({ userData: UD, table: t, selfPid: 500, sampleMs: 0, graceMs: 10 })
+    const held: HeldSession[] = [{ sessionId: 's_1', client: {} as DaemonClient, hold: null, procs: [proc] }]
+    let reaping: Promise<number> | null = null
+    await reattachSessions(held, deps(reaper, proc, (p) => (reaping = p)))
+    expect(await reaping).toBe(3)
+    const hit = new Set(t.signals.map(([p]) => p))
+    expect([...hit].sort()).toEqual([-920, 910, 911, 920].sort())
+    // never the old pid or its group by number (it could be handed out the moment the last member exits)
+    expect(hit.has(905)).toBe(false)
+    expect(hit.has(-905)).toBe(false)
+    expect(hit.has(930)).toBe(false)
+  })
+
+  it('a pid that is the group of the app itself or launchd is never taken', async () => {
+    const t = table([row(1, 0, 1, '/sbin/launchd'), row(500, 1, 500, '/Applications/Principia.app/Contents/MacOS/Principia'), row(501, 500, 500, 'helper')])
+    const reaper = new Reaper({ userData: UD, table: t, selfPid: 500, sampleMs: 0, graceMs: 10 })
+    expect(await reaper.reap('s_9', { exitedRootPids: [500, 1, 0] })).toBe(0)
     expect(t.signals).toEqual([])
   })
 })

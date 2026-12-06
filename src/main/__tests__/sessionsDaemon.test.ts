@@ -68,6 +68,7 @@ let keep = true
 let hosts: [string, string][]
 let registered: [string, number][]
 let reaped: string[]
+let reapOpts: [string, unknown][]
 let killedGroups: number[]
 
 beforeEach(() => {
@@ -81,6 +82,7 @@ beforeEach(() => {
   hosts = []
   registered = []
   reaped = []
+  reapOpts = []
   killedGroups = []
   HeldPty.all = []
   deps = {
@@ -100,8 +102,9 @@ beforeEach(() => {
       tag: () => ({}),
       register: (id: string, pid: number | null | undefined) => void registered.push([id, pid ?? -1]),
       collect: async () => [],
-      reap: async (id: string) => {
+      reap: async (id: string, opts?: unknown) => {
         reaped.push(id)
+        reapOpts.push([id, opts])
         return 0
       },
       reapAllSync: () => 0,
@@ -188,10 +191,12 @@ d('SessionManager with the session daemon (CLI-FIRST.md §13.3)', () => {
     const s = mgr.create({ adapter: 'shell', cols: 80, rows: 24 })
     const exited: string[] = []
     const next = new SessionManager({ ...deps, onExited: (r) => exited.push(r.id) })
-    const row = next.finishAway(store.getSession(s.id)!, { code: 3, signal: null }, { missed: 'last words\r\n', rootPid: 905 })
+    const row = next.finishAway(store.getSession(s.id)!, { code: 3, signal: null }, { missed: 'last words\r\n', exitedPid: 905 })
     expect(row).toMatchObject({ status: 'exited', exitCode: 3 })
     expect(next.attach(s.id).scrollback).toContain('last words')
     expect(reaped).toContain(s.id)
+    // its old pid may be anyone's by now: handed over as an exited leader, never as a live root (QA: stale pid)
+    expect(reapOpts.find(([id]) => id === s.id)?.[1]).toEqual({ exitedRootPids: [905] })
     expect(exited).toEqual([s.id])
   })
 })
