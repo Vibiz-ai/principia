@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.13](https://github.com/Vibiz-ai/principia/compare/v0.4.12...v0.4.13) (2026-12-06)
+
+
+### Features
+
+* agents and terminals survive app restarts, crashes and updates (session daemon) ([#198](https://github.com/Vibiz-ai/principia/issues/198)) ([49ddf11](https://github.com/Vibiz-ai/principia/commit/49ddf113de756fd633f369b344abc3d3bc0a5638))
+* Connect thelastapi in one click; sidebar shows a business's chats ([#190](https://github.com/Vibiz-ai/principia/issues/190)) ([176cba8](https://github.com/Vibiz-ai/principia/commit/176cba886988fe053a52a9fadc48b7f65a4457b5))
+* Principia CLI-first — one command layer for CLI, MCP, UI, phone and cloud ([#192](https://github.com/Vibiz-ai/principia/issues/192)) ([500641e](https://github.com/Vibiz-ai/principia/commit/500641ec1abca0b8b00affbc0f1f5dd93f880fb7))
+
+
+### Bug Fixes
+
+* **artifacts:** watch the artifacts folder with one native recursive watch ([#187](https://github.com/Vibiz-ai/principia/issues/187)) ([e0ed2fd](https://github.com/Vibiz-ai/principia/commit/e0ed2fdd7d223622fa50b12be31b84219014a9fb))
+
 ## [0.4.12](https://github.com/Vibiz-ai/principia/compare/v0.4.11...v0.4.12) (2026-11-27)
 
 
