@@ -385,6 +385,10 @@ async function stepF(): Promise<void> {
   const procId = await until('new agent proc', () => agent(n.id).procId)
   const onNew = await daemonProbe(join(RUN_DIR, 'daemon-v2.sock'))
   const onOld = await daemonProbe(retired.socket)
+  // first try, once: not a failed launch plus a retry, and not a second (resumed) process next to the first
+  await sleep(1000)
+  const same = call('agent.list', { projectId: s.projectId }).items.filter((a: any) => a.name === 'm1-newbuild')
+  check(same.length === 1 && procId === `${n.id}-g1` && agent(n.id).procId === procId, 'f: the launch during the handover spawned exactly once', `${same.length} agent(s) named m1-newbuild, proc ${agent(n.id).procId}`)
   check(onNew.pid === fresh.pid && onNew.procs.some((p) => p.procId === procId) && !onOld.procs.some((p) => p.procId === procId), 'f: a new spawn went to the new daemon', `${procId} on pid ${onNew.pid}; old pid ${onOld.pid} holds ${onOld.procs.filter((p) => p.live).map((p) => p.procId).join(', ')}`)
   // the old daemon exits after its last process ends
   for (const p of onOld.procs.filter((p) => p.live)) {

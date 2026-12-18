@@ -64,17 +64,25 @@ describe('PackagedDaemonClient across a daemon handover', () => {
       const fresh = startDaemon(runDir)
       await until(() => discoverDaemons(runDir).some((d) => d.pid === fresh.pid && !d.retiring), 'new daemon')
 
-      // the first spawn after the retire is refused by the old daemon and makes the client find the new one
-      await client.request('spawn', { procId: 'x', file: '/bin/true', args: [], cwd: '/tmp', env: ENV } as any).catch(() => undefined)
-      await until(() => client.hello()?.pid === fresh.pid, 'client moved to the new daemon')
+      // the first spawn after the retire is refused by the old daemon (it spawns nothing); the client finds the new
+      // one and the spawn lands there: the first agent launched during an upgrade does not fail
+      // principiad reconciles on every (re)connect: that must not run before the moved spawn answered, or it would
+      // take the agent for one whose process is gone and start it a second time
+      const seen: string[][] = []
+      client.onConnect(() => void client.request('list', {}).then((r) => seen.push(r.procs.map((p) => p.procId))))
+      const first = await client.request('spawn', { procId: 'first', file: '/bin/sh', args: ['-c', 'sleep 5'], cwd: '/tmp', env: ENV } as any)
+      pids.push(first.pid)
+      expect(client.hello()?.pid).toBe(fresh.pid)
+      await until(() => seen.length > 0, 'onConnect after the move')
+      expect(seen[0]).toContain('first')
       const n = await client.request('spawn', { procId: 'new', file: '/bin/sh', args: ['-c', 'sleep 5'], cwd: '/tmp', env: ENV } as any)
       pids.push(n.pid)
 
       const ids = (await client.request('list', {})).procs.map((p) => p.procId).sort()
-      expect(ids).toEqual(expect.arrayContaining(['long', 'new']))
-      // the new spawn really is on the new daemon
+      expect(ids).toEqual(expect.arrayContaining(['long', 'first', 'new']))
+      // the new spawns really are on the new daemon
       const direct = await Conn.connect(discoverDaemons(runDir).find((d) => d.pid === fresh.pid)!.socket, { client: 'check' })
-      expect(((await direct.request('list', {})) as any).procs.map((p: any) => p.procId)).toEqual(['new'])
+      expect(((await direct.request('list', {})) as any).procs.map((p: any) => p.procId).sort()).toEqual(['first', 'new'])
       direct.close()
 
       // the old daemon's process still takes input and gives output through the same client

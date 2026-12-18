@@ -511,7 +511,8 @@ export class DaemonServer {
   }
 
   private spawn(c: Client, spec: P.SpawnSpec): P.ProcInfo {
-    if (this.retiring) throw new ReqError('unavailable', 'this daemon is handing over to a newer one: spawn on the new daemon')
+    // details.retiring: nothing was spawned, so the caller may spawn the same procId on the new daemon
+    if (this.retiring) throw new ReqError('unavailable', 'this daemon is handing over to a newer one: spawn on the new daemon', { retiring: true })
     const cur = this.procs.get(spec.procId)
     if (cur && !cur.exited) throw new ReqError('conflict', `process ${spec.procId} is already running`)
     if (cur) this.forget(cur)

@@ -34,6 +34,8 @@ export class PackagedDaemonClient implements DaemonClient {
   private dialing = false
   private evs = new Set<(ev: daemon.DaemonEvent) => void>()
   private conns = new Set<() => void>()
+  /** spawns waiting for a daemon's answer: onConnect waits for them (see notifyConnected) */
+  private inflight = new Set<Promise<unknown>>()
   private readonly o: PackagedDaemonOptions
 
   constructor(o: PackagedDaemonOptions) {
@@ -100,7 +102,7 @@ export class PackagedDaemonClient implements DaemonClient {
             if (this.conn === c) this.conn = null
             this.retry()
           })
-          for (const fn of this.conns) fn()
+          void this.notifyConnected()
           return
         } catch {
           /* try the next one */
@@ -111,6 +113,17 @@ export class PackagedDaemonClient implements DaemonClient {
       this.dialing = false
     })
     return this.ready
+  }
+
+  /**
+   * onConnect listeners (principiad's reconcile) run only once no spawn is waiting for an answer: principiad records
+   * a procId before it asks the daemon, so a reconcile that lists the daemon's processes before a spawn answered would
+   * take that agent for one whose process is gone and resume it a second time.
+   */
+  private async notifyConnected(): Promise<void> {
+    while (this.inflight.size) await Promise.allSettled([...this.inflight])
+    if (this.closed || !this.connected()) return
+    for (const fn of this.conns) fn()
   }
 
   private retry(): void {
@@ -160,6 +173,19 @@ export class PackagedDaemonClient implements DaemonClient {
       if (m === 'release') this.owner.delete(procId)
       return r
     }
+    if (m === 'spawn') {
+      const job = this.primaryRequest(m, p)
+      this.inflight.add(job)
+      try {
+        return await job
+      } finally {
+        this.inflight.delete(job)
+      }
+    }
+    return this.primaryRequest(m, p)
+  }
+
+  private async primaryRequest<M extends DaemonMethod>(m: M, p: DaemonParams<M>): Promise<DaemonResult<M>> {
     const c = this.conn
     if (!c || c.closed) throw new PrincipiaError('unavailable', 'the session daemon is not connected')
     try {
@@ -167,9 +193,33 @@ export class PackagedDaemonClient implements DaemonClient {
       if (m === 'spawn') this.owner.set((p as { procId: string }).procId, c)
       return r
     } catch (e) {
-      // the primary started handing over (someone sent it `retire`): find the new one, keep the old for its processes
-      if (m === 'spawn' && PrincipiaError.from(e).code === 'unavailable' && !this.closed) void this.dial()
-      throw e
+      const err = PrincipiaError.from(e)
+      if (m !== 'spawn' || err.code !== 'unavailable' || this.closed) throw e
+      // the primary started handing over (someone sent it `retire`): find the new one, keep the old for its processes.
+      // When the old daemon said it refused because it is retiring (nothing was spawned), the spawn goes to the new
+      // one, so the first agent launched during an upgrade does not fail. The new daemon may still be starting (its
+      // unit runs `--retire-current` first): wait for it a little.
+      if (!(err.details as { retiring?: unknown } | undefined)?.retiring) {
+        void this.dial()
+        throw e
+      }
+      const fresh = await this.newPrimary(c, 5000)
+      if (!fresh) throw e
+      const r = (await fresh.request(m, p as never, 30_000)) as DaemonResult<M>
+      this.owner.set((p as { procId: string }).procId, fresh)
+      return r
+    }
+  }
+
+  /** after `old` refused a spawn because it is retiring: the next primary, once there is one (null after `ms`) */
+  private async newPrimary(old: Conn, ms: number): Promise<Conn | null> {
+    const end = Date.now() + ms
+    for (;;) {
+      await this.dial()
+      const c = this.conn
+      if (c && c !== old && !c.closed) return c
+      if (this.closed || Date.now() >= end) return null
+      await new Promise((r) => setTimeout(r, 200))
     }
   }
 

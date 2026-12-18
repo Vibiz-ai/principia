@@ -44,8 +44,10 @@ drive() { node --no-warnings "$HERE/vm/m1.ts" "$@"; }
 config() {
   say "config: principiad runs stand-in agents"
   mkdir -p "$(dirname "$ENV_FILE")"
-  if [ -f "$ENV_FILE" ] && [ ! -f "$ENV_FILE.m1-backup" ]; then cp -p "$ENV_FILE" "$ENV_FILE.m1-backup"; fi
-  if [ ! -f "$ENV_FILE.m1-backup" ]; then : > "$ENV_FILE.m1-backup.none"; fi
+  # keep the owner's file once (a second `config` must not save the stand-in version as "the original")
+  if [ ! -f "$ENV_FILE.m1-backup" ] && [ ! -f "$ENV_FILE.m1-backup.none" ]; then
+    if [ -f "$ENV_FILE" ]; then cp -p "$ENV_FILE" "$ENV_FILE.m1-backup"; else : > "$ENV_FILE.m1-backup.none"; fi
+  fi
   { [ -f "$ENV_FILE.m1-backup" ] && grep -v '^PRINCIPIA_CLAUDE_BIN=' "$ENV_FILE.m1-backup" || true; echo "PRINCIPIA_CLAUDE_BIN=$STANDIN"; } > "$ENV_FILE.tmp"
   install -m 0600 "$ENV_FILE.tmp" "$ENV_FILE" && rm -f "$ENV_FILE.tmp"
   systemctl --user restart principiad
@@ -55,9 +57,16 @@ config() {
 
 restore() {
   say "restore: principiad.env as before the run"
-  if [ -f "$ENV_FILE.m1-backup" ]; then mv -f "$ENV_FILE.m1-backup" "$ENV_FILE"; elif [ -f "$ENV_FILE.m1-backup.none" ]; then rm -f "$ENV_FILE" "$ENV_FILE.m1-backup.none"; fi
+  if [ -f "$ENV_FILE.m1-backup" ]; then mv -f "$ENV_FILE.m1-backup" "$ENV_FILE"
+  elif [ -f "$ENV_FILE.m1-backup.none" ]; then rm -f "$ENV_FILE" "$ENV_FILE.m1-backup.none"; fi
+  # never leave principiad pointed at the stand-in
+  if [ -f "$ENV_FILE" ] && grep -q "^PRINCIPIA_CLAUDE_BIN=$STANDIN\$" "$ENV_FILE"; then
+    grep -v "^PRINCIPIA_CLAUDE_BIN=$STANDIN\$" "$ENV_FILE" > "$ENV_FILE.tmp" || true
+    install -m 0600 "$ENV_FILE.tmp" "$ENV_FILE" && rm -f "$ENV_FILE.tmp"
+  fi
   systemctl --user restart principiad
-  echo "PASS restore: principiad $(systemctl --user is-active principiad), daemon $(systemctl --user is-active principia-daemon@main)"
+  for _ in $(seq 1 60); do curl -fsS "http://127.0.0.1:${PRINCIPIA_PORT:-7433}/v1/health" >/dev/null 2>&1 && break; sleep 0.5; done
+  echo "PASS restore: principiad $(systemctl --user is-active principiad) (agent CLI: $(grep '^PRINCIPIA_CLAUDE_BIN=' "$ENV_FILE" 2>/dev/null || echo 'claude on PATH')), daemon $(systemctl --user is-active principia-daemon@main)"
 }
 
 step_e() {
