@@ -1,0 +1,21 @@
+# AppArmor profile for Principia's peer-request sandbox (bubblewrap) on Ubuntu 24.04+.
+#
+# Ubuntu 24.04 sets kernel.apparmor_restrict_unprivileged_userns=1, so an unprivileged `bwrap --unshare-all` fails
+# ("bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted", or "setting up uid map: Permission denied").
+# This profile grants the userns permission to /usr/bin/bwrap only; the global restriction stays on for everything
+# else (do NOT set the sysctl to 0). Install once, as root:
+#
+#   sudo install -m 0644 packages/server/systemd/apparmor/principia-bwrap /etc/apparmor.d/principia-bwrap
+#   sudo apparmor_parser -r /etc/apparmor.d/principia-bwrap      # loads now; /etc/apparmor.d is loaded at every boot
+#
+# Check (as the service owner): bwrap --unshare-all --ro-bind /usr /usr --symlink usr/bin /bin \
+#   --symlink usr/lib /lib --symlink usr/lib64 /lib64 --proc /proc --dev /dev -- /bin/true && echo ok
+# `unshare -U -r true` must still fail: only bwrap is allowed.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile principia-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  include if exists <local/principia-bwrap>
+}
