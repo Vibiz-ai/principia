@@ -92,6 +92,8 @@ interface PhoneConn {
   stream: ReturnType<Stream['attachVirtual']> | null
   /** a frame that decrypted arrived: the phone holds the device's key (not just its id) */
   proven: boolean
+  /** a phone pairing through the relay: it may only complete this pairing, with the key from its hs1 */
+  pairing: { pairingId: string; boxPublicKey: string } | null
 }
 
 /** after hs2, a phone that sends no frame that decrypts within this long is dropped (it frees the relay slot) */
@@ -153,7 +155,9 @@ export class RelayTunnel {
           .update(relayTicketFor({ serverId, deviceId: dev.id, staticSPriv, deviceBoxPublic: Buffer.from(dev.boxPublicKey, 'base64url') }))
           .digest('hex'),
       }))
-    this.raw({ t: 'devices', tickets })
+    // phones still pairing (no Tailscale): their reserved device id with the pairing ticket's hash
+    const pairing = this.d.devices.pendingRelayPairings().map((p) => ({ deviceId: p.deviceId, hash: p.ticketHash }))
+    this.raw({ t: 'devices', tickets: [...tickets, ...pairing].slice(0, 1000) })
   }
 
   /** true once the relay said welcome on the current connection */
@@ -186,9 +190,16 @@ export class RelayTunnel {
       this.revTimer = setInterval(() => void this.checkRevision(), this.d.revCheckMs ?? TUNNEL_REV_CHECK_MS)
       this.revTimer.unref()
     }
-    this.unsub ??= this.d.core.bus.subscribe((ev) => {
-      if (ev.body.type === 'device.updated') this.sendDevices()
-    })
+    if (!this.unsub) {
+      const offBus = this.d.core.bus.subscribe((ev) => {
+        if (ev.body.type === 'device.updated') this.sendDevices()
+      })
+      const offPairing = this.d.devices.onPairingStarted(() => this.sendDevices())
+      this.unsub = () => {
+        offBus()
+        offPairing()
+      }
+    }
     const url = this.d.relayUrl.replace(/\/+$/, '').replace(/^http(s?):/, 'ws$1:') + RELAY_PATHS.server
     const WS = this.d.WebSocketImpl ?? WebSocket
     const ws = new WS(url, { maxPayload: 2 * 1024 * 1024 })
@@ -270,7 +281,7 @@ export class RelayTunnel {
       case 'pong':
         return
       case 'open':
-        this.phones.set(m.conn, { deviceId: m.deviceId, keys: null, stream: null, proven: false })
+        this.phones.set(m.conn, { deviceId: m.deviceId, keys: null, stream: null, proven: false, pairing: null })
         return
       case 'close':
         this.phones.get(m.conn)?.stream?.close()
@@ -295,6 +306,11 @@ export class RelayTunnel {
       return this.drop(conn, 'bad frame')
     }
     p.proven = true
+    if (p.pairing) {
+      if (inner.t === 'cmd') void this.onPairingCmd(conn, p, inner.id, inner.req)
+      else this.drop(conn, 'pairing only')
+      return
+    }
     if (inner.t === 'cmd') void this.onCmd(conn, p, inner.id, inner.req)
     else if (inner.t === 'stream.c') {
       if (!p.stream) {
@@ -333,12 +349,21 @@ export class RelayTunnel {
     }
     if (hs.t !== 'hs1' || hs.deviceId !== p.deviceId) return this.drop(conn, 'bad handshake')
     let staticC: Buffer
+    let known = true
     try {
       const dev = this.d.devices.get(hs.deviceId)
       if (dev.revokedAt) return this.drop(conn, 'revoked')
       staticC = Buffer.from(dev.boxPublicKey, 'base64url')
     } catch {
-      return this.drop(conn, 'unknown device')
+      known = false
+      staticC = Buffer.alloc(0)
+    }
+    if (!known) {
+      // not a device yet: only a live pairing that reserved this id, with the phone's new key in hs1
+      const pending = this.d.devices.pendingPairingFor(hs.deviceId)
+      if (!pending || !hs.s) return this.drop(conn, 'unknown device')
+      staticC = Buffer.from(hs.s, 'base64url')
+      p.pairing = { pairingId: pending.pairingId, boxPublicKey: hs.s }
     }
     const k = serverHandshake({
       deviceId: hs.deviceId,
@@ -359,6 +384,18 @@ export class RelayTunnel {
     const p = this.phones.get(conn)
     if (!p?.keys) return
     this.raw({ t: 'frame', conn, data: p.keys.send.seal(Buffer.from(JSON.stringify(inner))).toString('base64url') })
+  }
+
+  /** a pairing tunnel runs device.pair.complete for its own pairing and key only, as the public caller; then closes */
+  private async onPairingCmd(conn: string, p: PhoneConn, id: number, req: CmdRequest): Promise<void> {
+    const pairing = p.pairing!
+    const args = (req.args ?? {}) as { pairingId?: unknown; boxPublicKey?: unknown }
+    if (req.cmd !== 'device.pair.complete' || args.pairingId !== pairing.pairingId || args.boxPublicKey !== pairing.boxPublicKey) {
+      return this.drop(conn, 'pairing only')
+    }
+    const res = await this.d.dispatcher.handle(CmdRequest.parse(req), { kind: 'public' })
+    this.sendInner(conn, { t: 'cmd.res', id, res: res.body })
+    if (res.body.status === 'ok') this.d.core.log.info('tunnel: device paired through the relay', { deviceId: p.deviceId })
   }
 
   private async onCmd(conn: string, p: PhoneConn, id: number, req: CmdRequest): Promise<void> {

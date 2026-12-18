@@ -17,6 +17,13 @@ import {
 import type { Core } from './core.ts'
 import { toDevice } from './rows.ts'
 import { b64u, iso, randomToken, safeEqual, sha256Hex } from './util.ts'
+import { hkdfSync } from 'node:crypto'
+import { PAIR_TICKET_SALT, relayTicketInfo } from '@principia/protocol'
+
+/** A pairing's relay ticket (protocol PAIR_TICKET_SALT), from the QR's one-time secret. */
+export function pairTicketFor(p: { serverId: string; deviceId: string; secret: string }): string {
+  return Buffer.from(hkdfSync('sha256', Buffer.from(p.secret, 'utf8'), Buffer.from(PAIR_TICKET_SALT), relayTicketInfo(p.serverId, p.deviceId), 32)).toString('base64url')
+}
 
 export const PAIRING_TTL_MS = 5 * 60_000
 /** a presence proof is accepted this long around the server's clock */
@@ -95,14 +102,15 @@ export class Devices {
     const { db, clock, config } = this.core
     const id = this.identity()
     const pairingId = newId('pairing', clock.now())
+    const deviceId = newId('device', clock.now())
     const secret = randomToken(32)
     const expiresAt = iso(clock.now() + PAIRING_TTL_MS)
-    db.run('INSERT INTO pairings(id, secret_hash, name, expires_at) VALUES (:id, :h, :name, :expiresAt)', {
-      id: pairingId,
-      h: sha256Hex(secret),
-      name: name ?? null,
-      expiresAt,
-    })
+    // the relay lists this pairing's ticket hash until it is used or expires, so a phone can pair without Tailscale
+    const ticketHash = sha256Hex(pairTicketFor({ serverId: id.serverId, deviceId, secret }))
+    db.run(
+      'INSERT INTO pairings(id, secret_hash, name, expires_at, device_id, ticket_hash) VALUES (:id, :h, :name, :expiresAt, :deviceId, :ticketHash)',
+      { id: pairingId, h: sha256Hex(secret), name: name ?? null, expiresAt, deviceId, ticketHash },
+    )
     const qr: PairingQr = {
       v: 1,
       serverId: id.serverId,
@@ -112,23 +120,47 @@ export class Devices {
       relayUrl: config.relayUrl,
       tailnetUrl: config.tailnetUrl,
       pairingId,
+      deviceId,
       secret,
       expiresAt,
     }
+    for (const l of this.pairingListeners) l()
     return { pairingId, qr, uri: `principia://pair?d=${Buffer.from(JSON.stringify(qr)).toString('base64url')}` }
+  }
+
+  private readonly pairingListeners = new Set<() => void>()
+  /** called whenever a pairing starts (the relay tunnel re-sends its allow list) */
+  onPairingStarted(l: () => void): () => void {
+    this.pairingListeners.add(l)
+    return () => this.pairingListeners.delete(l)
+  }
+
+  /** pairings a phone may still use through the relay: reserved device id and the sha256 hex of its pairing ticket */
+  pendingRelayPairings(): Array<{ pairingId: string; deviceId: string; ticketHash: string }> {
+    return this.core.db
+      .all<{ id: string; device_id: string; ticket_hash: string }>(
+        'SELECT id, device_id, ticket_hash FROM pairings WHERE used_at IS NULL AND expires_at > :now AND device_id IS NOT NULL AND ticket_hash IS NOT NULL',
+        { now: iso(this.core.clock.now()) },
+      )
+      .map((r) => ({ pairingId: r.id, deviceId: r.device_id, ticketHash: r.ticket_hash }))
+  }
+
+  /** the live (unused, unexpired) pairing that reserved this device id, or null */
+  pendingPairingFor(deviceId: string): { pairingId: string } | null {
+    return this.pendingRelayPairings().find((p) => p.deviceId === deviceId) ?? null
   }
 
   pairComplete(a: { pairingId: string; secret: string; name: string; platform: DevicePlatform; signPublicKey: string; boxPublicKey: string }): { device: Device; token: string } {
     const { db, clock, bus } = this.core
     return db.tx(() => {
-      const p = db.get<{ secret_hash: string; expires_at: string; used_at: string | null }>('SELECT * FROM pairings WHERE id = :id', { id: a.pairingId })
+      const p = db.get<{ secret_hash: string; expires_at: string; used_at: string | null; device_id: string | null }>('SELECT * FROM pairings WHERE id = :id', { id: a.pairingId })
       // one answer for every failure: no oracle for which part was wrong
       const fail = () => new PrincipiaError('unauthorized', 'pairing code is invalid, used or expired', { hint: 'start pairing again on the server' })
       if (!p || p.used_at || Date.parse(p.expires_at) < clock.now() || !safeEqual(p.secret_hash, sha256Hex(a.secret))) throw fail()
       ed25519PublicFromRaw(a.signPublicKey)
       const token = randomToken(32)
       const now = iso(clock.now())
-      const id = newId('device', clock.now())
+      const id = p.device_id ?? newId('device', clock.now())
       db.run('UPDATE pairings SET used_at = :now WHERE id = :id', { id: a.pairingId, now })
       db.run(
         `INSERT INTO devices(id, name, platform, sign_public_key, box_public_key, token_hash, paired_at, last_seen_at)

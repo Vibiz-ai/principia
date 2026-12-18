@@ -108,4 +108,9 @@ ALTER TABLE agents ADD COLUMN active_since TEXT;
 -- Claude Code --permission-mode the agent runs with (NULL: Claude Code's default)
 ALTER TABLE agents ADD COLUMN permission_mode TEXT;
 `,
+  /* 4 */ `
+-- the device id a pairing will create, reserved at start (pairing through the relay)
+ALTER TABLE pairings ADD COLUMN device_id TEXT;
+ALTER TABLE pairings ADD COLUMN ticket_hash TEXT;
+`,
 ]

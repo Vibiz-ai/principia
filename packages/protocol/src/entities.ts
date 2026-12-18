@@ -380,6 +380,8 @@ export const PairingQr = z.object({
   /** the direct address over Tailscale (fallback when the relay is down) */
   tailnetUrl: z.string().nullable(),
   pairingId: z.string().min(1),
+  /** the device id this pairing will create, reserved at start: lets the phone pair through the relay */
+  deviceId: DeviceId.optional(),
   /** one-time secret (base64url, 32 bytes) */
   secret: z.string().min(16),
   expiresAt: Timestamp,

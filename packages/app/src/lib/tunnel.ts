@@ -14,7 +14,7 @@ import {
   type StreamClientMsg,
 } from '@principia/protocol'
 import { fromB64u, fromUtf8, toB64u, utf8 } from './b64u.ts'
-import { clientTunnelKeys, FrameCipher, generateBoxKeyPair, relayTicket } from './crypto.ts'
+import { clientTunnelKeys, FrameCipher, generateBoxKeyPair, pairTicket, relayTicket } from './crypto.ts'
 import { messageText, TransportError, type StreamConn, type StreamHandlers, type Transport, type WsFactory, type WsLike } from './transport.ts'
 
 export interface TunnelOptions {
@@ -26,6 +26,11 @@ export interface TunnelOptions {
   /** the server's X25519 public key from the QR */
   serverBoxPublic: Uint8Array
   ws: WsFactory
+  /**
+   * pairing through the relay: the QR's one-time secret gives the relay ticket, and hs1 carries our new static box
+   * public key. Such a tunnel runs device.pair.complete only.
+   */
+  pairing?: { secret: string; boxPublic: Uint8Array }
   handshakeTimeoutMs?: number
   callTimeoutMs?: number
 }
@@ -76,9 +81,11 @@ export class TunnelTransport implements Transport {
       }
       ws.onopen = () => {
         // the relay gives us a slot on the server only once our ticket checks out; hs1 follows in order
-        const ticket = relayTicket({ serverId: o.serverId, deviceId: o.deviceId, boxSecret: o.boxSecret, serverBoxPublic: o.serverBoxPublic })
+        const ticket = o.pairing
+          ? pairTicket({ serverId: o.serverId, deviceId: o.deviceId, secret: o.pairing.secret })
+          : relayTicket({ serverId: o.serverId, deviceId: o.deviceId, boxSecret: o.boxSecret, serverBoxPublic: o.serverBoxPublic })
         ws.send(JSON.stringify({ t: 'auth', ticket } satisfies RelayPhoneMsg))
-        const hs1: TunnelHandshake = { t: 'hs1', v: 1, deviceId: o.deviceId, e: toB64u(eph.publicKey) }
+        const hs1: TunnelHandshake = { t: 'hs1', v: 1, deviceId: o.deviceId, e: toB64u(eph.publicKey), ...(o.pairing ? { s: toB64u(o.pairing.boxPublic) } : {}) }
         ws.send(JSON.stringify({ t: 'frame', data: toB64u(utf8(JSON.stringify(hs1))) }))
       }
       ws.onerror = () => {}

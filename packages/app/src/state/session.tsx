@@ -98,13 +98,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     async (link: string) => {
       const qr = parsePairingLink(link)
       if (!(await biometricsReady())) throw new PairingError('Set up Face ID or a fingerprint first: risky approvals need it.')
-      if (!qr.tailnetUrl) {
-        throw new PairingError('Pairing needs the server’s Tailscale address. Turn on Tailscale on the server and show a new code.')
-      }
       const keys = generateDeviceKeys()
-      const client = new PrincipiaClient({ transport: new DirectTransport({ baseUrl: qr.tailnetUrl, token: null, fetch: fetcher, ws }) })
+      // through the relay when the server reserved a device id (no Tailscale needed on the phone), else over Tailscale
+      const transport =
+        qr.relayUrl && qr.deviceId
+          ? new TunnelTransport({
+              relayUrl: qr.relayUrl,
+              serverId: qr.serverId,
+              deviceId: qr.deviceId,
+              boxSecret: keys.box.secret,
+              serverBoxPublic: fromB64u(qr.serverBoxPublicKey),
+              ws,
+              pairing: { secret: qr.secret, boxPublic: keys.box.publicKey },
+            })
+          : qr.tailnetUrl
+            ? new DirectTransport({ baseUrl: qr.tailnetUrl, token: null, fetch: fetcher, ws })
+            : null
+      if (!transport) throw new PairingError('This code has no way to reach the server. Show a new code on the server.')
+      const client = new PrincipiaClient({ transport })
       const platform = Platform.OS === 'android' ? 'android' : 'ios'
-      const { device, token } = await client.cmd('device.pair.complete', pairCompleteArgs(qr, keys, Device.deviceName ?? 'Phone', platform))
+      let paired: { device: import('@principia/protocol').Device; token: string }
+      try {
+        paired = await client.cmd('device.pair.complete', pairCompleteArgs(qr, keys, Device.deviceName ?? 'Phone', platform))
+      } finally {
+        transport.close()
+      }
+      const { device, token } = paired
       const pairing = pairingFrom(qr, device)
       await saveSession(pairing, token, keys)
       start({ pairing, token, boxSecret: keys.box.secret })

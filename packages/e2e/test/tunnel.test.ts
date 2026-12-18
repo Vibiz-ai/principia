@@ -168,3 +168,79 @@ describe('phone -> relay -> principiad tunnel (app client, real relay, real prin
     tunnel.close()
   }, 30_000)
 })
+
+describe('pairing through the relay (no Tailscale on the phone)', () => {
+  async function startOnly() {
+    const store = new RelayStore(await sqliteAdapter(':memory:'))
+    await store.migrate()
+    relay = await startRelay({ store, push: async () => ({ ok: true }) })
+    const relayUrl = `http://127.0.0.1:${relay.port}`
+    dir = mkdtempSync(join(tmpdir(), 'ptun-'))
+    // no tailnetUrl at all: the relay is the only way in
+    const config = loadConfig({}, { dataDir: dir, runDir: dir, port: 0, socketPath: join(dir, 'p.sock'), relayUrl, tailnetUrl: null, webDir: null })
+    srv = await createPrincipiad({ config, daemon: new FakeDaemon(), logLevel: 'warn' })
+    await srv.listen()
+    await until('relay welcome', () => srv!.tunnel?.connected())
+    const owner = { kind: 'owner' as const, deviceId: null }
+    const start = (await srv.dispatcher.handle({ cmd: 'device.pair.start', args: { name: 'phone' }, idempotencyKey: `pair-start-${Math.random()}`, wait: 0 }, owner)).body as any
+    return { relayUrl, qr: start.result.qr }
+  }
+  const completeArgs = (qr: any, keys: ReturnType<typeof generateDeviceKeys>) => ({
+    pairingId: qr.pairingId,
+    secret: qr.secret,
+    name: 'iPhone',
+    platform: 'ios',
+    signPublicKey: toB64u(keys.sign.publicKey),
+    boxPublicKey: toB64u(keys.box.publicKey),
+  })
+
+  it('pairs with only the QR, then the new device reconnects with its own ticket', async () => {
+    const { relayUrl, qr } = await startOnly()
+    expect(qr.deviceId).toMatch(/^dev_/)
+    expect(qr.tailnetUrl).toBeNull()
+    const keys = generateDeviceKeys()
+    const pairing = new TunnelTransport({
+      relayUrl,
+      serverId: qr.serverId,
+      deviceId: qr.deviceId,
+      boxSecret: keys.box.secret,
+      serverBoxPublic: fromB64u(qr.serverBoxPublicKey),
+      ws: nodeWs,
+      pairing: { secret: qr.secret, boxPublic: keys.box.publicKey },
+    })
+    // a pairing tunnel runs nothing but device.pair.complete
+    const res = (await pairing.call({ cmd: 'device.pair.complete', args: completeArgs(qr, keys), idempotencyKey: 'pair-relay-0001', wait: 0 })) as any
+    expect(res.status).toBe('ok')
+    expect(res.result.device.id).toBe(qr.deviceId)
+    pairing.close()
+
+    const tunnel = new TunnelTransport({ relayUrl, serverId: qr.serverId, deviceId: qr.deviceId, boxSecret: keys.box.secret, serverBoxPublic: fromB64u(qr.serverBoxPublicKey), ws: nodeWs })
+    const st = await until('device tunnel', async () => {
+      try {
+        return await tunnel.call({ cmd: 'status', args: {}, wait: 0 })
+      } catch {
+        return null
+      }
+    })
+    expect((await st)!.status).toBe('ok')
+    tunnel.close()
+  })
+
+  it('a pairing tunnel cannot run anything else, and a wrong secret never gets in', async () => {
+    const { relayUrl, qr } = await startOnly()
+    const keys = generateDeviceKeys()
+    const opts = { relayUrl, serverId: qr.serverId, deviceId: qr.deviceId, boxSecret: keys.box.secret, serverBoxPublic: fromB64u(qr.serverBoxPublicKey), ws: nodeWs, handshakeTimeoutMs: 3000, callTimeoutMs: 3000 }
+    const nosy = new TunnelTransport({ ...opts, pairing: { secret: qr.secret, boxPublic: keys.box.publicKey } })
+    await expect(nosy.call({ cmd: 'status', args: {}, wait: 0 })).rejects.toThrow()
+    nosy.close()
+    // pair.complete with a different key than the one in its handshake is refused too
+    const other = generateDeviceKeys()
+    const swap = new TunnelTransport({ ...opts, pairing: { secret: qr.secret, boxPublic: keys.box.publicKey } })
+    await expect(swap.call({ cmd: 'device.pair.complete', args: completeArgs(qr, other), idempotencyKey: 'pair-swap-0001', wait: 0 })).rejects.toThrow()
+    swap.close()
+    const wrong = new TunnelTransport({ ...opts, pairing: { secret: 'x'.repeat(43), boxPublic: keys.box.publicKey } })
+    await expect(wrong.call({ cmd: 'device.pair.complete', args: completeArgs(qr, keys), idempotencyKey: 'pair-wrong-0001', wait: 0 })).rejects.toThrow()
+    wrong.close()
+    expect(srv!.services.devices.list(true)).toEqual([])
+  })
+})

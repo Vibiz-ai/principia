@@ -73,6 +73,16 @@ export const RELAY_PHONE_AUTH_MS = 5_000
 export function relayTicketInfo(serverId: string, deviceId: string): string {
   return `${serverId}\n${deviceId}`
 }
+
+/**
+ * Pairing through the relay (no Tailscale on the phone). device.pair.start reserves the device id and puts it in the
+ * QR; until the pairing is used or expires principiad lists that id with the hash of a pairing ticket derived from
+ * the QR's one-time secret:
+ *   pairTicket = base64url(HKDF-SHA256(ikm = utf8(secret), salt = utf8(PAIR_TICKET_SALT), info = serverId\ndeviceId, 32))
+ * The phone's hs1 then carries its new static box key (`s`); that tunnel can only run device.pair.complete for that
+ * pairing, with that key. After pairing the phone reconnects with its normal relay ticket.
+ */
+export const PAIR_TICKET_SALT = 'principia-pair-ticket-v1'
 export const RELAY_AUTH_HEADERS = { key: 'x-principia-key', at: 'x-principia-at', sig: 'x-principia-sig' } as const
 export function relayAuthString(method: string, path: string, at: string, bodySha256Hex: string): string {
   return `principia-relay-v1\n${method.toUpperCase()}\n${path}\n${at}\n${bodySha256Hex}`
@@ -142,7 +152,8 @@ export type RelayPhoneMsg = z.infer<typeof RelayPhoneMsg>
 
 /** The handshake, as the first plaintext frames (data = base64url of the JSON). */
 export const TunnelHandshake = z.discriminatedUnion('t', [
-  z.object({ t: z.literal('hs1'), v: z.literal(1), deviceId: DeviceId, e: PublicKey32 }),
+  /** `s`: only when pairing through the relay, the phone's new static box key (see PAIR_TICKET_SALT) */
+  z.object({ t: z.literal('hs1'), v: z.literal(1), deviceId: DeviceId, e: PublicKey32, s: PublicKey32.optional() }),
   z.object({ t: z.literal('hs2'), v: z.literal(1), e: PublicKey32 }),
 ])
 export type TunnelHandshake = z.infer<typeof TunnelHandshake>
