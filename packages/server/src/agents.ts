@@ -304,7 +304,8 @@ export class Agents {
     const hooks: Record<string, unknown[]> = {}
     for (const name of CLAUDE_HOOK_NAMES) {
       const tool = name === 'PreToolUse' || name === 'PostToolUse' || name === 'PermissionRequest'
-      const hook = { type: 'command', command: `${this.core.config.hookBin} hook`, ...(name === 'PermissionRequest' ? { timeout: PERMISSION_HOOK_WAIT_S + 30 } : {}) }
+      // the event name on argv lets the CLI arm the right deadline (PermissionRequest waits for the owner)
+      const hook = { type: 'command', command: `${this.core.config.hookBin} hook ${name}`, ...(name === 'PermissionRequest' ? { timeout: PERMISSION_HOOK_WAIT_S + 30 } : {}) }
       hooks[name] = [{ ...(tool ? { matcher: '*' } : {}), hooks: [hook] }]
     }
     return JSON.stringify({ hooks }, null, 2)

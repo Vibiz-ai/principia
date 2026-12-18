@@ -34,7 +34,9 @@ describe('launch', () => {
     expect(h.srv.resolveBearer(spec.env.PRINCIPIA_TOKEN!)).toMatchObject({ kind: 'agent' })
     const settings = JSON.parse(readFileSync(spec.args[spec.args.indexOf('--settings') + 1]!, 'utf8'))
     expect(Object.keys(settings.hooks)).toEqual(expect.arrayContaining(['SessionStart', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Stop', 'PreCompact', 'SessionEnd']))
-    expect(settings.hooks.Stop[0].hooks[0].command).toBe('principia hook')
+    expect(settings.hooks.Stop[0].hooks[0].command).toBe('principia hook Stop')
+    // the CLI arms PermissionRequest's long wait from argv
+    expect(settings.hooks.PermissionRequest[0].hooks[0].command).toBe('principia hook PermissionRequest')
     expect(settings.hooks.PermissionRequest[0].hooks[0].timeout).toBeGreaterThan(600)
     // the secret never reached a log line
     expect(h.logs.join('')).not.toContain('hunter2secret')

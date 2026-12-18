@@ -11,7 +11,8 @@
   },
   "scripts": {
     "typecheck": "pnpm -r --if-present typecheck",
-    "test": "pnpm -r --if-present test"
+    "test": "pnpm -r --if-present test",
+    "build": "pnpm --filter @principia/web build"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
