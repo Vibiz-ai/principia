@@ -23,7 +23,7 @@ export function TerminalView({ agentId, isWriter }: { agentId: string; isWriter:
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
       cursorBlink: false,
       scrollback: 5000,
-      theme: { background: '#0b1220', foreground: '#e6edf5', cursor: '#0081C0' },
+      theme: { background: '#050606', foreground: '#CDD4D6', cursor: '#EDF1F2', cursorAccent: '#050606', selectionBackground: 'rgba(255,255,255,0.18)' },
     })
     const fit = new FitAddon()
     term.loadAddon(fit)

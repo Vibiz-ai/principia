@@ -7,6 +7,7 @@ import { ClientProvider } from '../src/lib/hooks.tsx'
 afterEach(() => {
   cleanup()
   globalThis.location.hash = ''
+  globalThis.localStorage?.clear()
 })
 
 export function renderWith(client: PrincipiaClient, ui: ReactElement) {

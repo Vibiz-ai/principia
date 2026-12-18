@@ -213,6 +213,8 @@ export class Devices {
       throw new PrincipiaError('bad_signature', 'presence proof from an unknown device')
     }
     if (device.revokedAt) throw new PrincipiaError('revoked', 'the device that signed this proof is revoked')
+    // presence means Face ID / a fingerprint on a phone: a browser has neither, whatever key it holds
+    if (device.platform !== 'ios' && device.platform !== 'android') throw new PrincipiaError('presence_required', 'risky approvals need Face ID on a paired phone', { hint: 'approve it from the phone app' })
     const at = Date.parse(proof.at)
     if (!Number.isFinite(at) || Math.abs(at - this.core.clock.now()) > PRESENCE_SKEW_MS) throw new PrincipiaError('bad_signature', 'presence proof is too old or from the future')
     const ok = verify(null, Buffer.from(presenceSigningString(approvalId, decision, proof.at)), ed25519PublicFromRaw(device.signPublicKey), Buffer.from(proof.signature, 'base64url'))

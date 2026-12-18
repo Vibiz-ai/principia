@@ -29,6 +29,7 @@ import { z } from 'zod'
 import { serverIdOfKey, sha256Hex, verifyDetached, verifyEnvelope } from './crypto.ts'
 import type { PushSender } from './push.ts'
 import type { RelayStore } from './store.ts'
+import { serveWeb } from './web.ts'
 
 export const AUTH_SKEW_MS = 60_000
 export const PUSH_COLLAPSE_WINDOW_MS = 60_000
@@ -43,6 +44,8 @@ export interface RelayAppOptions {
   cronSecret?: string
   /** this deployment's revision (Cloud Run K_REVISION), in /v1/health */
   revision?: string
+  /** the built web client (packages/web/dist) to serve at `/`; unset = no web client (routes outside /v1 are 404) */
+  webDir?: string
 }
 
 /** Contract gap filler: the unregister body (relay.ts names the path but no schema). */
@@ -186,6 +189,10 @@ export function createRelayApp(opts: RelayAppOptions): Hono<Env> {
     if (!opts.cronSecret || c.req.header('authorization') !== `Bearer ${opts.cronSecret}`) fail('unauthorized', 'cron only')
     return c.json({ ok: true, purged: await store.purge(now()) })
   })
+
+  // ---- the web client (last: every /v1 route above wins) ----
+
+  if (opts.webDir) serveWeb(app, opts.webDir)
 
   return app
 }

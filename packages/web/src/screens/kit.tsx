@@ -1,0 +1,267 @@
+/**
+ * The web client's look: the phone's kit (packages/app/src/ui/kit.tsx + theme.ts) as DOM + CSS. Principia v1's
+ * stone: near-black, cool greys, white as the only highlight. No warm colour; "needs you" is ink (white).
+ */
+import type { AgentState } from '@principia/protocol'
+import { useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from 'react'
+
+export const colors = {
+  bg: '#0A0C0D',
+  panel: '#161A1C',
+  raised: '#1D2225',
+  ink: '#EDF1F2',
+  soft: '#CDD4D6',
+  muted: '#98A2A6',
+  faint: '#6C777B',
+  ok: '#A7C1B0',
+  fail: '#E3868F',
+  run: '#C3CBCE',
+}
+
+export const STATE_LABEL: Record<AgentState, string> = {
+  idle: 'Idle',
+  busy: 'Working',
+  needs_input: 'Asks you',
+  needs_permission: 'Needs approval',
+  compacting: 'Compacting',
+  done: 'Done',
+  failed: 'Failed',
+  interrupted: 'Interrupted',
+}
+
+export const STATE_COLOR: Record<AgentState, string> = {
+  idle: colors.faint,
+  busy: colors.run,
+  needs_input: colors.ink,
+  needs_permission: colors.ink,
+  compacting: colors.run,
+  done: colors.ok,
+  failed: colors.fail,
+  interrupted: colors.fail,
+}
+
+export const STATE_RUNNING: Record<AgentState, boolean> = {
+  idle: false,
+  busy: true,
+  needs_input: false,
+  needs_permission: false,
+  compacting: true,
+  done: false,
+  failed: false,
+  interrupted: false,
+}
+
+/** "4m", "2h", "3d" (no suffix, like the phone). */
+export function ago(iso: string | null | undefined, now: number = Date.now()): string {
+  if (!iso) return '—'
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000))
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m`
+  if (s < 86400) return `${Math.floor(s / 3600)}h`
+  return `${Math.floor(s / 86400)}d`
+}
+
+/** "in 3h" / "4m ago" */
+export function relative(iso: string | null | undefined, now: number = Date.now()): string {
+  if (!iso) return '—'
+  const ms = Date.parse(iso) - now
+  const a = ago(new Date(now - Math.abs(ms)).toISOString(), now)
+  return ms > 0 ? `in ${a}` : `${a} ago`
+}
+
+export function clock(iso: string): string {
+  const d = new Date(iso)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/** v1's square status tile; running ones pulse (not with prefers-reduced-motion). */
+export function Tile({ color, running, size = 8, label }: { color: string; running?: boolean; size?: number; label?: string }) {
+  return (
+    <span
+      className={`tile${running ? ' tile-run' : ''}`}
+      style={{ width: size, height: size, background: color }}
+      {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
+    />
+  )
+}
+
+export function StateTile({ state, size }: { state: AgentState; size?: number }) {
+  return <Tile color={STATE_COLOR[state]} running={STATE_RUNNING[state]} size={size} />
+}
+
+export function StateText({ state }: { state: AgentState }) {
+  return <span style={{ color: STATE_COLOR[state] }}>{STATE_LABEL[state]}</span>
+}
+
+/** Round monogram (or the picture) with the status tile in its corner. */
+export function Avatar({ name, state, size = 44, image }: { name: string; state?: AgentState | undefined; size?: number; image?: string | null | undefined }) {
+  const letter = (name.trim()[0] ?? '?').toUpperCase()
+  return (
+    <span className="avatar" style={{ width: size, height: size }} aria-hidden="true">
+      {image ? <img src={image} alt="" width={size - 2} height={size - 2} /> : <span className="avatar-letter" style={{ fontSize: Math.round(size * 0.38) }}>{letter}</span>}
+      {state ? (
+        <span className="avatar-tile">
+          <StateTile state={state} />
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
+/** Cinzel small-caps label with a rule that fades out. */
+export function Kicker({ text, as: As = 'h2', id }: { text: string; as?: 'h2' | 'h3'; id?: string }) {
+  return (
+    <div className="kicker">
+      <As className="kicker-text" id={id}>
+        {text}
+      </As>
+      <span className="kicker-rule" aria-hidden="true" />
+    </div>
+  )
+}
+
+export function Title({ children, sub }: { children: ReactNode; sub?: ReactNode }) {
+  return (
+    <header className="page-head">
+      <h1 className="display">{children}</h1>
+      {sub ? <p className="muted page-sub">{sub}</p> : null}
+    </header>
+  )
+}
+
+type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'primary' | 'secondary' | 'danger'; small?: boolean; busy?: boolean }
+
+/** primary: white pill with black text; secondary: glass pill; danger: rose text on glass. */
+export function Button({ kind = 'secondary', small, busy, className, children, disabled, ...rest }: BtnProps) {
+  return (
+    <button
+      type="button"
+      {...rest}
+      disabled={disabled || busy}
+      aria-busy={busy || undefined}
+      className={`btn btn-${kind}${small ? ' btn-small' : ''}${className ? ` ${className}` : ''}`}
+    >
+      {children}
+    </button>
+  )
+}
+
+/** Round glass button for icons (44px target); always labelled. */
+export function IconButton({ label, filled, size = 44, children, className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; filled?: boolean; size?: number }) {
+  return (
+    <button type="button" {...rest} aria-label={label} title={label} className={`icon-btn${filled ? ' icon-btn-filled' : ''}${className ? ` ${className}` : ''}`} style={{ width: size, height: size }}>
+      {children}
+    </button>
+  )
+}
+
+export function Card({ children, className, ...rest }: { children: ReactNode; className?: string } & HTMLAttributes<HTMLElement>) {
+  return (
+    <article {...rest} className={`card${className ? ` ${className}` : ''}`}>
+      {children}
+    </article>
+  )
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <p className="empty">{children}</p>
+}
+
+export function ErrorLine({ text, onClose }: { text: string | null | undefined; onClose?: () => void }) {
+  if (!text) return null
+  return (
+    <div className="error" role="alert">
+      <span>{text}</span>
+      {onClose ? (
+        <button type="button" className="link" onClick={onClose} aria-label="Dismiss">
+          ×
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+/** A switch (checkbox with role switch). */
+export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+  return (
+    <label className="switch">
+      <input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span aria-hidden="true" />
+    </label>
+  )
+}
+
+/** Copies text; says "Copied" for a moment. */
+export function CopyButton({ text, label = 'Copy', small = true, kind = 'secondary' }: { text: string; label?: string; small?: boolean; kind?: 'primary' | 'secondary' }) {
+  const [done, setDone] = useState(false)
+  return (
+    <Button
+      kind={kind}
+      small={small}
+      onClick={() => {
+        void globalThis.navigator?.clipboard?.writeText(text).then(
+          () => {
+            setDone(true)
+            setTimeout(() => setDone(false), 1500)
+          },
+          () => undefined,
+        )
+      }}
+    >
+      {done ? 'Copied' : label}
+    </Button>
+  )
+}
+
+// ---- icons (the phone's set, 24×24 strokes) ---------------------------------------------------------------------
+
+type P = { size?: number; color?: string; width?: number }
+
+function Icon({ size = 18, color = 'currentColor', width = 1.9, children }: P & { children: ReactNode }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      {children}
+    </svg>
+  )
+}
+
+export const MenuIcon = (p: P) => <Icon {...p}><path d="M4 7h16M4 12h16M4 17h10" /></Icon>
+export const PlusIcon = (p: P) => <Icon {...p}><path d="M12 5v14M5 12h14" /></Icon>
+export const BackIcon = (p: P) => <Icon {...p}><path d="M15 18l-6-6 6-6" /></Icon>
+export const ChevronIcon = (p: P) => <Icon {...p}><path d="M9 6l6 6-6 6" /></Icon>
+export const DownIcon = (p: P) => <Icon {...p}><path d="M6 9l6 6 6-6" /></Icon>
+export const SearchIcon = (p: P) => <Icon {...p}><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></Icon>
+export const TerminalIcon = (p: P) => <Icon {...p}><path d="M5 8l4 4-4 4M12 16h7" /></Icon>
+export const ChatIcon = (p: P) => <Icon {...p}><path d="M4 5h16v11H9l-5 4z" /></Icon>
+export const SendIcon = (p: P) => <Icon {...p}><path d="M12 19V5M5 12l7-7 7 7" /></Icon>
+export const HomeIcon = (p: P) => <Icon {...p}><path d="M4 11l8-7 8 7v9H4z" /></Icon>
+export const CalendarIcon = (p: P) => <Icon {...p}><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M9 3v4M15 3v4" /></Icon>
+export const FolderIcon = (p: P) => <Icon {...p}><path d="M3 7l3-3h5l2 2h8v13H3z" /></Icon>
+export const ListIcon = (p: P) => <Icon {...p}><path d="M4 6h16M4 12h16M4 18h10" /></Icon>
+export const KeyIcon = (p: P) => <Icon {...p}><circle cx="8" cy="15" r="4" /><path d="M11 12l9-9M17 6l3 3M15 8l2 2" /></Icon>
+export const XIcon = (p: P) => <Icon {...p}><path d="M6 6l12 12M18 6L6 18" /></Icon>
+export const LinkIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+    <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+  </Icon>
+)
+export const MoreIcon = (p: P) => (
+  <Icon {...p}>
+    <circle cx="5" cy="12" r="1" />
+    <circle cx="12" cy="12" r="1" />
+    <circle cx="19" cy="12" r="1" />
+  </Icon>
+)
+export const ExitIcon = (p: P) => <Icon {...p}><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10" /></Icon>
+
+/** v1's arch mark. */
+export function ArchMark({ size = 26 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" fill="none" strokeLinecap="round" aria-hidden="true" focusable="false">
+      <path d="M14 11h36" stroke="rgba(255,255,255,0.3)" strokeWidth={3} />
+      <path d="M12 52h40M17 52V32a15 15 0 0 1 30 0v20" stroke="rgba(255,255,255,0.92)" strokeWidth={3} />
+      <path d="M24 52V33a8 8 0 0 1 16 0v19" stroke="rgba(255,255,255,0.42)" strokeWidth={3} />
+    </svg>
+  )
+}

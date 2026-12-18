@@ -198,6 +198,9 @@ describe('dispatch: approvals', () => {
     expect(pending.approval).toMatchObject({ kind: 'risky_action', risky: true })
     const apId = pending.approval.id
     expect(errCode(await h.call('approval.decide', { approvalId: apId, decision: 'approve' }))).toBe('presence_required')
+    // a browser's valid signature is still no Face ID
+    const browser = await pairPhone(h, 'web')
+    expect(errCode(await h.call('approval.decide', { approvalId: apId, decision: 'approve', presence: browser.prove(apId) }))).toBe('presence_required')
     const forged = { ...phone.prove(apId), signature: phone.prove(apId, 'deny').signature }
     expect(errCode(await h.call('approval.decide', { approvalId: apId, decision: 'approve', presence: forged }))).toBe('bad_signature')
     await h.ok('approval.decide', { approvalId: apId, decision: 'approve', presence: phone.prove(apId) }, { caller: { kind: 'owner', deviceId: phone.deviceId } })

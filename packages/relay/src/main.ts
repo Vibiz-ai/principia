@@ -3,6 +3,7 @@
  * Env: PORT (default 8080), HOST (default 0.0.0.0), DATABASE_URL (Postgres; else RELAY_SQLITE_PATH or in-memory
  * SQLite), EXPO_ACCESS_TOKEN (optional), CRON_SECRET (optional, enables GET /v1/cron/purge), RELAY_TRUST_PROXY=1
  * behind a proxy that appends the client address to X-Forwarded-For (Cloud Run): per-address caps use that address.
+ * RELAY_WEB_DIR (optional): the built web client (packages/web/dist) to serve at `/` (the image sets /app/web).
  */
 import type { IncomingMessage } from 'node:http'
 import { expoPushSender } from './push.ts'
@@ -25,9 +26,10 @@ const relay = await startRelay({
   ...(process.env.CRON_SECRET ? { cronSecret: process.env.CRON_SECRET } : {}),
   ...(process.env.RELAY_TRUST_PROXY === '1' ? { clientIp: forwardedFor } : {}),
   ...(process.env.K_REVISION ? { revision: process.env.K_REVISION } : {}),
+  ...(process.env.RELAY_WEB_DIR ? { webDir: process.env.RELAY_WEB_DIR } : {}),
   log: (m) => console.log(`[relay] ${m}`),
 })
-console.log(`[relay] listening on :${relay.port} (${store.db.dialect})`)
+console.log(`[relay] listening on :${relay.port} (${store.db.dialect})${process.env.RELAY_WEB_DIR ? `, web client from ${process.env.RELAY_WEB_DIR}` : ''}`)
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.once(sig, async () => {

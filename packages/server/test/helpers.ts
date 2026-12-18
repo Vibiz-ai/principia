@@ -114,7 +114,7 @@ export function gitRepo(dir: string): string {
 }
 
 /** a paired phone with its signing key, and a presence proof maker */
-export async function pairPhone(h: Harness): Promise<{ deviceId: string; token: string; prove: (approvalId: string, d?: 'approve' | 'deny') => any }> {
+export async function pairPhone(h: Harness, platform: 'ios' | 'android' | 'web' | 'cli' = 'ios'): Promise<{ deviceId: string; token: string; prove: (approvalId: string, d?: 'approve' | 'deny') => any }> {
   const start = await h.ok('device.pair.start', { name: 'phone' })
   const signKp = generateKeyPairSync('ed25519')
   const boxKp = generateKeyPairSync('x25519')
@@ -124,7 +124,7 @@ export async function pairPhone(h: Harness): Promise<{ deviceId: string; token: 
   }
   const res = await h.ok(
     'device.pair.complete',
-    { pairingId: start.pairingId, secret: start.qr.secret, name: 'iPhone', platform: 'ios', signPublicKey: raw(signKp.publicKey), boxPublicKey: raw(boxKp.publicKey) },
+    { pairingId: start.pairingId, secret: start.qr.secret, name: platform === 'ios' ? 'iPhone' : platform, platform, signPublicKey: raw(signKp.publicKey), boxPublicKey: raw(boxKp.publicKey) },
     { caller: { kind: 'public' } },
   )
   return {

@@ -1,13 +1,10 @@
-import { type Agent, type TranscriptItem } from '@principia/protocol'
+import { type Agent } from '@principia/protocol'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { errorText, useAction, useClient, useConnection, useEvents } from '../lib/hooks.tsx'
-import { ErrorBar, StatePill, ago } from '../lib/ui.tsx'
-import { Transcript } from './AgentDetail.tsx'
+import { Thread, useAgentThread } from './AgentDetail.tsx'
+import { ArchMark, Avatar, ChatIcon, ErrorLine, IconButton, SendIcon, StateText, StateTile, TerminalIcon, Tile, ago, colors } from './kit.tsx'
 
 const TerminalView = lazy(() => import('./Terminal.tsx').then((m) => ({ default: m.TerminalView })))
-
-const PAGE = 500
-const MAX_PAGES = 20
 
 /**
  * A guest link: `/guest/s/<shareId>#<token>`. The token stays in the fragment, so it never reaches a server log or a
@@ -32,14 +29,11 @@ export function GuestView() {
   const conn = useConnection()
   const [self, setSelf] = useState<Self | null>(null)
   const [agent, setAgent] = useState<Agent | null>(null)
-  const [items, setItems] = useState<TranscriptItem[]>([])
   const [error, setError] = useState<string | null>(null)
   const [gone, setGone] = useState(false)
-  const [tab, setTab] = useState<'chat' | 'terminal'>('chat')
+  const [view, setView] = useState<'chat' | 'terminal'>('chat')
   const [draft, setDraft] = useState('')
   const draftNo = useRef(0)
-  const lastSeq = useRef(-1)
-  const loadingMore = useRef(false)
   const agentId = self?.agent.id ?? null
 
   const fail = useCallback((e: unknown) => {
@@ -47,6 +41,8 @@ export function GuestView() {
     if (/revoked|unknown token|expired/i.test(text) || (e as { code?: string })?.code === 'unauthorized' || (e as { code?: string })?.code === 'revoked') setGone(true)
     else setError(text)
   }, [])
+
+  const { items, loadMore, lastSeq } = useAgentThread(agentId, fail)
 
   const loadSelf = useCallback(() => {
     client.cmd('share.self', {}).then((r) => {
@@ -56,31 +52,7 @@ export function GuestView() {
     }, fail)
   }, [client, fail])
 
-  const loadMore = useCallback(async () => {
-    if (!agentId || loadingMore.current) return
-    loadingMore.current = true
-    try {
-      for (let i = 0; i < MAX_PAGES; i++) {
-        const r = await client.cmd('agent.read', { agentId, after: lastSeq.current, limit: PAGE })
-        if (r.status !== 'ok') break
-        const fresh = r.result.items.filter((it) => it.seq > lastSeq.current)
-        if (fresh.length) {
-          lastSeq.current = fresh[fresh.length - 1]!.seq
-          setItems((old) => [...old, ...fresh])
-        }
-        if (r.result.items.length < PAGE) break
-      }
-    } catch (e) {
-      fail(e)
-    } finally {
-      loadingMore.current = false
-    }
-  }, [client, agentId, fail])
-
   useEffect(() => loadSelf(), [loadSelf])
-  useEffect(() => {
-    void loadMore()
-  }, [loadMore])
 
   useEvents((e) => {
     if (!agentId) return
@@ -107,87 +79,86 @@ export function GuestView() {
 
   if (gone) {
     return (
-      <div className="connect">
-        <h1 className="brand">Principia</h1>
-        <p>This link was revoked or has expired. Ask the person who shared it for a new one.</p>
-      </div>
+      <main className="connect">
+        <ArchMark size={44} />
+        <h1 className="display">Principia</h1>
+        <p className="soft">This link was revoked or has expired. Ask the person who shared it for a new one.</p>
+      </main>
     )
   }
 
   const work = self?.mode === 'work'
   return (
-    <div className="app guest">
-      <header className="top">
-        <span className="brand">Principia</span>
-        <span className={`dot dot-${conn}`} title={`live updates: ${conn}`} aria-label={`connection ${conn}`} />
-        {self ? <span className="badge-mode">{work ? 'Work here' : 'Watch'}</span> : null}
-      </header>
-      <main className="main">
-        <div className="agent">
-          <header className="agent-head">
-            <div>
-              <h2>{agent?.name ?? '…'}</h2>
-              <p className="muted">
-                Shared with you{agent ? ` · ${ago(agent.lastEventAt ?? agent.updatedAt)}` : ''}
-                {self ? ` · link valid until ${new Date(self.expiresAt).toLocaleString()}` : ''}
-              </p>
-              {agent?.stateDetail ? <p className="state-detail">{agent.stateDetail}</p> : null}
-            </div>
-            <div className="row-side">{agent ? <StatePill state={agent.state} /> : null}</div>
-          </header>
-          <ErrorBar error={error ?? action.error} onClose={() => (setError(null), action.clearError())} />
-          <div className="tabs" role="tablist">
-            <button role="tab" aria-selected={tab === 'chat'} className={tab === 'chat' ? 'on' : ''} onClick={() => setTab('chat')}>
-              Chat
-            </button>
-            <button role="tab" aria-selected={tab === 'terminal'} className={tab === 'terminal' ? 'on' : ''} onClick={() => setTab('terminal')}>
-              Terminal
-            </button>
+    <div className="guest">
+      <div className="chat">
+        <header className="chat-head">
+          <ArchMark size={28} />
+          {agent ? <Avatar name={agent.name} image={agent.avatar} state={agent.state} size={38} /> : null}
+          <div className="chat-title">
+            <h1 className="chat-name">{agent?.name ?? '…'}</h1>
+            <p className="muted small clip">
+              {agent ? <StateText state={agent.state} /> : null}
+              {agent ? ` · ${ago(agent.lastEventAt ?? agent.updatedAt)} ago` : ''}
+              {self ? ` · link valid until ${new Date(self.expiresAt).toLocaleString()}` : ''}
+            </p>
           </div>
-          {tab === 'chat' ? (
-            <>
-              <Transcript items={items} />
-              {work && agentId ? (
-                <form
-                  className="composer"
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    void send()
-                  }}
-                >
-                  <textarea
-                    aria-label="Message"
-                    placeholder={agent?.state === 'busy' ? 'Queued until the agent finishes its turn' : 'Message the agent'}
-                    value={draft}
-                    rows={2}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                        e.preventDefault()
-                        void send()
-                      }
-                    }}
-                  />
-                  <button className="btn primary" type="submit" disabled={!draft.trim() || action.busy(`send:${agentId}:${draftNo.current}`)}>
-                    Send
-                  </button>
-                </form>
-              ) : self ? (
-                <p className="muted">Watch only: you can follow along but not send messages.</p>
-              ) : null}
-            </>
-          ) : agentId ? (
-            <div className="term-wrap">
-              <div className="term-bar">
-                <span className="muted">Watching (guests never type in the terminal)</span>
+          {self ? <span className="tag">{work ? 'Work here' : 'Watch'}</span> : null}
+          <Tile color={conn === 'open' ? colors.ok : conn === 'connecting' ? colors.run : colors.fail} running={conn === 'connecting'} label={`connection ${conn}`} />
+          <IconButton label={view === 'chat' ? 'Show terminal' : 'Show chat'} aria-pressed={view === 'terminal'} onClick={() => setView((v) => (v === 'chat' ? 'terminal' : 'chat'))}>
+            {view === 'chat' ? <TerminalIcon size={18} /> : <ChatIcon size={18} />}
+          </IconButton>
+        </header>
+        <ErrorLine text={error ?? action.error} onClose={() => (setError(null), action.clearError())} />
+        {view === 'chat' ? (
+          <div className="chat-body" aria-live="polite" aria-relevant="additions">
+            <Thread items={items} />
+            {agent && items.length === 0 ? <p className="empty">No messages yet.</p> : null}
+            {agent && (agent.state === 'busy' || agent.state === 'compacting' || agent.state === 'needs_input') && agent.stateDetail ? (
+              <div className="live-step">
+                <StateTile state={agent.state} />
+                <span className="soft">{agent.stateDetail}</span>
               </div>
-              <Suspense fallback={<p className="empty">Loading terminal…</p>}>
-                <TerminalView agentId={agentId} isWriter={false} />
-              </Suspense>
+            ) : null}
+          </div>
+        ) : agentId ? (
+          <div className="term-wrap">
+            <div className="term-bar">
+              <span className="muted small">Watching (guests never type in the terminal)</span>
             </div>
-          ) : null}
-        </div>
-      </main>
+            <Suspense fallback={<p className="empty">Loading terminal…</p>}>
+              <TerminalView agentId={agentId} isWriter={false} />
+            </Suspense>
+          </div>
+        ) : null}
+        {work && agentId ? (
+          <form
+            className="composer"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void send()
+            }}
+          >
+            <textarea
+              aria-label="Message"
+              placeholder={agent?.state === 'busy' ? 'Message (sent when its turn ends)' : 'Message the agent'}
+              value={draft}
+              rows={1}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  void send()
+                }
+              }}
+            />
+            <IconButton label="Send" filled size={40} type="submit" disabled={!draft.trim() || action.busy(`send:${agentId}:${draftNo.current}`)}>
+              <SendIcon size={18} width={2.4} />
+            </IconButton>
+          </form>
+        ) : self ? (
+          <p className="muted composer-note">Watch only: you can follow along but not send messages.</p>
+        ) : null}
+      </div>
     </div>
   )
 }

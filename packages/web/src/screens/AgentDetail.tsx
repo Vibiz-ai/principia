@@ -1,63 +1,104 @@
-import { TERMINAL_AGENT_STATES, writerId, type Agent, type TranscriptItem } from '@principia/protocol'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { errorText, useAction, useClient, useEvents } from '../lib/hooks.tsx'
-import { ErrorBar, StatePill, ago } from '../lib/ui.tsx'
+/**
+ * One agent as a chat (the phone's agent/[id].tsx): your messages, its text, tool steps folded into one line,
+ * approvals as cards right in the thread (a typed note turns Deny into "Deny and send"), messages that show at once
+ * (Sending / Queued / Not sent, retry), the live terminal behind the header toggle, Stop / Resume, rename and picture.
+ */
+import { TERMINAL_AGENT_STATES, isRetryable, PrincipiaError, writerId, type Agent, type TranscriptItem } from '@principia/protocol'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { newIdempotencyKey } from '../lib/client.ts'
+import { errorText, useAction, useClient, useEvents, useQuery } from '../lib/hooks.tsx'
+import { ApprovalCard } from './Approval.tsx'
+import { fileToAvatar } from './avatar.ts'
+import {
+  Avatar,
+  BackIcon,
+  Button,
+  ChatIcon,
+  ChevronIcon,
+  DownIcon,
+  ErrorLine,
+  IconButton,
+  ListIcon,
+  MoreIcon,
+  SendIcon,
+  StateText,
+  StateTile,
+  TerminalIcon,
+} from './kit.tsx'
+import { pendingOutgoing, type Outgoing } from './outbox.ts'
+import { stepFailed, stepLine, toThread, type ThreadBlock } from './thread.ts'
 
 const TerminalView = lazy(() => import('./Terminal.tsx').then((m) => ({ default: m.TerminalView })))
 
 const PAGE = 500
 const MAX_PAGES = 20
 
-export function Transcript({ items }: { items: TranscriptItem[] }) {
-  const end = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    end.current?.scrollIntoView?.({ block: 'end' })
-  }, [items.length])
-  if (items.length === 0) return <p className="empty">No messages yet.</p>
+function Steps({ block }: { block: Extract<ThreadBlock, { kind: 'steps' }> }) {
+  const [open, setOpen] = useState(block.failed)
+  const [detail, setDetail] = useState<number | null>(null)
   return (
-    <div className="transcript">
-      {items.map((it) =>
-        it.role === 'tool_use' || it.role === 'tool_result' ? (
-          <details key={it.seq} className={`msg msg-${it.role}`}>
-            <summary>
-              {it.role === 'tool_use' ? '→' : '←'} {it.toolName ?? 'tool'}
-            </summary>
-            <pre>{it.text}</pre>
-          </details>
-        ) : (
-          <div key={it.seq} className={`msg msg-${it.role}`}>
-            <div className="bubble">{it.text}</div>
-          </div>
-        ),
-      )}
-      <div ref={end} />
+    <div className={`steps${block.failed ? ' steps-failed' : ''}`}>
+      <button type="button" className="steps-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <ListIcon size={15} />
+        <span>
+          {block.summary}
+          {block.failed ? ' · a step failed' : ''}
+        </span>
+        {open ? <DownIcon size={12} width={2.2} /> : <ChevronIcon size={12} width={2.2} />}
+      </button>
+      {open ? (
+        <ul className="steps-list">
+          {block.steps.map((st) => {
+            const shown = detail === st.seq
+            const cls = stepFailed(st) ? 'step step-failed' : st.role === 'tool_use' ? 'step step-use' : 'step'
+            return (
+              <li key={st.seq}>
+                <button type="button" className={cls} aria-expanded={shown} onClick={() => setDetail(shown ? null : st.seq)}>
+                  {shown ? <pre>{`${st.toolName ?? st.role}\n${st.text}`}</pre> : <span className="clip">{stepLine(st)}</span>}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      ) : null}
     </div>
   )
 }
 
-export function AgentDetail({ agentId }: { agentId: string }) {
+/** The conversation: messages, text and folded tool steps. Also used by the guest view. */
+export function Thread({ items }: { items: TranscriptItem[] }) {
+  const blocks = useMemo(() => toThread(items), [items])
+  if (blocks.length === 0) return null
+  return (
+    <div className="thread">
+      {blocks.map((b) =>
+        b.kind === 'user' ? (
+          <div key={b.key} className="bubble-row">
+            <div className="bubble">{b.text}</div>
+          </div>
+        ) : b.kind === 'text' ? (
+          <div key={b.key} className="said">
+            {b.text}
+          </div>
+        ) : (
+          <Steps key={b.key} block={b} />
+        ),
+      )}
+    </div>
+  )
+}
+
+/** Loads an agent and its transcript, and keeps both live from the stream. */
+export function useAgentThread(agentId: string | null, onError: (e: unknown) => void) {
   const client = useClient()
-  const action = useAction()
-  const [agent, setAgent] = useState<Agent | null>(null)
   const [items, setItems] = useState<TranscriptItem[]>([])
-  const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState<'chat' | 'terminal'>('chat')
-  const [draft, setDraft] = useState('')
-  const draftNo = useRef(0)
-  const [writer, setWriter] = useState<string | null>(null)
   const lastSeq = useRef(-1)
-  const loadingMore = useRef(false)
-
-  const loadAgent = useCallback(() => {
-    client.cmd('agent.get', { agentId }).then(
-      (r) => r.status === 'ok' && setAgent(r.result),
-      (e: unknown) => setError(errorText(e)),
-    )
-  }, [client, agentId])
-
+  const loading = useRef(false)
+  const errRef = useRef(onError)
+  errRef.current = onError
   const loadMore = useCallback(async () => {
-    if (loadingMore.current) return
-    loadingMore.current = true
+    if (!agentId || loading.current) return
+    loading.current = true
     try {
       for (let i = 0; i < MAX_PAGES; i++) {
         const r = await client.cmd('agent.read', { agentId, after: lastSeq.current, limit: PAGE })
@@ -70,46 +111,132 @@ export function AgentDetail({ agentId }: { agentId: string }) {
         if (r.result.items.length < PAGE) break
       }
     } catch (e) {
-      setError(errorText(e))
+      errRef.current(e)
     } finally {
-      loadingMore.current = false
+      loading.current = false
     }
   }, [client, agentId])
-
   useEffect(() => {
     lastSeq.current = -1
     setItems([])
+    void loadMore()
+  }, [loadMore])
+  return { items, loadMore, lastSeq }
+}
+
+export function AgentDetail({ agentId }: { agentId: string }) {
+  const client = useClient()
+  const action = useAction()
+  const [agent, setAgent] = useState<Agent | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [view, setView] = useState<'chat' | 'terminal'>('chat')
+  const [text, setText] = useState('')
+  const [outbox, setOutbox] = useState<Outgoing[]>([])
+  const keys = useRef(new Map<string, string>())
+  const [now, setNow] = useState(() => Date.now())
+  const [writer, setWriter] = useState<string | null>(null)
+  const [menu, setMenu] = useState(false)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const end = useRef<HTMLDivElement>(null)
+
+  const { items, loadMore, lastSeq } = useAgentThread(agentId, (e) => setError(errorText(e)))
+  const pending = useQuery('approval.list', { status: ['pending'], limit: 200 })
+  const project = useQuery('project.get', agent ? { projectId: agent.projectId } : null)
+  const approvals = (pending.data?.items ?? []).filter((a) => a.agentId === agentId)
+
+  const loadAgent = useCallback(() => {
+    client.cmd('agent.get', { agentId }).then(
+      (r) => r.status === 'ok' && setAgent(r.result),
+      (e: unknown) => setError(errorText(e)),
+    )
+  }, [client, agentId])
+
+  useEffect(() => {
     setAgent(null)
     setWriter(null)
     loadAgent()
-    void loadMore()
     // who writes the terminal right now (later changes come as terminal.writer events)
     client.cmd('terminal.get', { agentId }).then(
       (r) => r.status === 'ok' && setWriter(r.result.writer),
       () => undefined,
     )
-  }, [client, agentId, loadAgent, loadMore])
+  }, [client, agentId, loadAgent])
 
   useEvents((e) => {
     if (!e) {
       loadAgent()
       void loadMore()
+      pending.reload()
       return
     }
     const b = e.body
     if ((b.type === 'agent.updated' || b.type === 'agent.created') && b.agent.id === agentId) setAgent(b.agent)
     if (b.type === 'agent.transcript' && b.agentId === agentId && b.lastSeq > lastSeq.current) void loadMore()
     if (b.type === 'terminal.writer' && b.agentId === agentId) setWriter(b.writer)
+    if (b.type.startsWith('approval.')) pending.reload()
   })
 
-  const send = async () => {
-    const text = draft.trim()
-    if (!text) return
-    const r = await action.run(`send:${agentId}:${draftNo.current}`, 'agent.send', { agentId, text })
-    if (r && r.status === 'ok') {
-      draftNo.current++
-      setDraft('')
-      setAgent(r.result.agent)
+  // your message shows at once; it leaves the outbox when the transcript has it
+  const unsent = useMemo(() => pendingOutgoing(outbox, items, now), [outbox, items, now])
+  useEffect(() => {
+    if (!outbox.length) return
+    const t = setInterval(() => setNow(Date.now()), 15_000)
+    return () => clearInterval(t)
+  }, [outbox.length])
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: 'end' })
+  }, [items.length, unsent.length, approvals.length])
+
+  const patch = (localId: string, p: Partial<Outgoing>) => setOutbox((o) => o.map((x) => (x.localId === localId ? { ...x, ...p } : x)))
+  const deliver = async (localId: string, body: string) => {
+    patch(localId, { status: 'sending', at: Date.now() })
+    // one key per message, reused when it is sent again after a dropped connection
+    let key = keys.current.get(localId)
+    if (!key) {
+      key = newIdempotencyKey()
+      keys.current.set(localId, key)
+    }
+    try {
+      const r = await client.cmd('agent.send', { agentId, text: body }, { idempotencyKey: key })
+      keys.current.delete(localId)
+      if (r.status === 'ok') {
+        setAgent(r.result.agent)
+        patch(localId, { status: r.result.delivery === 'queued' ? 'queued' : 'sent' })
+      } else patch(localId, { status: 'sent' })
+    } catch (e) {
+      if (!isRetryable(PrincipiaError.from(e).code)) keys.current.delete(localId)
+      patch(localId, { status: 'failed', error: errorText(e) })
+    }
+  }
+  const send = () => {
+    const body = text.trim()
+    if (!body) return
+    const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    setOutbox((o) => [...o, { localId, text: body, at: Date.now(), status: 'sending' }])
+    setText('')
+    void deliver(localId, body)
+  }
+
+  const stop = async () => {
+    const r = await action.run(`stop:${agentId}`, 'agent.stop', { agentId })
+    if (r && r.status === 'ok') setAgent(r.result)
+  }
+  const resume = async () => {
+    const r = await action.run(`resume:${agentId}`, 'agent.resume', { agentId })
+    if (r && r.status === 'ok') setAgent(r.result)
+  }
+  const update = async (p: { name?: string; avatar?: string | null }) => {
+    const r = await action.run(`update:${agentId}:${p.name ?? ''}:${p.avatar === undefined ? '-' : (p.avatar?.length ?? 'none')}`, 'agent.update', { agentId, ...p })
+    if (r && r.status === 'ok') setAgent(r.result)
+    return !!r
+  }
+  const pickPicture = async (file: File | undefined) => {
+    if (!file) return
+    try {
+      await update({ avatar: await fileToAvatar(file) })
+    } catch (e) {
+      setError(`Picture not changed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
 
@@ -122,95 +249,171 @@ export function AgentDetail({ agentId }: { agentId: string }) {
     if (r && r.status === 'ok') setWriter(r.result.writer)
   }
 
-  const stop = async () => {
-    const r = await action.run(`stop:${agentId}`, 'agent.stop', { agentId })
-    if (r && r.status === 'ok') setAgent(r.result)
-  }
-  const resume = async () => {
-    const r = await action.run(`resume:${agentId}`, 'agent.resume', { agentId })
-    if (r && r.status === 'ok') setAgent(r.result)
-  }
+  // close the menu on Escape or a click elsewhere
+  useEffect(() => {
+    if (!menu) return
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false)
+    const click = (e: MouseEvent) => {
+      if (!(e.target as Element | null)?.closest?.('.menu-wrap')) setMenu(false)
+    }
+    document.addEventListener('keydown', key)
+    document.addEventListener('mousedown', click)
+    return () => {
+      document.removeEventListener('keydown', key)
+      document.removeEventListener('mousedown', click)
+    }
+  }, [menu])
 
   const myConn = client.stream.connId()
   const isWriter = writer !== null && myConn !== null && writer === writerId.conn(myConn)
   const ended = agent ? TERMINAL_AGENT_STATES.includes(agent.state) : false
+  const working = agent?.state === 'busy' || agent?.state === 'compacting'
+  const asksInTerminal = agent?.state === 'needs_input' && approvals.length === 0 && !!agent.procId
 
   return (
-    <div className="agent">
-      <a className="back" href="#/agents">
-        ‹ Agents
-      </a>
-      <header className="agent-head">
-        <div>
-          <h2>{agent?.name ?? '…'}</h2>
-          {agent ? (
-            <p className="muted">
-              {agent.cli}
-              {agent.model ? ` · ${agent.model}` : ''} · ${agent.costUsdToday.toFixed(2)} today · {ago(agent.lastEventAt ?? agent.updatedAt)}
-            </p>
-          ) : null}
-          {agent?.stateDetail ? <p className="state-detail">{agent.stateDetail}</p> : null}
-          {agent?.report ? <pre className="detail">{agent.report}</pre> : null}
+    <div className="chat">
+      <header className="chat-head">
+        <a className="icon-btn" href="#/" aria-label="Back to chats" title="Back to chats">
+          <BackIcon size={20} width={2} />
+        </a>
+        {agent ? <Avatar name={agent.name} image={agent.avatar} state={agent.state} size={38} /> : null}
+        <div className="chat-title">
+          {renaming !== null ? (
+            <form
+              className="rename"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const n = renaming.trim()
+                if (!n || n === agent?.name) return setRenaming(null)
+                void update({ name: n.slice(0, 80) }).then((ok) => ok && setRenaming(null))
+              }}
+            >
+              <input className="input input-small" aria-label="Chat name" value={renaming} maxLength={80} autoFocus onChange={(e) => setRenaming(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setRenaming(null)} />
+              <Button small kind="primary" type="submit">
+                Save
+              </Button>
+              <Button small onClick={() => setRenaming(null)}>
+                Cancel
+              </Button>
+            </form>
+          ) : (
+            <>
+              <h1 className="chat-name">{agent?.name ?? 'Agent'}</h1>
+              <p className="muted small clip">
+                {agent ? <StateText state={agent.state} /> : null}
+                {project.data ? ` · ${project.data.name}` : ''}
+                {agent ? ` · ${agent.cli}${agent.model ? ` · ${agent.model}` : ''}` : ''}
+                {agent && agent.costUsdToday > 0 ? ` · $${agent.costUsdToday.toFixed(2)} today` : ''}
+              </p>
+            </>
+          )}
         </div>
-        <div className="row-side">
-          {agent ? <StatePill state={agent.state} /> : null}
-          {agent && !ended ? (
-            <button className="btn small" disabled={action.busy(`stop:${agentId}`)} onClick={() => void stop()}>
-              Stop
-            </button>
-          ) : null}
-          {agent && ended ? (
-            <button className="btn small" disabled={action.busy(`resume:${agentId}`)} onClick={() => void resume()}>
-              Resume
-            </button>
-          ) : null}
-        </div>
-      </header>
-      <ErrorBar error={error ?? action.error} onClose={() => (setError(null), action.clearError())} />
-      <div className="tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'chat'} className={tab === 'chat' ? 'on' : ''} onClick={() => setTab('chat')}>
-          Chat
-        </button>
-        <button role="tab" aria-selected={tab === 'terminal'} className={tab === 'terminal' ? 'on' : ''} onClick={() => setTab('terminal')}>
-          Terminal
-        </button>
-      </div>
-      {tab === 'chat' ? (
-        <>
-          <Transcript items={items} />
-          <form
-            className="composer"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void send()
-            }}
-          >
-            <textarea
-              aria-label="Message"
-              placeholder={agent?.state === 'busy' ? 'Queued until the agent finishes its turn' : 'Message the agent'}
-              value={draft}
-              rows={2}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                  e.preventDefault()
-                  void send()
-                }
+        {agent && !ended ? (
+          <Button small disabled={action.busy(`stop:${agentId}`)} onClick={() => void stop()}>
+            Stop
+          </Button>
+        ) : null}
+        {agent && ended ? (
+          <Button small disabled={action.busy(`resume:${agentId}`)} onClick={() => void resume()}>
+            Resume
+          </Button>
+        ) : null}
+        <IconButton label={view === 'chat' ? 'Show terminal' : 'Show chat'} aria-pressed={view === 'terminal'} onClick={() => setView((v) => (v === 'chat' ? 'terminal' : 'chat'))}>
+          {view === 'chat' ? <TerminalIcon size={18} /> : <ChatIcon size={18} />}
+        </IconButton>
+        {agent ? (
+          <div className="menu-wrap">
+            <IconButton label="Chat options" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
+              <MoreIcon size={18} />
+            </IconButton>
+            {menu ? (
+              <div className="menu" role="menu" aria-label="Chat options">
+                <button type="button" role="menuitem" onClick={() => (setMenu(false), setRenaming(agent.name))}>
+                  Rename
+                </button>
+                <button type="button" role="menuitem" onClick={() => (setMenu(false), fileInput.current?.click())}>
+                  {agent.avatar ? 'Change picture' : 'Add picture'}
+                </button>
+                {agent.avatar ? (
+                  <button type="button" role="menuitem" onClick={() => (setMenu(false), void update({ avatar: null }))}>
+                    Remove picture
+                  </button>
+                ) : null}
+                {agent.origin.kind === 'routine' ? <p className="menu-note">The picture carries over to this routine’s next runs.</p> : null}
+              </div>
+            ) : null}
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/*"
+              className="visually-hidden"
+              aria-label="Picture for this chat"
+              tabIndex={-1}
+              onChange={(e) => {
+                void pickPicture(e.target.files?.[0])
+                e.target.value = ''
               }}
             />
-            <button className="btn primary" type="submit" disabled={!draft.trim() || action.busy(`send:${agentId}:${draftNo.current}`)}>
-              Send
-            </button>
-          </form>
-        </>
+          </div>
+        ) : null}
+      </header>
+      <ErrorLine text={error ?? action.error} onClose={() => (setError(null), action.clearError())} />
+      {view === 'chat' ? (
+        <div className="chat-body" aria-live="polite" aria-relevant="additions">
+          <Thread items={items} />
+          {agent && items.length === 0 && unsent.length === 0 ? <p className="empty">No messages yet.</p> : null}
+          {unsent.map((o) => (
+            <div key={o.localId} className="bubble-row outgoing">
+              <div className={`bubble${o.status === 'failed' ? ' bubble-failed' : ''}${o.status === 'sending' ? ' bubble-sending' : ''}`}>{o.text}</div>
+              {o.status === 'failed' ? (
+                <span className="bubble-status fail">
+                  Not sent{o.error ? ` (${o.error.slice(0, 80)})` : ''} ·{' '}
+                  <button type="button" className="link" onClick={() => void deliver(o.localId, o.text)}>
+                    Retry
+                  </button>{' '}
+                  ·{' '}
+                  <button type="button" className="link" onClick={() => setOutbox((l) => l.filter((x) => x.localId !== o.localId))}>
+                    Remove
+                  </button>
+                </span>
+              ) : (
+                <span className="bubble-status">{o.status === 'sending' ? 'Sending…' : o.status === 'queued' ? 'Queued · goes in when its turn ends' : 'Sent'}</span>
+              )}
+            </div>
+          ))}
+          {agent?.report ? (
+            <section className="card report" aria-label="Report">
+              <span className="kicker-text kicker-inline">Report</span>
+              <div className="said">{agent.report}</div>
+            </section>
+          ) : null}
+          {approvals.map((a) => (
+            <ApprovalCard key={a.id} approval={a} onDone={pending.reload} />
+          ))}
+          {agent && (working || agent.state === 'needs_input') && agent.stateDetail ? (
+            <div className="live-step">
+              <StateTile state={agent.state} />
+              <span className={agent.state === 'needs_input' ? '' : 'soft'}>{agent.stateDetail}</span>
+            </div>
+          ) : null}
+          {asksInTerminal ? (
+            <div className="live-step">
+              <span className="muted">It asks something in its terminal.</span>
+              <Button small onClick={() => setView('terminal')}>
+                Open terminal
+              </Button>
+            </div>
+          ) : null}
+          <div ref={end} />
+        </div>
       ) : (
         <div className="term-wrap">
           <div className="term-bar">
-            <span className="muted">{isWriter ? 'You are typing in this terminal' : writer ? 'Someone else is the writer; you are watching' : 'Watching'}</span>
+            <span className="muted small">{isWriter ? 'You are typing in this terminal' : writer ? 'Someone else is the writer; you are watching' : 'Watching'}</span>
             {!isWriter ? (
-              <button className="btn small" disabled={action.busy(`take:${agentId}`)} onClick={() => void take()}>
+              <Button small onClick={() => void take()}>
                 Take over
-              </button>
+              </Button>
             ) : null}
           </div>
           <Suspense fallback={<p className="empty">Loading terminal…</p>}>
@@ -218,6 +421,36 @@ export function AgentDetail({ agentId }: { agentId: string }) {
           </Suspense>
         </div>
       )}
+      <form
+        className="composer"
+        onSubmit={(e) => {
+          e.preventDefault()
+          send()
+        }}
+      >
+        <textarea
+          aria-label="Message"
+          placeholder={ended ? 'Message (resumes it)' : working ? 'Message (sent when its turn ends)' : `Message ${agent?.name ?? ''}`}
+          value={text}
+          rows={1}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              send()
+            }
+          }}
+        />
+        {text.trim() || !working ? (
+          <IconButton label="Send" filled size={40} type="submit" disabled={!text.trim()}>
+            <SendIcon size={18} width={2.4} />
+          </IconButton>
+        ) : (
+          <IconButton label="Stop the agent" filled size={40} onClick={() => void stop()}>
+            <span className="stop-square" aria-hidden="true" />
+          </IconButton>
+        )}
+      </form>
     </div>
   )
 }

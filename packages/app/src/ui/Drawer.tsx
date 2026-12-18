@@ -81,7 +81,7 @@ function DrawerContent({ go }: { go: (href: string) => void }) {
       {item('/', 'Chats', <HomeIcon size={20} />)}
       {item('/schedule', 'Schedule', <CalendarIcon size={20} />)}
       {item('/projects', 'Projects', <FolderIcon size={20} />)}
-      {item('/accounts', 'Accounts', <KeyIcon size={20} />)}
+      {item('/connections', 'Connections', <KeyIcon size={20} />)}
       <View style={{ flex: 1 }} />
       {item('/settings', 'Settings', <GearIcon size={20} />)}
     </View>

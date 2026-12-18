@@ -1,7 +1,8 @@
 import { newId } from '@principia/protocol'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { App, Connect } from '../src/App.tsx'
+import { loadServerInfo } from '../src/screens/serverInfo.ts'
 import { agent, queueOk } from './fixtures.ts'
 import { mockClient } from './mock.ts'
 import { renderWith } from './setup.tsx'
@@ -20,7 +21,7 @@ const status = (inboxUnresolved: number) => ({
 })
 
 describe('App shell', () => {
-  it('shows the inbox badge and routes between screens by hash', async () => {
+  it('shows the needs-you count in the sidebar and routes between screens by hash', async () => {
     const m = mockClient({
       status: () => status(3),
       'approval.list': () => ({ items: [], next: null }),
@@ -28,25 +29,58 @@ describe('App shell', () => {
       'queue.status': () => queueOk,
       'agent.list': () => ({ items: [agent()], next: null }),
       'project.list': () => ({ items: [] }),
+      'routine.list': () => ({ items: [] }),
+      'run.list': () => ({ items: [], next: null }),
       'agent.get': () => agent(),
       'agent.read': () => ({ items: [], lastSeq: -1 }),
+      'account.list': () => ({ items: [] }),
+      'device.list': () => ({ items: [] }),
+      'contact.list': () => ({ items: [] }),
+      'peer.list': () => ({ items: [], next: null }),
     })
     renderWith(m.client, <App onSignOut={() => {}} />)
-    const inboxLink = await screen.findByRole('link', { name: /Inbox/ })
-    await waitFor(() => expect(inboxLink.textContent).toBe('Inbox3'))
-    expect(inboxLink.getAttribute('aria-current')).toBe('page')
-
-    act(() => {
-      globalThis.location.hash = '#/agents'
-      globalThis.dispatchEvent(new HashChangeEvent('hashchange'))
-    })
+    const nav = screen.getByRole('navigation', { name: 'Sections' })
+    const chats = within(nav).getByRole('link', { name: /Chats/ })
+    await waitFor(() => expect(within(chats).getByText('3')).toBeTruthy())
+    expect(chats.getAttribute('aria-current')).toBe('page')
     expect(await screen.findByText('fix-bug')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Open menu' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy()
 
-    act(() => {
-      globalThis.location.hash = `#/agents/${agent().id}`
-      globalThis.dispatchEvent(new HashChangeEvent('hashchange'))
-    })
-    expect(await screen.findByRole('tab', { name: 'Terminal' })).toBeTruthy()
+    const goTo = async (hash: string) =>
+      act(() => {
+        globalThis.location.hash = hash
+        globalThis.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+
+    await goTo('#/schedule')
+    expect(await screen.findByRole('heading', { name: 'Schedule', level: 1 })).toBeTruthy()
+    expect(within(nav).getByRole('link', { name: /Schedule/ }).getAttribute('aria-current')).toBe('page')
+
+    await goTo('#/connections')
+    expect(await screen.findByRole('heading', { name: 'Connections', level: 1 })).toBeTruthy()
+
+    // the old People address lands on Connections too
+    await goTo('#/people')
+    expect(await screen.findByRole('heading', { name: 'Connections', level: 1 })).toBeTruthy()
+
+    await goTo(`#/agents/${agent().id}`)
+    expect(await screen.findByRole('button', { name: 'Show terminal' })).toBeTruthy()
+    expect(within(nav).getByRole('link', { name: /Chats/ }).getAttribute('aria-current')).toBe('page')
+  })
+
+  it('opens and closes the menu on narrow screens', async () => {
+    const m = mockClient({ status: () => status(0), 'approval.list': () => ({ items: [], next: null }), 'inbox.list': () => ({ items: [], next: null }), 'queue.status': () => queueOk })
+    const { container } = renderWith(m.client, <App />)
+    const open = screen.getByRole('button', { name: 'Open menu' })
+    expect(open.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(open)
+    expect(container.querySelector('.app')!.classList.contains('drawer-open')).toBe(true)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(container.querySelector('.app')!.classList.contains('drawer-open')).toBe(false))
+    fireEvent.click(open)
+    fireEvent.click(screen.getByRole('button', { name: 'Close menu' }))
+    expect(container.querySelector('.app')!.classList.contains('drawer-open')).toBe(false)
   })
 
   it('tells the owner when the device token stopped working', async () => {
@@ -108,5 +142,7 @@ describe('Connect', () => {
     expect(call.args.signPublicKey).toMatch(/^[A-Za-z0-9_-]{43}$/)
     expect(call.args.boxPublicKey).toMatch(/^[A-Za-z0-9_-]{43}$/)
     expect(call.args.signPublicKey).not.toBe(call.args.boxPublicKey)
+    // the server's name and addresses, and this browser's device id, are kept for the sidebar and Connections
+    expect(loadServerInfo()).toMatchObject({ serverId: 'srv', serverName: 'principia', tailnetUrl: null, deviceId: expect.stringMatching(/^dev_/) })
   })
 })

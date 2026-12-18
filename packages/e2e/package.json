@@ -11,8 +11,10 @@
   "devDependencies": {
     "@principia/app": "workspace:*",
     "@principia/importer": "workspace:*",
+    "@principia/link": "workspace:*",
     "@principia/protocol": "workspace:*",
     "@principia/relay": "workspace:*",
-    "@principia/server": "workspace:*"
+    "@principia/server": "workspace:*",
+    "@principia/web": "workspace:*"
   }
 }

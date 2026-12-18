@@ -1,0 +1,24 @@
+{
+  "name": "@principia/link",
+  "version": "2.0.0-dev",
+  "private": true,
+  "type": "module",
+  "description": "The client side of the link to principiad, shared by the phone app and the web client: transports, the E2E relay tunnel, its crypto (pure JS, @noble) and the event stream",
+  "exports": {
+    ".": "./src/index.ts",
+    "./transport": "./src/transport.ts",
+    "./tunnel": "./src/tunnel.ts",
+    "./crypto": "./src/crypto.ts",
+    "./b64u": "./src/b64u.ts",
+    "./stream": "./src/stream.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.1",
+    "@principia/protocol": "workspace:*"
+  }
+}

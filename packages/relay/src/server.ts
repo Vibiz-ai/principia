@@ -28,6 +28,8 @@ export interface RelayServerOptions {
   clientIp?: (req: import('node:http').IncomingMessage) => string
   /** this deployment's revision (Cloud Run sets K_REVISION) */
   revision?: string
+  /** the built web client to serve at `/` (RELAY_WEB_DIR) */
+  webDir?: string
 }
 
 export interface RunningRelay {

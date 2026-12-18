@@ -10,6 +10,12 @@ sees serverId / deviceId / conn ids only), content-free Expo pushes, and peer ma
   (0.0.0.0), `DATABASE_URL` (Postgres) or `RELAY_SQLITE_PATH` (SQLite; in-memory when neither is set),
   `EXPO_ACCESS_TOKEN` (optional), `CRON_SECRET` (optional, enables `GET /v1/cron/purge`), `RELAY_TRUST_PROXY=1`
   (per-address caps use the last `X-Forwarded-For` entry; set in the image for Cloud Run).
+- `RELAY_WEB_DIR` (optional): the built web client (`packages/web/dist`) served at `/` (static files, SPA fallback,
+  `no-cache` index.html, immutable `/assets/*`, a strict CSP whose `connect-src` is this origin and its `wss://`).
+  A browser with no Tailscale opens the relay URL, sees `/v1/health` answer like a relay, and talks to principiad
+  through the same E2E tunnel as the phone (pairing too). Every `/v1/*` route and the tunnel WebSocket are untouched.
+  The image sets `RELAY_WEB_DIR=/app/web`.
+- `pnpm build` — the web client, then the container bundle (`.container/relay.mjs` + `.container/web/`).
 - `pnpm test` — SQLite and a real in-process Postgres (PGlite) for the store; a real relay on a random port for the
   tunnel.
 
@@ -24,7 +30,7 @@ container on Cloud Run:
   `principia-relay@vibiz-468100.iam.gserviceaccount.com`, public through `--no-invoker-iam-check` (the org policy
   forbids `allUsers`; the relay authenticates every caller itself).
 - **Image** `europe-west8-docker.pkg.dev/vibiz-468100/principia/relay:<tag>`, built by Cloud Build from
-  `deploy/Dockerfile` (a one-file esbuild bundle, `pnpm --filter @principia/relay bundle:server`):
+  `deploy/Dockerfile` (a one-file esbuild bundle plus the built web client, `pnpm --filter @principia/relay build`):
   `gcloud builds submit --project vibiz-468100 --region europe-west8 --config packages/relay/deploy/cloudbuild.yaml
   --ignore-file packages/relay/deploy/.gcloudignore --substitutions _TAG=<tag> .` (from the repo root), then
   `gcloud run deploy principia-relay --image …:<tag>` (same flags as above).

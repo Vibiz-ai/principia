@@ -1,9 +1,8 @@
-import type { TranscriptItem } from '@principia/protocol'
+import { PrincipiaError, type TranscriptItem } from '@principia/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentDetail } from '../src/screens/AgentDetail.tsx'
-import { Agents } from '../src/screens/Agents.tsx'
-import { agent, ids, project } from './fixtures.ts'
+import { agent, approval, ids, project } from './fixtures.ts'
 import { mockClient } from './mock.ts'
 import { renderWith } from './setup.tsx'
 
@@ -27,86 +26,142 @@ vi.mock('@xterm/xterm', () => ({
   },
 }))
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }))
+// jsdom has no canvas: the crop/resize is the browser's; the screen's part is sending what it returns
+const AVATAR = 'data:image/jpeg;base64,QUJD'
+vi.mock('../src/screens/avatar.ts', () => ({ fileToAvatar: async () => AVATAR }))
 
 const T = '2026-12-18T09:00:00.000Z'
 const tr = (seq: number, role: TranscriptItem['role'], text: string, toolName: string | null = null): TranscriptItem => ({ seq, at: T, role, text, toolName })
 
-describe('Agents list', () => {
-  it('lists agents with their state and updates live from events', async () => {
-    const m = mockClient({
-      'agent.list': () => ({ items: [agent(), agent({ id: ids.agent2, name: 'old-job', state: 'done', endedAt: T })], next: null }),
-      'project.list': () => ({ items: [project] }),
-    })
-    renderWith(m.client, <Agents />)
-    const row = (await screen.findByText('fix-bug')).closest('a')!
-    expect(row.getAttribute('href')).toBe(`#/agents/${ids.agent}`)
-    expect(within(row).getByText('working')).toBeTruthy()
-    expect(await within(row).findByText(/Principia · claude/)).toBeTruthy()
-    expect(screen.getByText('Ended')).toBeTruthy()
-
-    act(() => m.emit({ type: 'agent.updated', agent: agent({ state: 'needs_permission', stateDetail: 'Bash: pnpm test' }) }))
-    expect(within(row).getByText('needs permission')).toBeTruthy()
-    expect(within(row).getByText('Bash: pnpm test')).toBeTruthy()
+function setup(over: Record<string, (a: any) => unknown> = {}) {
+  let transcript = [tr(0, 'user', 'Fix the login bug'), tr(1, 'tool_use', 'grep -r login', 'Bash'), tr(2, 'tool_result', 'src/auth.ts: login()'), tr(3, 'assistant', 'Found it in auth.ts')]
+  let current = agent({ state: 'idle' })
+  let pending = [] as ReturnType<typeof approval>[]
+  const m = mockClient({
+    'agent.get': () => current,
+    'agent.read': (a) => ({ items: transcript.filter((t) => t.seq > a.after), lastSeq: transcript.length - 1 }),
+    'agent.send': (a) => {
+      transcript = [...transcript, tr(transcript.length, 'user', a.text)]
+      return { agent: (current = agent({ state: 'busy' })), delivery: 'delivered' }
+    },
+    'agent.update': (a) => (current = agent({ ...current, ...(a.name ? { name: a.name } : {}), ...(a.avatar !== undefined ? { avatar: a.avatar } : {}) })),
+    'terminal.take': (a) => ({ agentId: ids.agent, writer: `conn:${a.connId}` }),
+    'terminal.get': () => ({ agentId: ids.agent, writer: null, size: { cols: 120, rows: 40 } }),
+    'agent.stop': () => (current = agent({ state: 'done', stateReason: 'stopped', endedAt: T })),
+    'approval.list': () => ({ items: pending, next: null }),
+    'approval.decide': (a) => {
+      pending = []
+      return approval({ status: a.decision === 'approve' ? 'approved' : 'denied' })
+    },
+    'project.get': () => project,
+    ...over,
   })
-})
+  return { m, push: (t: TranscriptItem) => (transcript = [...transcript, t]), setPending: (p: ReturnType<typeof approval>[]) => (pending = p) }
+}
 
-describe('Agent detail', () => {
-  function setup() {
-    let transcript = [tr(0, 'user', 'Fix the login bug'), tr(1, 'tool_use', 'grep -r login', 'Bash'), tr(2, 'assistant', 'Found it in auth.ts')]
-    const m = mockClient({
-      'agent.get': () => agent({ state: 'idle' }),
-      'agent.read': (a) => {
-        const items = transcript.filter((t) => t.seq > a.after)
-        return { items, lastSeq: transcript.length - 1 }
-      },
-      'agent.send': (a) => {
-        transcript = [...transcript, tr(transcript.length, 'user', a.text)]
-        return { agent: agent({ state: 'busy' }), delivery: 'delivered' }
-      },
-      'terminal.take': (a) => ({ agentId: ids.agent, writer: `conn:${a.connId}` }),
-      'terminal.get': () => ({ agentId: ids.agent, writer: null, size: { cols: 120, rows: 40 } }),
-      'agent.stop': () => agent({ state: 'done', stateReason: 'stopped', endedAt: T }),
-    })
-    return { m, push: (t: TranscriptItem) => (transcript = [...transcript, t]) }
-  }
-
-  it('shows the transcript chat-style and fetches new items on agent.transcript', async () => {
+describe('Agent chat', () => {
+  it('shows the thread with tool steps folded into one line, and fetches new items on agent.transcript', async () => {
     const { m, push } = setup()
     renderWith(m.client, <AgentDetail agentId={ids.agent} />)
     expect(await screen.findByText('Fix the login bug')).toBeTruthy()
     expect(screen.getByText('Found it in auth.ts')).toBeTruthy()
-    expect(screen.getByText(/Bash/)).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'fix-bug' })).toBeTruthy()
+    expect(await screen.findByText(/Principia · claude/)).toBeTruthy()
 
-    push(tr(3, 'assistant', 'Tests pass now'))
-    act(() => m.emit({ type: 'agent.transcript', agentId: ids.agent, lastSeq: 3 }))
+    // the two tool items are one line until opened
+    const steps = screen.getByRole('button', { name: /1 command/ })
+    expect(steps.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText(/grep -r login/)).toBeNull()
+    fireEvent.click(steps)
+    expect(screen.getByText('Bash grep -r login')).toBeTruthy()
+
+    push(tr(4, 'assistant', 'Tests pass now'))
+    act(() => m.emit({ type: 'agent.transcript', agentId: ids.agent, lastSeq: 4 }))
     expect(await screen.findByText('Tests pass now')).toBeTruthy()
-    const reads = m.callsOf('agent.read')
-    expect(reads.at(-1)!.args.after).toBe(2)
+    expect(m.callsOf('agent.read').at(-1)!.args.after).toBe(3)
   })
 
-  it('sends a message with one idempotency key per message', async () => {
+  it('shows a sent message at once and sends each message with its own idempotency key', async () => {
     const { m } = setup()
     renderWith(m.client, <AgentDetail agentId={ids.agent} />)
     await screen.findByText('Fix the login bug')
     const box = screen.getByRole('textbox', { name: 'Message' })
     fireEvent.change(box, { target: { value: 'Also add a test' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(''))
+    expect((box as HTMLTextAreaElement).value).toBe('')
+    expect(screen.getByText('Also add a test')).toBeTruthy()
+    expect(await screen.findByText('Sent')).toBeTruthy()
+    // working now: the round button stops it while the box is empty
+    expect(await screen.findByRole('button', { name: 'Stop the agent' })).toBeTruthy()
     fireEvent.change(box, { target: { value: 'Thanks' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    fireEvent.keyDown(box, { key: 'Enter' })
     await waitFor(() => expect(m.callsOf('agent.send')).toHaveLength(2))
     const [a, b] = m.callsOf('agent.send')
     expect(a!.args).toEqual({ agentId: ids.agent, text: 'Also add a test' })
+    expect(a!.key).toMatch(/^web:/)
     expect(a!.key).not.toBe(b!.key)
-    expect(await screen.findByText('working')).toBeTruthy()
+    expect(screen.getAllByText('Working').length).toBeGreaterThan(0)
   })
 
-  it('stops an agent', async () => {
-    const { m } = setup()
+  it('a message that did not go out says so and is sent again with the same key', async () => {
+    let fail = true
+    const { m } = setup({
+      'agent.send': () => {
+        if (fail) {
+          fail = false
+          throw new PrincipiaError('unavailable', 'principiad is not reachable')
+        }
+        return { agent: agent({ state: 'busy' }), delivery: 'queued' }
+      },
+    })
+    renderWith(m.client, <AgentDetail agentId={ids.agent} />)
+    await screen.findByText('Fix the login bug')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'Deploy it' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText(/Not sent/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Queued · goes in when its turn ends')).toBeTruthy()
+    const [a, b] = m.callsOf('agent.send')
+    expect(a!.key).toBe(b!.key)
+  })
+
+  it('shows its approval inline; a note turns Deny into "Deny and send"', async () => {
+    const { m, setPending } = setup()
+    setPending([approval({ cmd: 'Bash', args: { command: 'rm -rf node_modules' } })])
+    renderWith(m.client, <AgentDetail agentId={ids.agent} />)
+    const card = await screen.findByRole('article', { name: 'fix-bug wants to run Bash' })
+    fireEvent.change(within(card).getByRole('textbox', { name: 'Note for the agent' }), { target: { value: 'use pnpm prune instead' } })
+    fireEvent.click(within(card).getByRole('button', { name: 'Deny and send' }))
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'fix-bug wants to run Bash' })).toBeNull())
+    expect(m.callsOf('approval.decide')[0]!.args).toEqual({ approvalId: ids.approval, decision: 'deny', note: 'use pnpm prune instead' })
+  })
+
+  it('stops and resumes', async () => {
+    const { m } = setup({ 'agent.resume': () => agent({ state: 'busy' }) })
     renderWith(m.client, <AgentDetail agentId={ids.agent} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
-    expect(await screen.findByRole('button', { name: 'Resume' })).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
+    await screen.findByRole('button', { name: 'Stop' })
     expect(m.callsOf('agent.stop')[0]!.args).toEqual({ agentId: ids.agent })
+    expect(m.callsOf('agent.resume')).toHaveLength(1)
+  })
+
+  it('renames the chat and sets its picture', async () => {
+    const { m } = setup()
+    const { container } = renderWith(m.client, <AgentDetail agentId={ids.agent} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Chat options' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const name = screen.getByRole('textbox', { name: 'Chat name' })
+    fireEvent.change(name, { target: { value: 'login-fix' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('heading', { name: 'login-fix' })).toBeTruthy()
+    expect(m.callsOf('agent.update')[0]!.args).toEqual({ agentId: ids.agent, name: 'login-fix' })
+
+    const file = new File(['x'], 'me.png', { type: 'image/png' })
+    fireEvent.change(screen.getByLabelText('Picture for this chat'), { target: { files: [file] } })
+    await waitFor(() => expect(m.callsOf('agent.update')).toHaveLength(2))
+    expect(m.callsOf('agent.update')[1]!.args).toEqual({ agentId: ids.agent, avatar: AVATAR })
+    await waitFor(() => expect(container.querySelector('.chat-head img')?.getAttribute('src')).toBe(AVATAR))
   })
 
   it('shows the live terminal; input goes through only after taking over, and stops when someone else takes it', async () => {
@@ -114,7 +169,7 @@ describe('Agent detail', () => {
     const { m } = setup()
     renderWith(m.client, <AgentDetail agentId={ids.agent} />)
     await screen.findByText('Fix the login bug')
-    fireEvent.click(screen.getByRole('tab', { name: 'Terminal' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show terminal' }))
     const term = await screen.findByTestId('terminal')
     expect(term.getAttribute('data-writer')).toBe('no')
     await waitFor(() => expect(m.term(ids.agent)).toBeTruthy())
@@ -139,5 +194,8 @@ describe('Agent detail', () => {
     expect(screen.getByText(/Someone else is the writer/)).toBeTruthy()
     act(() => onDataFn!('z'))
     expect(m.termSent.filter((s) => s.kind === 'input')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show chat' }))
+    expect(await screen.findByText('Fix the login bug')).toBeTruthy()
   })
 })
