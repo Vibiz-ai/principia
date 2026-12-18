@@ -39,6 +39,7 @@ function fakePorts(o: { v1Fails?: boolean; v1Lies?: boolean } = {}) {
         limits: { wallTimeMin: 240, stuckAfterMin: 20, dailyBudgetUsd: null, memoryMaxMb: 4096, ...input.limits },
         enabled: input.enabled,
         importedFrom: input.importedFrom,
+        avatar: null,
         nextRunAt: null,
         lastRunAt: input.lastRunAt,
         createdAt: ts,

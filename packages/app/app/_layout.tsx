@@ -19,6 +19,7 @@ export default function RootLayout() {
           <Stack.Screen name="index" />
           <Stack.Screen name="schedule" />
           <Stack.Screen name="projects" />
+          <Stack.Screen name="accounts" />
           <Stack.Screen name="settings" />
           <Stack.Screen name="agent/[id]" />
           <Stack.Screen name="new" options={{ presentation: 'modal', contentStyle: { backgroundColor: colors.panel } }} />

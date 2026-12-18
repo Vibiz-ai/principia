@@ -29,6 +29,7 @@ import { Redactor } from './redact.ts'
 import { Routines } from './routines.ts'
 import { type RuntimeExec, Runtimes, systemRuntimeExec } from './runtimes.ts'
 import { Stream } from './stream.ts'
+import { type LoginExec, Logins } from './logins.ts'
 import { Terminals } from './terminals.ts'
 import { RelayTunnel } from './tunnel.ts'
 import { type Clock, systemClock } from './util.ts'
@@ -52,6 +53,8 @@ export interface PrincipiadOptions {
   /** People (invites, contacts, peers, shares, push) get the services to build on (approvals, sandboxed launches) */
   people?: ((services: Services) => PeopleApi) | null
   runtimeExec?: RuntimeExec
+  /** how logins run their CLIs (tests pass a fake) */
+  loginExec?: LoginExec
   diskUsedPct?: (path: string) => number
   logLevel?: Level
   logWrite?: (line: string) => void
@@ -105,6 +108,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   const backups = new Backups(core, inbox)
   const runtimes = new Runtimes(core, queue, o.runtimeExec ?? systemRuntimeExec)
   const terminals = new Terminals(bus)
+  const logins = new Logins(core, { claude: core.config.claudeBin, codex: core.config.codexBin, gh: core.config.ghBin, vibiz: core.config.vibizBin }, o.loginExec)
   const startedAt = clock.now()
   devices.identity()
 
@@ -122,6 +126,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     backups,
     runtimes,
     terminals,
+    logins,
     importer: o.importer ?? null,
     people: null,
     startedAt,
@@ -295,6 +300,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
       if (timer) clearInterval(timer)
       if (ownerToken) removeOwnerToken(config.socketPath, ownerToken)
       tunnel?.close()
+      logins.close()
       stream.close()
       agents.stop()
       // long-polls (permission hooks, agent.wait) hold requests up to 600 s: close() alone would wait for them

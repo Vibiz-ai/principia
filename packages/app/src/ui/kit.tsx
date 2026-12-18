@@ -1,6 +1,6 @@
 import type { AgentState } from '@principia/protocol'
 import { useEffect, useRef, type ReactNode } from 'react'
-import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native'
+import { ActivityIndicator, Animated, Image, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native'
 import { colors, fonts, STATE_COLOR, STATE_LABEL, STATE_RUNNING } from './theme.ts'
 
 /** primary: white pill with black text; secondary: glass; danger: rose text on glass. */
@@ -71,11 +71,15 @@ export function StateTile({ state, size }: { state: AgentState; size?: number })
 }
 
 /** Round monogram with the status tile in its corner: an agent as a contact. */
-export function Avatar({ name, state, size = 44 }: { name: string; state?: AgentState; size?: number }) {
+export function Avatar({ name, state, size = 44, image }: { name: string; state?: AgentState; size?: number; image?: string | null }) {
   const letter = (name.trim()[0] ?? '?').toUpperCase()
   return (
     <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ fontFamily: fonts.display, fontSize: Math.round(size * 0.38), color: colors.soft }}>{letter}</Text>
+      {image ? (
+        <Image source={{ uri: image }} accessibilityIgnoresInvertColors style={{ width: size - 2, height: size - 2, borderRadius: (size - 2) / 2 }} />
+      ) : (
+        <Text style={{ fontFamily: fonts.display, fontSize: Math.round(size * 0.38), color: colors.soft }}>{letter}</Text>
+      )}
       {state ? (
         <View style={{ position: 'absolute', right: -2, bottom: -2, padding: 3, backgroundColor: colors.bg }}>
           <StateTile state={state} />

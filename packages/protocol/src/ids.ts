@@ -24,6 +24,7 @@ export const ID_PREFIXES = {
   backup: 'bkp',
   request: 'req',
   event: 'evt',
+  login: 'lgn',
 } as const
 export type IdKind = keyof typeof ID_PREFIXES
 
@@ -72,6 +73,7 @@ export const PeerMessageId = idOf('peerMessage')
 export const ShareId = idOf('share')
 export const AuditEventId = idOf('audit')
 export const BackupId = idOf('backup')
+export const LoginId = idOf('login')
 
 /** ISO-8601 UTC timestamp, e.g. 2026-12-18T09:00:00.000Z. */
 export const Timestamp = z.iso.datetime()

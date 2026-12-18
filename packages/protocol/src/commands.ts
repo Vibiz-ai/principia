@@ -8,8 +8,12 @@
  */
 import { z } from 'zod'
 import {
+  AccountInfo,
+  AccountTool,
   Agent,
   AgentCli,
+  Avatar,
+  LoginSession,
   PermissionMode,
   AgentLimits,
   AgentState,
@@ -48,6 +52,7 @@ import {
   ContactId,
   DeviceId,
   InboxItemId,
+  LoginId,
   PairingId,
   ProjectId,
   PublicKey32,
@@ -256,6 +261,16 @@ export const COMMANDS = [
     approval: 'none',
     mutates: true,
     idempotent: false,
+  }),
+  cmd({
+    name: 'agent.update',
+    summary: "Rename an agent or set its picture (null clears it); a routine run's picture becomes the routine's",
+    args: z.object({ agentId: AgentId, name: z.string().trim().min(1).max(80).optional(), avatar: Avatar.nullable().optional() }),
+    result: Agent,
+    scope: 'owner',
+    approval: 'none',
+    mutates: true,
+    idempotent: true,
   }),
   cmd({
     name: 'agent.read',
@@ -495,6 +510,47 @@ export const COMMANDS = [
     result: z.object({ times: z.array(Timestamp) }),
     scope: 'agent',
     ...read,
+  }),
+
+  // ---- accounts: the CLIs' logins on the server ---------------------------------------------------------------
+  cmd({
+    name: 'account.list',
+    summary: 'Which CLIs are logged in on the server (Claude Code, Codex, GitHub, vibiz)',
+    args: empty,
+    result: z.object({ items: z.array(AccountInfo) }),
+    scope: 'owner',
+    ...read,
+  }),
+  cmd({
+    name: 'account.login.start',
+    summary: "Start a CLI's login on the server: returns the link and code to open on the phone",
+    args: z.object({ tool: AccountTool }),
+    result: LoginSession,
+    scope: 'owner',
+    approval: 'none',
+    mutates: true,
+    idempotent: false,
+  }),
+  cmd({ name: 'account.login.get', summary: 'Show a running login', args: z.object({ loginId: LoginId }), result: LoginSession, scope: 'owner', ...read }),
+  cmd({
+    name: 'account.login.input',
+    summary: 'Send the code the login page showed back to the CLI (Claude)',
+    args: z.object({ loginId: LoginId, text: z.string().trim().min(1).max(4096) }),
+    result: LoginSession,
+    scope: 'owner',
+    approval: 'none',
+    mutates: true,
+    idempotent: false,
+  }),
+  cmd({
+    name: 'account.login.cancel',
+    summary: 'Stop a running login',
+    args: z.object({ loginId: LoginId }),
+    result: LoginSession,
+    scope: 'owner',
+    approval: 'none',
+    mutates: true,
+    idempotent: true,
   }),
 
   // ---- devices and pairing -----------------------------------------------------------------------------------

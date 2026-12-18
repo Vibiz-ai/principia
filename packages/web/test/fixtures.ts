@@ -55,6 +55,7 @@ export function agent(over: Partial<Agent> = {}): Agent {
     createdAt: T,
     updatedAt: T,
     lastEventAt: T,
+    avatar: null,
     endedAt: null,
     ...over,
   }
@@ -114,6 +115,7 @@ export function routine(over: Partial<Routine> = {}): Routine {
     limits,
     enabled: true,
     importedFrom: null,
+    avatar: null,
     nextRunAt: '2026-12-19T08:00:00.000Z',
     lastRunAt: T,
     createdAt: T,

@@ -63,6 +63,8 @@ export interface Config {
   hookBin: string
   claudeBin: string
   codexBin: string
+  ghBin: string
+  vibizBin: string
   /** ports handed to worktrees: [first, last] */
   portRange: [number, number]
   /** global concurrency cap of the run queue (routine runs) */
@@ -126,6 +128,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     hookBin: env.PRINCIPIA_HOOK_BIN ?? 'principia',
     claudeBin: env.PRINCIPIA_CLAUDE_BIN ?? 'claude',
     codexBin: env.PRINCIPIA_CODEX_BIN ?? 'codex',
+    ghBin: env.PRINCIPIA_GH_BIN ?? 'gh',
+    vibizBin: env.PRINCIPIA_VIBIZ_BIN ?? 'vibiz',
     portRange: [num(env.PRINCIPIA_PORT_FIRST, 41000), num(env.PRINCIPIA_PORT_LAST, 41999)],
     queueCap: num(env.PRINCIPIA_QUEUE_CAP, 4),
     jitterMaxS: num(env.PRINCIPIA_JITTER_MAX_S, 90),

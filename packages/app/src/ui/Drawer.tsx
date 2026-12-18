@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Animated, Modal, Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useSession } from '../state/session.tsx'
-import { ArchMark, CalendarIcon, FolderIcon, GearIcon, HomeIcon } from './icons.tsx'
+import { ArchMark, CalendarIcon, FolderIcon, GearIcon, HomeIcon, KeyIcon } from './icons.tsx'
 import { Tile } from './kit.tsx'
 import { colors, fonts } from './theme.ts'
 
@@ -81,6 +81,7 @@ function DrawerContent({ go }: { go: (href: string) => void }) {
       {item('/', 'Chats', <HomeIcon size={20} />)}
       {item('/schedule', 'Schedule', <CalendarIcon size={20} />)}
       {item('/projects', 'Projects', <FolderIcon size={20} />)}
+      {item('/accounts', 'Accounts', <KeyIcon size={20} />)}
       <View style={{ flex: 1 }} />
       {item('/settings', 'Settings', <GearIcon size={20} />)}
     </View>

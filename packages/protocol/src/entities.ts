@@ -133,6 +133,13 @@ export const StateReason = z.enum([
 ])
 export type StateReason = z.infer<typeof StateReason>
 
+/** A chat's picture: a small square JPEG or PNG as a data URI (the phone sends ~256px, well under the cap). */
+export const Avatar = z
+  .string()
+  .max(200_000)
+  .regex(/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/, 'expected a data:image/jpeg or data:image/png base64 URI')
+export type Avatar = z.infer<typeof Avatar>
+
 export const Agent = z.object({
   id: AgentId,
   projectId: ProjectId,
@@ -163,6 +170,8 @@ export const Agent = z.object({
   createdAt: Timestamp,
   updatedAt: Timestamp,
   lastEventAt: Timestamp.nullable(),
+  /** the chat's picture (a routine's runs inherit the routine's) */
+  avatar: Avatar.nullable(),
   endedAt: Timestamp.nullable(),
 })
 export type Agent = z.infer<typeof Agent>
@@ -255,6 +264,8 @@ export const Routine = z.object({
   importedFrom: z.object({ v1ScheduleId: z.string(), importedAt: Timestamp }).nullable(),
   nextRunAt: Timestamp.nullable(),
   lastRunAt: Timestamp.nullable(),
+  /** the picture its runs' chats show */
+  avatar: Avatar.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 })
@@ -602,3 +613,42 @@ export const ImportPlan = z.object({
   items: z.array(ImportPlanItem),
 })
 export type ImportPlan = z.infer<typeof ImportPlan>
+
+// ---------------------------------------------------------------------------------------------------------------
+// Accounts: the CLIs' logins on the server
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The logins agents use on the server: Claude Code, Codex, GitHub (gh + git over HTTPS) and vibiz. */
+export const AccountTool = z.enum(['claude', 'codex', 'gh', 'vibiz'])
+export type AccountTool = z.infer<typeof AccountTool>
+
+export const AccountInfo = z.object({
+  tool: AccountTool,
+  installed: z.boolean(),
+  loggedIn: z.boolean(),
+  /** the account as the CLI names it (an email, a GitHub login) */
+  who: z.string().nullable(),
+  expiresAt: Timestamp.nullable(),
+  /** a short note when the check itself failed */
+  detail: z.string().nullable(),
+})
+export type AccountInfo = z.infer<typeof AccountInfo>
+
+/**
+ * A login running on the server. The phone shows the link and the code the CLI printed; for a CLI that asks for a
+ * code back (Claude), the phone sends it with account.login.input.
+ */
+export const LoginSession = z.object({
+  id: z.string(),
+  tool: AccountTool,
+  state: z.enum(['starting', 'waiting', 'done', 'failed', 'canceled']),
+  url: z.string().nullable(),
+  code: z.string().nullable(),
+  /** the CLI waits for a code pasted back */
+  needsCode: z.boolean(),
+  /** the CLI's last output, escape codes removed (never holds what the owner pasted) */
+  output: z.string(),
+  startedAt: Timestamp,
+  endedAt: Timestamp.nullable(),
+})
+export type LoginSession = z.infer<typeof LoginSession>

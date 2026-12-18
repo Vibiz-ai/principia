@@ -5,10 +5,11 @@
 import { TERMINAL_AGENT_STATES, type Agent, type Approval, type InboxItem, type InboxKind } from '@principia/protocol'
 import { router } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActionSheetIOS, Alert, Platform, Pressable, RefreshControl, SectionList, Text, TextInput, View } from 'react-native'
+import { Alert, Pressable, RefreshControl, SectionList, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { needsPresence } from '../src/lib/presence.ts'
 import { setBadge } from '../src/native/push.ts'
+import { useChatMenu } from '../src/state/chatMenu.ts'
 import { useDecide } from '../src/state/decide.ts'
 import { useReady } from '../src/state/session.tsx'
 import { useQuery } from '../src/state/useQuery.ts'
@@ -50,6 +51,7 @@ function Home() {
   )
   const reload = useCallback(() => void q.reload(), [q.reload])
   const { decide, busy } = useDecide(reload)
+  const chatMenu = useChatMenu(reload)
 
   // seen on screen = read; the badge counts what is still unresolved
   const marked = useRef(new Set<string>())
@@ -102,26 +104,6 @@ function Home() {
     }
   }
 
-  const agentMenu = (a: Agent) => {
-    const ended = TERMINAL_AGENT_STATES.includes(a.state)
-    const act = async () => {
-      try {
-        if (ended) await client.cmd('agent.resume', { agentId: a.id })
-        else await client.cmd('agent.stop', { agentId: a.id })
-        reload()
-      } catch (e) {
-        Alert.alert(ended ? 'Not resumed' : 'Not stopped', e instanceof Error ? e.message : String(e))
-      }
-    }
-    const label = ended ? 'Resume' : 'Stop'
-    if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions(
-        { title: a.name, options: ['Open', label, 'Cancel'], cancelButtonIndex: 2, destructiveButtonIndex: ended ? undefined : 1 },
-        (i) => (i === 0 ? router.push(`/agent/${a.id}`) : i === 1 ? void act() : undefined),
-      )
-    } else Alert.alert(a.name, undefined, [{ text: 'Open', onPress: () => router.push(`/agent/${a.id}`) }, { text: label, onPress: () => void act() }, { text: 'Cancel', style: 'cancel' }])
-  }
-
   const renderNeed = (r: Extract<Row, { kind: 'need' }>) => {
     const { item, agent, approval } = r
     const name = agent?.name ?? item.title
@@ -134,7 +116,7 @@ function Home() {
     const strong = ASKS.includes(item.kind)
     return (
       <Pressable onPress={open} onLongPress={() => void resolve(item)} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]}>
-        <Avatar name={name} state={agent?.state ?? (item.kind === 'failed' ? 'failed' : 'needs_input')} />
+        <Avatar name={name} image={agent?.avatar} state={agent?.state ?? (item.kind === 'failed' ? 'failed' : 'needs_input')} />
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
             <Text style={s.title} numberOfLines={1}>
@@ -170,8 +152,8 @@ function Home() {
     const a = r.agent
     const now = a.stateDetail ?? a.report ?? ''
     return (
-      <Pressable onPress={() => router.push(`/agent/${a.id}`)} onLongPress={() => agentMenu(a)} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]}>
-        <Avatar name={a.name} state={a.state} />
+      <Pressable onPress={() => router.push(`/agent/${a.id}`)} onLongPress={() => chatMenu(a, { withOpen: true })} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]}>
+        <Avatar name={a.name} image={a.avatar} state={a.state} />
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
             <Text style={[s.title, { flexShrink: 1 }]} numberOfLines={1}>

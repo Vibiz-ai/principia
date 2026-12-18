@@ -2,7 +2,7 @@ import type { Routine, Run } from '@principia/protocol'
 import { describe, expect, it } from 'vitest'
 import { dayEntries } from '../src/lib/schedule.ts'
 
-const base = { projectId: 'prj_1', prompt: 'x', cli: 'claude', model: null, missedPolicy: 'run_once', overlapPolicy: 'skip', worktree: true, importedFrom: null, nextRunAt: null, lastRunAt: null, createdAt: 'x', updatedAt: 'x' }
+const base = { projectId: 'prj_1', prompt: 'x', cli: 'claude', model: null, missedPolicy: 'run_once', overlapPolicy: 'skip', worktree: true, importedFrom: null, avatar: null, nextRunAt: null, lastRunAt: null, createdAt: 'x', updatedAt: 'x' }
 const routine = (id: string, enabled = true) =>
   ({ ...base, id, name: id, enabled, trigger: { kind: 'cron', cron: '0 * * * *', tz: 'UTC' }, limits: { wallTimeMin: 240, stuckAfterMin: 20, dailyBudgetUsd: null, memoryMaxMb: 4096 } }) as unknown as Routine
 const run = (routineId: string, status: Run['status']) => ({ id: `run_${routineId}_${status}`, routineId, status }) as unknown as Run

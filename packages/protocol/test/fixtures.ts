@@ -71,6 +71,7 @@ export const agent = {
   createdAt: T,
   updatedAt: T,
   lastEventAt: T,
+  avatar: null,
   endedAt: null,
 }
 
@@ -102,6 +103,7 @@ export const routine = {
   limits,
   enabled: true,
   importedFrom: { v1ScheduleId: 'sch_123', importedAt: T },
+  avatar: null,
   nextRunAt: T,
   lastRunAt: null,
   createdAt: T,

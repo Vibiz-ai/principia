@@ -60,6 +60,8 @@ export interface LaunchSpec {
   origin: Origin
   sandboxed?: boolean
   trigger: Run['trigger']
+  /** the chat's picture (routines pass theirs) */
+  avatar?: string | null
   /** a queued run this launch starts (routines); otherwise a new run is made */
   runId?: string
   /**
@@ -172,6 +174,17 @@ export class Agents {
     return toAgent(r)
   }
 
+  /** Rename, or set / clear the picture. */
+  update(id: string, p: { name?: string | undefined; avatar?: string | null | undefined }): Agent {
+    this.get(id)
+    const now = iso(this.core.clock.now())
+    if (p.name !== undefined) this.core.db.run('UPDATE agents SET name = :name, updated_at = :now WHERE id = :id', { id, name: p.name, now })
+    if (p.avatar !== undefined) this.core.db.run('UPDATE agents SET avatar = :avatar, updated_at = :now WHERE id = :id', { id, avatar: p.avatar, now })
+    const out = this.get(id)
+    this.core.bus.publish({ type: 'agent.updated', agent: out })
+    return out
+  }
+
   private row(id: string): Record<string, unknown> {
     const r = this.core.db.get('SELECT * FROM agents WHERE id = :id', { id })
     if (!r) throw new PrincipiaError('not_found', `no agent ${id}`)
@@ -275,9 +288,9 @@ export class Agents {
     db.tx(() => {
       db.run(
         `INSERT INTO agents(id, project_id, worktree_id, parent_id, name, cli, model, permission_mode, state, session_id, cwd, origin, sandboxed,
-           limits, token_hash, cost_day, created_at, updated_at, started_at, active_since)
+           limits, token_hash, cost_day, created_at, updated_at, started_at, active_since, avatar)
          VALUES (:id, :projectId, :worktreeId, :parentId, :name, :cli, :model, :permissionMode, 'busy', :sessionId, :cwd, :origin, :sandboxed,
-           :limits, :tokenHash, :day, :now, :now, :now, :now)`,
+           :limits, :tokenHash, :day, :now, :now, :now, :now, :avatar)`,
         {
           id,
           projectId: project.id,
@@ -296,6 +309,7 @@ export class Agents {
           tokenHash: sha256Hex(token),
           day: now.slice(0, 10),
           now,
+          avatar: s.avatar ?? null,
         },
       )
       let runId = s.runId

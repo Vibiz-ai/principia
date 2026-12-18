@@ -63,6 +63,7 @@ export function toAgent(r: Row): Agent {
     updatedAt: s(r.updated_at),
     lastEventAt: ns(r.last_event_at),
     endedAt: ns(r.ended_at),
+    avatar: ns(r.avatar),
   }
 }
 
@@ -99,6 +100,7 @@ export function toRoutine(r: Row): Routine {
     importedFrom: parseJson<Routine['importedFrom']>(ns(r.imported_from), null),
     nextRunAt: ns(r.next_run_at),
     lastRunAt: ns(r.last_run_at),
+    avatar: ns(r.avatar),
     createdAt: s(r.created_at),
     updatedAt: s(r.updated_at),
   }

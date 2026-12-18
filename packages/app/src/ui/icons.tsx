@@ -30,6 +30,7 @@ export const GearIcon = (p: P) => (
   </Icon>
 )
 export const ListIcon = (p: P) => <Icon {...p}><Path d="M4 6h16M4 12h16M4 18h10" /></Icon>
+export const KeyIcon = (p: P) => <Icon {...p}><Circle cx="8" cy="15" r="4" /><Path d="M11 12l9-9M17 6l3 3M15 8l2 2" /></Icon>
 export const XIcon = (p: P) => <Icon {...p}><Path d="M6 6l12 12M18 6L6 18" /></Icon>
 
 /** v1's arch mark. */

@@ -11,6 +11,7 @@ import type { Devices } from './devices.ts'
 import { guestAgentView } from './guest.ts'
 import type { Ctx, HandlerTable } from './dispatch.ts'
 import type { Inbox } from './inbox.ts'
+import type { Logins } from './logins.ts'
 import { type ImportMovePorts, type ImporterApi, PEOPLE_COMMANDS, type PeopleApi } from './plugins.ts'
 import type { Projects } from './projects.ts'
 import type { Queue } from './queue.ts'
@@ -35,6 +36,7 @@ export interface Services {
   backups: Backups
   runtimes: Runtimes
   terminals: Terminals
+  logins: Logins
   importer: ImporterApi | null
   people: PeopleApi | null
   startedAt: number
@@ -141,6 +143,27 @@ export function buildHandlers(s: Services): HandlerTable {
       const from = c.kind === 'agent' ? `agent ${c.agent.name} (${c.agent.id})` : c.kind === 'guest' ? 'a guest (shared chat)' : null
       const r = await s.agents.send(a.agentId, a.text, from)
       return c.kind === 'guest' ? { ...r, agent: guestAgentView(r.agent) } : r
+    },
+    async 'account.list'() {
+      return { items: await s.logins.list() }
+    },
+    async 'account.login.start'(a) {
+      return s.logins.start(a.tool)
+    },
+    async 'account.login.get'(a) {
+      return s.logins.get(a.loginId)
+    },
+    async 'account.login.input'(a) {
+      return s.logins.input(a.loginId, a.text)
+    },
+    async 'account.login.cancel'(a) {
+      return s.logins.cancel(a.loginId)
+    },
+    async 'agent.update'(a) {
+      const agent = s.agents.update(a.agentId, { name: a.name, avatar: a.avatar })
+      // a routine run's picture is the routine's: its next runs show it too
+      if (a.avatar !== undefined && agent.origin.kind === 'routine') s.routines.setAvatar(agent.origin.routineId, a.avatar)
+      return agent
     },
     async 'agent.read'(a, ctx) {
       const r = s.agents.read(a.agentId, a.after, a.limit)

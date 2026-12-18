@@ -113,4 +113,9 @@ ALTER TABLE agents ADD COLUMN permission_mode TEXT;
 ALTER TABLE pairings ADD COLUMN device_id TEXT;
 ALTER TABLE pairings ADD COLUMN ticket_hash TEXT;
 `,
+  /* 5 */ `
+-- a chat's picture (data URI); a routine's runs inherit the routine's
+ALTER TABLE agents ADD COLUMN avatar TEXT;
+ALTER TABLE routines ADD COLUMN avatar TEXT;
+`,
 ]

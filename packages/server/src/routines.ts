@@ -198,6 +198,13 @@ export class Routines {
     return this.publish(id)
   }
 
+  /** The picture its future runs' chats show. */
+  setAvatar(id: string, avatar: string | null): Routine {
+    this.get(id)
+    this.core.db.run('UPDATE routines SET avatar = :avatar, updated_at = :now WHERE id = :id', { id, avatar, now: iso(this.core.clock.now()) })
+    return this.publish(id)
+  }
+
   delete(id: string): void {
     const cur = this.core.db.get<{ deleted_at: string | null }>('SELECT deleted_at FROM routines WHERE id = :id', { id })
     if (!cur) throw new PrincipiaError('not_found', `no routine ${id}`)
@@ -397,6 +404,7 @@ export class Routines {
         worktree: r.worktree ? 'new' : 'main',
         limits: r.limits,
         origin: { kind: 'routine', routineId: r.id, runId },
+        avatar: r.avatar,
         trigger: 'routine',
         runId,
       })

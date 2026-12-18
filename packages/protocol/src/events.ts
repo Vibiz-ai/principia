@@ -5,7 +5,7 @@
  * Events carry ids and small state, never secrets, never transcript text (clients call agent.read for that).
  */
 import { z } from 'zod'
-import { Agent, Approval, Device, InboxItem, PeerMessage, QueueState, Routine, Run, Share } from './entities.ts'
+import { AccountInfo, Agent, Approval, Device, InboxItem, LoginSession, PeerMessage, QueueState, Routine, Run, Share } from './entities.ts'
 import { AgentId, DeviceId, Timestamp } from './ids.ts'
 
 export const EventBody = z.discriminatedUnion('type', [
@@ -26,6 +26,9 @@ export const EventBody = z.discriminatedUnion('type', [
   z.object({ type: z.literal('peer.updated'), message: PeerMessage }),
   z.object({ type: z.literal('share.updated'), share: Share }),
   /** who writes to an agent's terminal now (one writer per terminal; others view) */
+  /** a login on the server moved (link shown, done, failed) */
+  z.object({ type: z.literal('account.login'), login: LoginSession }),
+  z.object({ type: z.literal('account.updated'), account: AccountInfo }),
   z.object({ type: z.literal('terminal.writer'), agentId: AgentId, writer: z.string().nullable(), deviceId: DeviceId.nullable() }),
 ])
 export type EventBody = z.infer<typeof EventBody>

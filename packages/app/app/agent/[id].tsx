@@ -6,10 +6,12 @@
 import { TERMINAL_AGENT_STATES, type Agent, type Approval, type TranscriptItem } from '@principia/protocol'
 import { router, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActionSheetIOS, Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { pendingOutgoing, type Outgoing } from '../../src/lib/outbox.ts'
 import { needsPresence } from '../../src/lib/presence.ts'
 import { stepFailed, stepLine, toThread, type ThreadBlock } from '../../src/lib/thread.ts'
+import { useChatMenu } from '../../src/state/chatMenu.ts'
 import { useDecide } from '../../src/state/decide.ts'
 import { useReady } from '../../src/state/session.tsx'
 import { useQuery } from '../../src/state/useQuery.ts'
@@ -183,25 +185,40 @@ function AgentScreen() {
   const project = useQuery(async () => (agent ? await client.cmd('project.get', { projectId: agent.projectId }) : null), ['project'], [agent?.projectId])
   const [view, setView] = useState<'chat' | 'terminal'>('chat')
   const [text, setText] = useState('')
-  const [sending, setSending] = useState(false)
+  const [outbox, setOutbox] = useState<Outgoing[]>([])
+  const [now, setNow] = useState(() => Date.now())
   /** the connection that holds the terminal: a reconnect gets a new id, so the next key takes it again */
   const writerConn = useRef<string | null>(null)
   const list = useRef<FlatList<ThreadBlock>>(null)
   const blocks = useMemo(() => toThread(items), [items])
 
-  const send = async () => {
-    const body = text.trim()
-    if (!body) return
-    setSending(true)
+  // your message shows at once; it leaves the outbox when the transcript has it
+  const unsent = useMemo(() => pendingOutgoing(outbox, items, now), [outbox, items, now])
+  useEffect(() => {
+    if (!outbox.length) return
+    const t = setInterval(() => setNow(Date.now()), 15_000)
+    return () => clearInterval(t)
+  }, [outbox.length])
+  const patch = (localId: string, p: Partial<Outgoing>) => setOutbox((o) => o.map((x) => (x.localId === localId ? { ...x, ...p } : x)))
+
+  const deliver = async (localId: string, body: string) => {
+    patch(localId, { status: 'sending', at: Date.now() })
     try {
       const res = await client.cmd('agent.send', { agentId: id, text: body })
       setAgent(res.agent)
-      setText('')
+      patch(localId, { status: res.delivery === 'queued' ? 'queued' : 'sent' })
     } catch (e) {
-      Alert.alert('Not sent', e instanceof Error ? e.message : String(e))
-    } finally {
-      setSending(false)
+      patch(localId, { status: 'failed', error: e instanceof Error ? e.message : String(e) })
     }
+  }
+
+  const send = () => {
+    const body = text.trim()
+    if (!body) return
+    const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    setOutbox((o) => [...o, { localId, text: body, at: Date.now(), status: 'sending' }])
+    setText('')
+    void deliver(localId, body)
   }
 
   const act = async (what: 'stop' | 'resume') => {
@@ -227,14 +244,8 @@ function AgentScreen() {
     }
   }
 
-  const more = () => {
-    if (!agent) return
-    const ended = TERMINAL_AGENT_STATES.includes(agent.state)
-    const options = [ended ? 'Resume' : 'Stop', 'Cancel']
-    const run = (i: number) => (i === 0 ? void act(ended ? 'resume' : 'stop') : undefined)
-    if (Platform.OS === 'ios') ActionSheetIOS.showActionSheetWithOptions({ title: agent.name, options, cancelButtonIndex: 1, destructiveButtonIndex: ended ? undefined : 0 }, run)
-    else Alert.alert(agent.name, undefined, [{ text: options[0]!, onPress: () => run(0) }, { text: 'Cancel', style: 'cancel' }])
-  }
+  const chatMenu = useChatMenu(setAgent)
+  const more = () => (agent ? chatMenu(agent) : undefined)
 
   const ended = agent ? TERMINAL_AGENT_STATES.includes(agent.state) : false
   const working = agent?.state === 'busy' || agent?.state === 'compacting'
@@ -247,8 +258,12 @@ function AgentScreen() {
         <IconButton label="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
           <BackIcon size={20} color={colors.ink} width={2} />
         </IconButton>
-        {agent ? <Avatar name={agent.name} state={agent.state} size={38} /> : null}
-        <Pressable onPress={more} style={{ flex: 1, minWidth: 0 }} accessibilityRole="button" accessibilityHint="Stop or resume">
+        {agent ? (
+          <Pressable onPress={more} accessibilityRole="button" accessibilityLabel="Chat options">
+            <Avatar name={agent.name} image={agent.avatar} state={agent.state} size={38} />
+          </Pressable>
+        ) : null}
+        <Pressable onPress={more} onLongPress={more} style={{ flex: 1, minWidth: 0 }} accessibilityRole="button" accessibilityHint="Rename, picture, stop or resume">
           <Text style={s.title} numberOfLines={1}>
             {agent?.name ?? 'Agent'}
           </Text>
@@ -285,9 +300,26 @@ function AgentScreen() {
               <Steps block={b} />
             )
           }
-          ListEmptyComponent={agent ? <Text style={[s.muted, { marginTop: 24, textAlign: 'center' }]}>No messages yet.</Text> : undefined}
+          ListEmptyComponent={agent && !unsent.length ? <Text style={[s.muted, { marginTop: 24, textAlign: 'center' }]}>No messages yet.</Text> : undefined}
           ListFooterComponent={
             <View>
+              {unsent.map((o) => (
+                <Pressable
+                  key={o.localId}
+                  disabled={o.status !== 'failed'}
+                  onPress={() => void deliver(o.localId, o.text)}
+                  onLongPress={() => setOutbox((list) => list.filter((x) => x.localId !== o.localId))}
+                  accessibilityHint={o.status === 'failed' ? 'Tap to send again, hold to remove' : undefined}
+                  style={{ alignSelf: 'flex-end', maxWidth: '84%', marginTop: 14, alignItems: 'flex-end', gap: 4 }}
+                >
+                  <View style={{ paddingVertical: 11, paddingHorizontal: 15, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: o.status === 'failed' ? colors.fail : colors.glassLine, opacity: o.status === 'sending' ? 0.6 : 1 }}>
+                    <Text style={{ fontSize: 15, lineHeight: 21, color: colors.ink }}>{o.text}</Text>
+                  </View>
+                  <Text style={[s.muted, { fontSize: 11, color: o.status === 'failed' ? colors.fail : colors.muted }]}>
+                    {o.status === 'sending' ? 'Sending…' : o.status === 'queued' ? 'Queued · goes in when its turn ends' : o.status === 'sent' ? 'Sent' : `Not sent · tap to retry${o.error ? ` (${o.error.slice(0, 60)})` : ''}`}
+                  </Text>
+                </Pressable>
+              ))}
               {agent?.report ? (
                 <View style={{ marginTop: 16, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.glassLine, backgroundColor: colors.glass, gap: 6 }}>
                   <Text style={s.kicker}>REPORT</Text>
@@ -340,7 +372,7 @@ function AgentScreen() {
             style={{ flex: 1, maxHeight: 130, minHeight: 40, paddingTop: 10, paddingBottom: 10, color: colors.ink, fontSize: 16 }}
           />
           {text.trim() || !working ? (
-            <IconButton label="Send" filled size={40} onPress={() => (sending ? undefined : void send())}>
+            <IconButton label="Send" filled size={40} onPress={send}>
               <SendIcon size={18} color={colors.bg} width={2.4} />
             </IconButton>
           ) : (
