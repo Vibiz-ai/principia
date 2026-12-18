@@ -1,0 +1,220 @@
+/** Wires principiad together: database, services, dispatcher, HTTP/WS on TCP and the unix socket, and the tickers. */
+import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import { join } from 'node:path'
+import { getRequestListener } from '@hono/node-server'
+import { PrincipiaError } from '@principia/protocol'
+import { Agents } from './agents.ts'
+import { Approvals } from './approvals.ts'
+import type { Caller, CallerRef } from './auth.ts'
+import { Backups } from './backups.ts'
+import type { Config } from './config.ts'
+import type { Core } from './core.ts'
+import type { DaemonClient } from './daemon/types.ts'
+import { Db } from './db.ts'
+import { Devices } from './devices.ts'
+import { Dispatcher } from './dispatch.ts'
+import { diskUsedPct } from './disk.ts'
+import { EventBus } from './events.ts'
+import { buildHandlers, type Services } from './handlers.ts'
+import { buildApp, type Transport } from './http.ts'
+import { Inbox } from './inbox.ts'
+import { createLogger, type Level } from './log.ts'
+import type { ImporterApi, PeopleApi } from './plugins.ts'
+import { Projects } from './projects.ts'
+import { Queue } from './queue.ts'
+import { Redactor } from './redact.ts'
+import { Routines } from './routines.ts'
+import { type RuntimeExec, Runtimes, systemRuntimeExec } from './runtimes.ts'
+import { Stream } from './stream.ts'
+import { Terminals } from './terminals.ts'
+import { type Clock, systemClock } from './util.ts'
+import { Worktrees } from './worktrees.ts'
+
+export const VERSION = '2.0.0-dev'
+/** how often the scheduler, limits, expiries and backups are looked at */
+export const TICK_MS = 15_000
+/** longest a request may stay open: PERMISSION_HOOK_WAIT_S / agent.wait's 600 s plus margin */
+const LONG_POLL_MS = 660_000
+
+export interface PrincipiadOptions {
+  config: Config
+  daemon: DaemonClient
+  clock?: Clock
+  rng?: () => number
+  importer?: ImporterApi | null
+  /** People (invites, contacts, peers, shares, push) get the services to build on (approvals, sandboxed launches) */
+  people?: ((services: Services) => PeopleApi) | null
+  runtimeExec?: RuntimeExec
+  diskUsedPct?: (path: string) => number
+  logLevel?: Level
+  logWrite?: (line: string) => void
+  defaultHiveDbPath?: string | null
+}
+
+export interface Principiad {
+  core: Core
+  services: Services
+  dispatcher: Dispatcher
+  stream: Stream
+  app(transport: Transport): ReturnType<typeof buildApp>
+  resolveBearer(token: string): Caller
+  /** one pass of every periodic job (tests call it with a fake clock) */
+  tick(now?: number): Promise<void>
+  listen(): Promise<{ port: number }>
+  close(): Promise<void>
+}
+
+export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad> {
+  const { config } = o
+  mkdirSync(config.dataDir, { recursive: true, mode: 0o700 })
+  const clock = o.clock ?? systemClock
+  const db = new Db(join(config.dataDir, 'principia.db'))
+  const redactor = new Redactor()
+  const log = createLogger(redactor, { level: o.logLevel ?? 'info', ...(o.logWrite ? { write: o.logWrite } : {}) })
+  const bus = new EventBus(db, clock)
+  const core: Core = { db, clock, bus, log, redactor, config, rng: o.rng ?? Math.random }
+
+  // calls that were running when principiad died: forget them so a retry with the same key runs again
+  db.run(`DELETE FROM idempotency WHERE status = 'running'`)
+
+  const inbox = new Inbox(core)
+  const devices = new Devices(core)
+  const approvals = new Approvals(core, inbox, devices)
+  const queue = new Queue(core)
+  const projects = new Projects(core)
+  const worktrees = new Worktrees(core, projects)
+  const agents = new Agents(core, { daemon: o.daemon, projects, worktrees, inbox, approvals, queue, diskUsedPct: o.diskUsedPct ?? diskUsedPct })
+  const routines = new Routines(core, { agents, projects, queue, inbox })
+  const backups = new Backups(core, inbox)
+  const runtimes = new Runtimes(core, queue, o.runtimeExec ?? systemRuntimeExec)
+  const terminals = new Terminals(bus)
+  const startedAt = clock.now()
+  devices.identity()
+
+  const services: Services = {
+    core,
+    daemon: o.daemon,
+    projects,
+    worktrees,
+    agents,
+    approvals,
+    inbox,
+    queue,
+    routines,
+    devices,
+    backups,
+    runtimes,
+    terminals,
+    importer: o.importer ?? null,
+    people: null,
+    startedAt,
+    version: VERSION,
+    defaultHiveDbPath: o.defaultHiveDbPath ?? null,
+  }
+
+  if (o.people) services.people = o.people(services)
+
+  const resolveBearer = (token: string): Caller => {
+    const d = devices.byToken(token)
+    if (d === 'revoked') throw new PrincipiaError('revoked', 'this device was revoked')
+    if (d) return { kind: 'owner', deviceId: d.id }
+    const a = agents.byToken(token)
+    if (a) {
+      if ((a.state === 'done' || a.state === 'failed') && !a.procId) throw new PrincipiaError('revoked', 'this agent has ended')
+      return { kind: 'agent', agent: a }
+    }
+    const share = services.people?.shareByToken(token) ?? null
+    if (share === 'revoked') throw new PrincipiaError('revoked', 'this share was revoked')
+    if (share) return { kind: 'guest', share }
+    throw new PrincipiaError('unauthorized', 'unknown token')
+  }
+
+  const resolveRef = (r: CallerRef): Caller => {
+    switch (r.kind) {
+      case 'owner':
+        return { kind: 'owner', deviceId: r.deviceId }
+      case 'agent':
+        return { kind: 'agent', agent: agents.get(r.agentId) }
+      case 'public':
+        return { kind: 'public' }
+      case 'guest':
+        throw new PrincipiaError('forbidden', 'guest calls are never held for approval')
+    }
+  }
+
+  const dispatcher = new Dispatcher(core, { handlers: buildHandlers(services), approvals, agents, queue, resolveRef })
+  const stream = new Stream({ core, agents, daemon: o.daemon, terminals, serverId: () => devices.identity().serverId, resolveBearer })
+  const httpDeps = { dispatcher, agents, log, resolveBearer, webDir: config.webDir }
+
+  agents.start()
+  if (o.daemon.connected()) await agents.reconcile().catch((e) => log.error('reconcile failed', { error: e }))
+
+  let lastHourly = 0
+  let ticking = false
+  const tick = async (now: number = clock.now()): Promise<void> => {
+    if (ticking) return
+    ticking = true
+    try {
+      queue.tick(now)
+      approvals.expire(now)
+      await routines.tick(now)
+      await agents.tickLimits(now)
+      if (now - lastHourly >= 3_600_000) {
+        lastHourly = now
+        bus.prune()
+        await worktrees.cleanup(now)
+        await backups.tick(now)
+      }
+    } catch (e) {
+      log.error('tick failed', { error: e })
+    } finally {
+      ticking = false
+    }
+  }
+
+  const servers: Server[] = []
+  let timer: NodeJS.Timeout | null = null
+
+  const serve = (transport: Transport, listenOn: (s: Server) => Promise<void>): Promise<Server> => {
+    const s = createServer(getRequestListener(buildApp(httpDeps, transport).fetch))
+    // permission hooks and agent.wait hold a request up to 600 s (Node's default cuts at 300 s)
+    s.requestTimeout = LONG_POLL_MS
+    s.headersTimeout = 60_000
+    s.on('upgrade', (req, socket, head) => stream.upgrade(transport, req, socket, head))
+    servers.push(s)
+    return listenOn(s).then(() => s)
+  }
+
+  return {
+    core,
+    services,
+    dispatcher,
+    stream,
+    app: (t) => buildApp(httpDeps, t),
+    resolveBearer,
+    tick,
+    async listen() {
+      const tcp = await serve('tcp', (s) => new Promise((res, rej) => s.once('error', rej).listen(config.port, config.host, () => res())))
+      if (config.tailnetHost) await serve('tcp', (s) => new Promise((res, rej) => s.once('error', rej).listen(config.port, config.tailnetHost!, () => res())))
+      if (existsSync(config.socketPath)) unlinkSync(config.socketPath)
+      await serve('unix', (s) => new Promise((res, rej) => s.once('error', rej).listen(config.socketPath, () => res())))
+      chmodSync(config.socketPath, 0o600)
+      timer = setInterval(() => void tick(), TICK_MS)
+      void tick()
+      const addr = tcp.address()
+      const port = typeof addr === 'object' && addr ? addr.port : config.port
+      log.info('principiad listening', { port, socket: config.socketPath })
+      return { port }
+    },
+    async close() {
+      if (timer) clearInterval(timer)
+      stream.close()
+      agents.stop()
+      await Promise.all(servers.map((s) => new Promise<void>((res) => s.close(() => res()))))
+      for (const s of servers) s.closeAllConnections()
+      o.daemon.close()
+      db.close()
+    },
+  }
+}
