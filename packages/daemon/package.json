@@ -1,0 +1,24 @@
+{
+  "name": "@principia/daemon",
+  "version": "2.0.0-dev",
+  "private": true,
+  "type": "module",
+  "description": "The session daemon: owns the agents' PTYs so they outlive principiad; plus the client library principiad uses",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/client.ts"
+  },
+  "bin": {
+    "principia-daemon": "./src/main.ts"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@principia/protocol": "workspace:*",
+    "node-pty": "1.1.0",
+    "zod": "^4.6.7"
+  }
+}

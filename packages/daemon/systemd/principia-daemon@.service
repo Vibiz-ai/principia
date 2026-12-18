@@ -1,0 +1,31 @@
+# The Principia session daemon, as a systemd USER unit (memory caps need `systemd-run --user`, so the daemon runs
+# under the user's manager; enable lingering so it starts at boot: `loginctl enable-linger <user>`).
+#
+# One instance per daemon build: `systemctl --user enable --now principia-daemon@<version>.service`.
+# Upgrade (handover): principiad sends `retire` to the running instance (it moves its socket aside, keeps its agents,
+# and exits 0 once they are all gone), then starts the new instance: `systemctl --user start principia-daemon@<new>`.
+# Never `restart` an instance that holds agents: SIGTERM ends every process it holds.
+#
+# Install path: /opt/principia (the repo checkout with `pnpm install` done). principiad must use the same
+# PRINCIPIA_RUN_DIR.
+[Unit]
+Description=Principia session daemon (%i)
+After=default.target
+
+[Service]
+Type=simple
+Environment=PRINCIPIA_RUN_DIR=%t/principia
+ExecStart=/usr/bin/env node /opt/principia/packages/daemon/src/main.ts --run-dir %t/principia
+# SIGTERM to the daemon only (it ends its agents itself, SIGHUP then SIGKILL); whatever is left is killed after
+# the timeout. Agents in memory-capped scopes are in their own cgroups, not this unit's.
+KillMode=mixed
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=2
+# exit 3 = another daemon already answers on the socket (a newer instance took over): do not loop
+RestartPreventExitStatus=3
+# no RuntimeDirectory=: systemd would remove it (and the other instance's socket) when this instance stops
+UMask=0077
+
+[Install]
+WantedBy=default.target
