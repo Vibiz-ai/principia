@@ -39,6 +39,7 @@ export const VERSION = '2.0.0-dev'
 export const TICK_MS = 15_000
 /** longest a request may stay open: PERMISSION_HOOK_WAIT_S / agent.wait's 600 s plus margin */
 const LONG_POLL_MS = 660_000
+const TAILNET_RETRY_MS = 5_000
 /** how long one tick waits for the relay mailbox poll */
 const POLL_WAIT_MS = 5_000
 
@@ -230,8 +231,35 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     s.headersTimeout = 60_000
     s.on('upgrade', (req, socket, head) => stream.upgrade(transport, req, socket, head))
     servers.push(s)
-    return listenOn(s).then(() => s)
+    return listenOn(s).then(
+      () => s,
+      (e: unknown) => {
+        servers.splice(servers.indexOf(s), 1)
+        throw e
+      },
+    )
   }
+
+  // The tailnet address may not exist yet at boot (tailscaled still coming up, or not logged in): listening there
+  // fails with EADDRNOTAVAIL. That must not stop principiad (systemd would restart it in a loop and give up), so it
+  // keeps serving on loopback and the socket and binds the tailnet address once it appears.
+  let tailnetRetry: NodeJS.Timeout | null = null
+  let closing = false
+  const listenTailnet = (host: string, first: boolean): Promise<void> =>
+    serve('tcp', (s) => new Promise((res, rej) => s.once('error', rej).listen(config.port, host, () => res()))).then(
+      () => {
+        if (!first) log.info('listening on the tailnet address', { host, port: config.port })
+      },
+      (e: unknown) => {
+        if ((e as NodeJS.ErrnoException).code !== 'EADDRNOTAVAIL' || closing) throw e
+        if (first) log.warn('the tailnet address is not up yet; retrying every 5 s', { host })
+        tailnetRetry = setTimeout(() => {
+          tailnetRetry = null
+          if (!closing) void listenTailnet(host, false).catch((err: unknown) => log.error('tailnet listen failed', { host, error: err }))
+        }, TAILNET_RETRY_MS)
+        tailnetRetry.unref()
+      },
+    )
 
   return {
     core,
@@ -245,7 +273,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     tunnel,
     async listen() {
       const tcp = await serve('tcp', (s) => new Promise((res, rej) => s.once('error', rej).listen(config.port, config.host, () => res())))
-      if (config.tailnetHost) await serve('tcp', (s) => new Promise((res, rej) => s.once('error', rej).listen(config.port, config.tailnetHost!, () => res())))
+      if (config.tailnetHost) await listenTailnet(config.tailnetHost, true)
       // the socket's dir must be ours alone (0700): refuse to start otherwise; then the socket 0600 and the owner token
       ensurePrivateDir(config.runDir)
       ensurePrivateDir(dirname(config.socketPath))
@@ -262,6 +290,8 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
       return { port }
     },
     async close() {
+      closing = true
+      if (tailnetRetry) clearTimeout(tailnetRetry)
       if (timer) clearInterval(timer)
       if (ownerToken) removeOwnerToken(config.socketPath, ownerToken)
       tunnel?.close()

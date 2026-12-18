@@ -123,6 +123,17 @@ describe('HTTP and WebSocket', () => {
     expect((await overSocket(sock, { cmd: 'queue.status' }, readFileSync(tokenFile, 'utf8').trim())).json.status).toBe('ok')
   })
 
+  it('starts when the tailnet address is not up yet (boot before tailscaled), serving loopback and the socket', async () => {
+    // 192.0.2.1 (TEST-NET-1) is on no interface: listening there fails with EADDRNOTAVAIL, as a tailnet IP does
+    // before tailscaled is up. That used to make listen() throw, so principiad crash-looped at boot.
+    const lines: string[] = []
+    h = await harness({ config: { tailnetHost: '192.0.2.1' }, logWrite: (l: string) => lines.push(l) })
+    const { port } = await h.srv.listen()
+    expect(await (await fetch(`http://127.0.0.1:${port}/v1/health`)).json()).toMatchObject({ ok: true })
+    expect((await overSocket(h.config.socketPath, { cmd: 'queue.status' }, h.srv.ownerToken())).json.status).toBe('ok')
+    expect(lines.join('\n')).toMatch(/tailnet address is not up yet/)
+  })
+
   it('refuses to start when the run dir is open to others or not a private directory', async () => {
     const shared = await harness()
     const dir = join(shared.dir, 'run')
