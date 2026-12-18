@@ -18,9 +18,19 @@ import { randomToken } from './util.ts'
 /** a client this far behind is dropped (it reconnects and replays) */
 const MAX_BUFFERED = 8 * 1024 * 1024
 
+/** what a connection needs of its socket: a ws WebSocket, or a virtual one (the relay tunnel) */
+interface SocketLike {
+  readonly readyState: number
+  readonly OPEN: number
+  readonly bufferedAmount: number
+  send(data: string): void
+  close(code?: number, reason?: string): void
+  terminate(): void
+}
+
 interface Conn {
   id: string
-  ws: WebSocket
+  ws: SocketLike
   caller: Caller | null
   topics: Set<string>
   /** agentId -> procId attached */
@@ -82,6 +92,44 @@ export class Stream {
     }
     ws.on('close', drop)
     ws.on('error', drop)
+  }
+
+  /**
+   * A stream connection that is not a WebSocket: the relay tunnel carries StreamClientMsg / StreamServerMsg inside
+   * its encrypted frames. `send` gets each server message as JSON text; feed client messages to `receive`.
+   */
+  attachVirtual(caller: Caller, send: (text: string) => void): { receive(raw: string): void; close(): void } {
+    let open = true
+    const conn: Conn = {
+      id: `c_${randomToken(9)}`,
+      ws: {
+        get readyState() {
+          return open ? 1 : 3
+        },
+        OPEN: 1,
+        bufferedAmount: 0,
+        send: (d) => open && send(d),
+        close: () => drop(),
+        terminate: () => drop(),
+      },
+      caller,
+      topics: new Set(),
+      terms: new Map(),
+    }
+    const drop = () => {
+      open = false
+      this.conns.delete(conn)
+      this.d.terminals.dropConn(conn.id)
+    }
+    this.conns.add(conn)
+    this.registerOwner(conn)
+    return {
+      receive: (raw) => {
+        if (!open) return
+        void this.onMessage(conn, raw).catch((e) => this.send(conn, { t: 'error', error: PrincipiaError.from(e).toJSON() }))
+      },
+      close: drop,
+    }
   }
 
   /** owner connections can become a terminal's writer by their conn id (terminal.take {connId}) */

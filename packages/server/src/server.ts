@@ -28,6 +28,7 @@ import { Routines } from './routines.ts'
 import { type RuntimeExec, Runtimes, systemRuntimeExec } from './runtimes.ts'
 import { Stream } from './stream.ts'
 import { Terminals } from './terminals.ts'
+import { RelayTunnel } from './tunnel.ts'
 import { type Clock, systemClock } from './util.ts'
 import { Worktrees } from './worktrees.ts'
 
@@ -63,6 +64,8 @@ export interface Principiad {
   tick(now?: number): Promise<void>
   listen(): Promise<{ port: number }>
   close(): Promise<void>
+  /** the outbound relay tunnel (phones through the relay), when a relay is configured */
+  tunnel: RelayTunnel | null
 }
 
 export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad> {
@@ -176,6 +179,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
 
   const servers: Server[] = []
   let timer: NodeJS.Timeout | null = null
+  const tunnel = config.relayUrl ? new RelayTunnel({ core, devices, dispatcher, stream, relayUrl: config.relayUrl, keys: devices.keyPairs() }) : null
 
   const serve = (transport: Transport, listenOn: (s: Server) => Promise<void>): Promise<Server> => {
     const s = createServer(getRequestListener(buildApp(httpDeps, transport).fetch))
@@ -195,6 +199,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     app: (t) => buildApp(httpDeps, t),
     resolveBearer,
     tick,
+    tunnel,
     async listen() {
       const tcp = await serve('tcp', (s) => new Promise((res, rej) => s.once('error', rej).listen(config.port, config.host, () => res())))
       if (config.tailnetHost) await serve('tcp', (s) => new Promise((res, rej) => s.once('error', rej).listen(config.port, config.tailnetHost!, () => res())))
@@ -203,6 +208,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
       chmodSync(config.socketPath, 0o600)
       timer = setInterval(() => void tick(), TICK_MS)
       void tick()
+      tunnel?.start()
       const addr = tcp.address()
       const port = typeof addr === 'object' && addr ? addr.port : config.port
       log.info('principiad listening', { port, socket: config.socketPath })
@@ -210,6 +216,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     },
     async close() {
       if (timer) clearInterval(timer)
+      tunnel?.close()
       stream.close()
       agents.stop()
       await Promise.all(servers.map((s) => new Promise<void>((res) => s.close(() => res()))))

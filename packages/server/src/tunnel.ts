@@ -1,0 +1,253 @@
+/**
+ * principiad's side of the relay tunnel (protocol relay.ts). principiad dials OUT to <relay>/v1/tunnel/server (no
+ * inbound port), says a signed hello, and the relay splices phones to it by serverId. Per phone connection:
+ *
+ *   hs1 {deviceId, e: ephC}  ->  the device must be paired and not revoked, and match the relay's `open`
+ *   hs2 {e: ephS}            <-  ikm = X25519(ephS, ephC) || X25519(staticS, ephC) || X25519(ephS, staticC)
+ *   salt = SHA-256(utf8 "principia-tunnel-v1" || utf8 deviceId || utf8 serverId || raw ephC || raw ephS)
+ *   HKDF-SHA256 -> c2s (we open) and s2c (we seal); ChaCha20-Poly1305, nonce = 4 zero bytes || u64 BE counter
+ *
+ * Inside: TunnelInner. `cmd` runs through the dispatcher as the device (owner scope, its own deviceId), `stream.c`
+ * drives a virtual /v1/stream connection whose answers go back as `stream.s`. A frame that fails to decrypt, or any
+ * handshake problem, closes that phone's connection. The relay sees routing ids and ciphertext only.
+ */
+import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, type KeyObject } from 'node:crypto'
+import { CmdRequest, helloSigningString, PrincipiaError, RELAY_PATHS, RelayToServerMsg, TunnelHandshake, TunnelInner, type RelayServerMsg } from '@principia/protocol'
+import WebSocket from 'ws'
+import type { Caller } from './auth.ts'
+import type { Core } from './core.ts'
+import type { Devices } from './devices.ts'
+import type { Dispatcher } from './dispatch.ts'
+import { signDetached, type KeyPair } from './people/crypto.ts'
+import type { Stream } from './stream.ts'
+
+const X25519_SPKI = Buffer.from('302a300506032b656e032100', 'hex')
+const X25519_PKCS8 = Buffer.from('302e020100300506032b656e04220420', 'hex')
+const xPub = (raw: Buffer): KeyObject => createPublicKey({ key: Buffer.concat([X25519_SPKI, raw]), format: 'der', type: 'spki' })
+const xPriv = (raw: Buffer): KeyObject => createPrivateKey({ key: Buffer.concat([X25519_PKCS8, raw]), format: 'der', type: 'pkcs8' })
+const rawPub = (k: KeyObject): Buffer => {
+  const der = k.export({ format: 'der', type: 'spki' })
+  return der.subarray(der.length - 32)
+}
+const dh = (priv: KeyObject, pub: KeyObject): Buffer => diffieHellman({ privateKey: priv, publicKey: pub })
+
+export function counterNonce(counter: bigint): Buffer {
+  const n = Buffer.alloc(12)
+  n.writeBigUInt64BE(counter, 4)
+  return n
+}
+
+/** One direction of the tunnel: the counter is implicit, so a replayed, dropped or reordered frame fails to open. */
+export class FrameCipher {
+  private counter = 0n
+  private readonly key: Buffer
+  constructor(key: Buffer) {
+    this.key = key
+  }
+  seal(plain: Buffer): Buffer {
+    const c = createCipheriv('chacha20-poly1305', this.key, counterNonce(this.counter++), { authTagLength: 16 })
+    return Buffer.concat([c.update(plain), c.final(), c.getAuthTag()])
+  }
+  open(sealed: Buffer): Buffer {
+    if (sealed.length < 16) throw new Error('short frame')
+    const d = createDecipheriv('chacha20-poly1305', this.key, counterNonce(this.counter++), { authTagLength: 16 })
+    d.setAuthTag(sealed.subarray(sealed.length - 16))
+    return Buffer.concat([d.update(sealed.subarray(0, sealed.length - 16)), d.final()])
+  }
+}
+
+/** The server side of the handshake: our ephemeral public key and both directions' ciphers. */
+export function serverHandshake(p: { deviceId: string; serverId: string; ephC: Buffer; staticC: Buffer; staticSPriv: Buffer }): { ephS: Buffer; recv: FrameCipher; send: FrameCipher } {
+  const eph = generateKeyPairSync('x25519')
+  const ephS = rawPub(eph.publicKey)
+  const ikm = Buffer.concat([dh(eph.privateKey, xPub(p.ephC)), dh(xPriv(p.staticSPriv), xPub(p.ephC)), dh(eph.privateKey, xPub(p.staticC))])
+  const salt = createHash('sha256').update(Buffer.concat([Buffer.from('principia-tunnel-v1'), Buffer.from(p.deviceId), Buffer.from(p.serverId), p.ephC, ephS])).digest()
+  const key = (info: string) => Buffer.from(hkdfSync('sha256', ikm, salt, info, 32))
+  return { ephS, recv: new FrameCipher(key('c2s')), send: new FrameCipher(key('s2c')) }
+}
+
+interface PhoneConn {
+  deviceId: string
+  keys: { recv: FrameCipher; send: FrameCipher } | null
+  stream: ReturnType<Stream['attachVirtual']> | null
+}
+
+export interface TunnelDeps {
+  core: Core
+  devices: Devices
+  dispatcher: Dispatcher
+  stream: Stream
+  relayUrl: string
+  keys: { sign: KeyPair; box: { publicKey: string; privateKey: string } }
+  /** tests: a WebSocket constructor */
+  WebSocketImpl?: typeof WebSocket
+}
+
+export class RelayTunnel {
+  private readonly d: TunnelDeps
+  private ws: WebSocket | null = null
+  private phones = new Map<string, PhoneConn>()
+  private closed = false
+  private backoff = 500
+  private ping: NodeJS.Timeout | null = null
+  private welcomed = false
+
+  constructor(d: TunnelDeps) {
+    this.d = d
+  }
+
+  /** true once the relay said welcome on the current connection */
+  connected(): boolean {
+    return this.welcomed && this.ws?.readyState === WebSocket.OPEN
+  }
+
+  start(): void {
+    if (this.closed || this.ws) return
+    const url = this.d.relayUrl.replace(/\/+$/, '').replace(/^http(s?):/, 'ws$1:') + RELAY_PATHS.server
+    const WS = this.d.WebSocketImpl ?? WebSocket
+    const ws = new WS(url, { maxPayload: 2 * 1024 * 1024 })
+    this.ws = ws
+    ws.on('open', () => {
+      const serverId = this.d.devices.identity().serverId
+      const at = new Date(this.d.core.clock.now()).toISOString()
+      const sig = signDetached(helloSigningString(at, createHash('sha256').update(serverId).digest('hex')), this.d.keys.sign)
+      this.raw({ t: 'hello', v: 1, serverId, key: this.d.keys.sign.publicKey, at, sig })
+      this.ping = setInterval(() => this.raw({ t: 'ping' }), 25_000)
+      this.ping.unref()
+    })
+    ws.on('message', (data) => {
+      try {
+        this.onRelay(String(data))
+      } catch (e) {
+        this.d.core.log.warn('tunnel message failed', { error: e })
+      }
+    })
+    ws.on('error', () => undefined)
+    ws.on('close', () => {
+      if (this.ws !== ws) return
+      this.ws = null
+      this.welcomed = false
+      if (this.ping) clearInterval(this.ping)
+      for (const p of this.phones.values()) p.stream?.close()
+      this.phones.clear()
+      if (this.closed) return
+      const wait = this.backoff
+      this.backoff = Math.min(this.backoff * 2, 30_000)
+      setTimeout(() => this.start(), wait).unref()
+    })
+  }
+
+  close(): void {
+    this.closed = true
+    if (this.ping) clearInterval(this.ping)
+    for (const p of this.phones.values()) p.stream?.close()
+    this.phones.clear()
+    this.ws?.close()
+    this.ws = null
+  }
+
+  private raw(m: RelayServerMsg): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m))
+  }
+
+  private drop(conn: string, reason: string): void {
+    this.phones.get(conn)?.stream?.close()
+    this.phones.delete(conn)
+    this.raw({ t: 'close', conn, reason })
+  }
+
+  private onRelay(text: string): void {
+    const parsed = RelayToServerMsg.safeParse(JSON.parse(text))
+    if (!parsed.success) return
+    const m = parsed.data
+    switch (m.t) {
+      case 'welcome':
+        this.welcomed = true
+        this.backoff = 500
+        this.d.core.log.info('relay tunnel up', { relay: this.d.relayUrl })
+        return
+      case 'pong':
+        return
+      case 'open':
+        this.phones.set(m.conn, { deviceId: m.deviceId, keys: null, stream: null })
+        return
+      case 'close':
+        this.phones.get(m.conn)?.stream?.close()
+        this.phones.delete(m.conn)
+        return
+      case 'frame':
+        this.onFrame(m.conn, Buffer.from(m.data, 'base64url'))
+        return
+    }
+  }
+
+  private onFrame(conn: string, data: Buffer): void {
+    const p = this.phones.get(conn)
+    if (!p) return this.raw({ t: 'close', conn, reason: 'unknown connection' })
+    if (!p.keys) return this.handshake(conn, p, data)
+    let inner: TunnelInner
+    try {
+      const r = TunnelInner.safeParse(JSON.parse(p.keys.recv.open(data).toString('utf8')))
+      if (!r.success) throw new Error('not a tunnel message')
+      inner = r.data
+    } catch {
+      return this.drop(conn, 'bad frame')
+    }
+    if (inner.t === 'cmd') void this.onCmd(conn, p, inner.id, inner.req)
+    else if (inner.t === 'stream.c') {
+      if (!p.stream) {
+        const caller: Caller = { kind: 'owner', deviceId: p.deviceId }
+        p.stream = this.d.stream.attachVirtual(caller, (text) => this.sendInner(conn, { t: 'stream.s', msg: JSON.parse(text) }))
+      }
+      p.stream.receive(JSON.stringify(inner.msg))
+    }
+  }
+
+  private handshake(conn: string, p: PhoneConn, data: Buffer): void {
+    let hs: TunnelHandshake
+    try {
+      const r = TunnelHandshake.safeParse(JSON.parse(data.toString('utf8')))
+      if (!r.success || r.data.t !== 'hs1') throw new Error('hs1 expected')
+      hs = r.data
+    } catch {
+      return this.drop(conn, 'bad handshake')
+    }
+    if (hs.t !== 'hs1' || hs.deviceId !== p.deviceId) return this.drop(conn, 'bad handshake')
+    let staticC: Buffer
+    try {
+      const dev = this.d.devices.get(hs.deviceId)
+      if (dev.revokedAt) return this.drop(conn, 'revoked')
+      staticC = Buffer.from(dev.boxPublicKey, 'base64url')
+    } catch {
+      return this.drop(conn, 'unknown device')
+    }
+    const k = serverHandshake({
+      deviceId: hs.deviceId,
+      serverId: this.d.devices.identity().serverId,
+      ephC: Buffer.from(hs.e, 'base64url'),
+      staticC,
+      staticSPriv: Buffer.from(this.d.keys.box.privateKey, 'base64url'),
+    })
+    this.raw({ t: 'frame', conn, data: Buffer.from(JSON.stringify({ t: 'hs2', v: 1, e: k.ephS.toString('base64url') })).toString('base64url') })
+    p.keys = { recv: k.recv, send: k.send }
+    this.d.core.log.info('tunnel: device connected', { deviceId: hs.deviceId })
+  }
+
+  private sendInner(conn: string, inner: TunnelInner): void {
+    const p = this.phones.get(conn)
+    if (!p?.keys) return
+    this.raw({ t: 'frame', conn, data: p.keys.send.seal(Buffer.from(JSON.stringify(inner))).toString('base64url') })
+  }
+
+  private async onCmd(conn: string, p: PhoneConn, id: number, req: CmdRequest): Promise<void> {
+    // the device is re-checked on every call: a revoked phone's open tunnel stops at once
+    try {
+      if (this.d.devices.get(p.deviceId).revokedAt) throw new PrincipiaError('revoked', 'this device was revoked')
+    } catch (e) {
+      this.drop(conn, PrincipiaError.from(e).code)
+      return
+    }
+    const res = await this.d.dispatcher.handle(CmdRequest.parse(req), { kind: 'owner', deviceId: p.deviceId })
+    this.sendInner(conn, { t: 'cmd.res', id, res: res.body })
+  }
+}

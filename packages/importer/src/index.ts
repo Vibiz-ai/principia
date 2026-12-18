@@ -4,6 +4,7 @@ export type { ImportResult, PlanOptions, PathMap, ProjectDraft, RoutineDraft, Ro
 export { moveRoutine, disableV1Schedule, v1DisableArgv, MoveError } from './move.ts'
 export type { MovePorts, MoveRequest, MoveOverrides, CommandRunner, MoveErrorCode } from './move.ts'
 export { formatSummary, tally } from './summary.ts'
+export { remotePorts, RemoteError, type ApiFetch } from './remote.ts'
 export { convertWorkflow, topoOrder } from './workflow.ts'
 export type { Blocker, BlockerField } from './workflow.ts'
 export { readV1, readV1ScheduleState } from './v1.ts'

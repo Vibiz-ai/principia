@@ -1,0 +1,120 @@
+/**
+ * Phone <-> principiad through the real relay, with the phone app's own tunnel client (packages/app) on one end and
+ * principiad's RelayTunnel on the other: pairing keys from the app, the signed server hello, the E2E handshake,
+ * commands and the event stream inside encrypted frames, and revocation closing the tunnel.
+ */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { generateDeviceKeys } from '@principia/app/src/lib/crypto.ts'
+import { fromB64u, toB64u } from '@principia/app/src/lib/b64u.ts'
+import { TunnelTransport } from '@principia/app/src/lib/tunnel.ts'
+import type { WsLike } from '@principia/app/src/lib/transport.ts'
+import { RelayStore, sqliteAdapter, startRelay, type RunningRelay } from '@principia/relay'
+import { createPrincipiad, loadConfig, type Principiad } from '@principia/server'
+import { FakeDaemon } from '@principia/server/testing'
+import type { StreamServerMsg } from '@principia/protocol'
+
+let relay: RunningRelay | null = null
+let srv: Principiad | null = null
+let dir = ''
+afterEach(async () => {
+  await srv?.close()
+  await relay?.close()
+  if (dir) rmSync(dir, { recursive: true, force: true })
+  srv = null
+  relay = null
+})
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+async function until<T>(what: string, f: () => T, ms = 10_000): Promise<NonNullable<T>> {
+  const end = Date.now() + ms
+  for (;;) {
+    const v = f()
+    if (v) return v as NonNullable<T>
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`)
+    await sleep(20)
+  }
+}
+
+const nodeWs = (url: string): WsLike => new WebSocket(url) as unknown as WsLike
+
+async function setup() {
+  const store = new RelayStore(await sqliteAdapter(':memory:'))
+  await store.migrate()
+  relay = await startRelay({ store, push: async () => ({ ok: true }) })
+  const relayUrl = `http://127.0.0.1:${relay.port}`
+  dir = mkdtempSync(join(tmpdir(), 'ptun-'))
+  const config = loadConfig({}, { dataDir: dir, runDir: dir, port: 0, socketPath: join(dir, 'p.sock'), relayUrl, webDir: null })
+  srv = await createPrincipiad({ config, daemon: new FakeDaemon(), logLevel: 'warn' })
+  await srv.listen()
+  await until('relay welcome', () => srv!.tunnel?.connected())
+
+  // the phone pairs (keys made by the app's own crypto), as it would after scanning the QR
+  const owner = { kind: 'owner' as const, deviceId: null }
+  const start = (await srv.dispatcher.handle({ cmd: 'device.pair.start', args: { name: 'phone' }, idempotencyKey: 'pair-start-0001', wait: 0 }, owner)).body as any
+  const keys = generateDeviceKeys()
+  const done = (await srv.dispatcher.handle(
+    {
+      cmd: 'device.pair.complete',
+      args: { pairingId: start.result.pairingId, secret: start.result.qr.secret, name: 'iPhone', platform: 'ios', signPublicKey: toB64u(keys.sign.publicKey), boxPublicKey: toB64u(keys.box.publicKey) },
+      idempotencyKey: 'pair-done-0001',
+      wait: 0,
+    },
+    { kind: 'public' },
+  )).body as any
+  const qr = start.result.qr
+  const tunnel = new TunnelTransport({
+    relayUrl,
+    serverId: qr.serverId,
+    deviceId: done.result.device.id,
+    boxSecret: keys.box.secret,
+    serverBoxPublic: fromB64u(qr.serverBoxPublicKey),
+    ws: nodeWs,
+  })
+  return { tunnel, deviceId: done.result.device.id as string }
+}
+
+describe('phone -> relay -> principiad tunnel (app client, real relay, real principiad)', () => {
+  it('runs commands and the event stream end-to-end encrypted, as the paired device', async () => {
+    const { tunnel, deviceId } = await setup()
+    const st = await tunnel.call({ cmd: 'status', args: {}, wait: 0 })
+    expect(st.status).toBe('ok')
+    expect((st as any).result.serverId).toBe(srv!.services.devices.identity().serverId)
+
+    // the stream: hello, then a live event caused by a command sent through the same tunnel
+    const got: StreamServerMsg[] = []
+    let opened = false
+    const conn = tunnel.openStream({ onOpen: () => (opened = true), onMessage: (m) => got.push(m), onClose: () => undefined })
+    await until('stream open', () => opened)
+    await until('stream hello', () => got.find((m) => m.t === 'hello'))
+    conn.send({ t: 'sub', topics: ['routine'] })
+    await sleep(50)
+    const added = (await tunnel.call({ cmd: 'project.add', args: { name: 'Via relay', path: dir }, idempotencyKey: 'proj-relay-0001', wait: 0 })) as any
+    expect(added.status).toBe('ok')
+    const made = await tunnel.call({
+      cmd: 'routine.create',
+      args: { projectId: added.result.id, name: 'r', prompt: 'p', trigger: { kind: 'cron', cron: '0 9 * * *', tz: 'Europe/Rome' } },
+      idempotencyKey: 'routine-relay-0001',
+      wait: 0,
+    })
+    expect(made.status).toBe('ok')
+    const ev = await until('routine event', () => got.find((m) => m.t === 'event' && m.event.body.type === 'routine.updated'))
+    expect(ev).toBeTruthy()
+
+    // the audit says the device did it (owner scope, its own device id)
+    const row = srv!.core.db.get<{ actor: string }>(`SELECT actor FROM audit WHERE cmd = 'routine.create' ORDER BY at DESC LIMIT 1`)
+    expect(JSON.parse(row!.actor)).toMatchObject({ kind: 'owner', deviceId })
+    conn.close()
+    tunnel.close()
+  })
+
+  it('a revoked device is cut off', async () => {
+    const { tunnel, deviceId } = await setup()
+    expect((await tunnel.call({ cmd: 'status', args: {}, wait: 0 })).status).toBe('ok')
+    srv!.services.devices.revoke(deviceId)
+    await expect(tunnel.call({ cmd: 'status', args: {}, wait: 0 })).rejects.toThrow()
+    tunnel.close()
+  })
+})
