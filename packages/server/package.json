@@ -1,0 +1,28 @@
+{
+  "name": "@principia/server",
+  "version": "2.0.0-dev",
+  "private": true,
+  "type": "module",
+  "description": "principiad: the Principia v2 engine (HTTP + WS command API, agents, routines, inbox, backups)",
+  "bin": {
+    "principiad": "./src/main.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.19.0",
+    "@principia/protocol": "workspace:*",
+    "hono": "^4.9.0",
+    "ws": "^8.18.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.0"
+  }
+}

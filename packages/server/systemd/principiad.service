@@ -1,0 +1,21 @@
+[Unit]
+Description=Principia v2 server (principiad)
+After=network-online.target principia-daemon.service
+Wants=principia-daemon.service
+
+[Service]
+Type=simple
+User=principia
+Environment=PRINCIPIA_DATA_DIR=/var/lib/principia
+Environment=PRINCIPIA_RUN_DIR=/run/principia
+EnvironmentFile=-/etc/principia/principiad.env
+ExecStart=/usr/bin/node /opt/principia/packages/server/src/main.ts
+# agents live in the session daemon: restarting principiad never kills them
+KillMode=process
+Restart=always
+RestartSec=2
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
