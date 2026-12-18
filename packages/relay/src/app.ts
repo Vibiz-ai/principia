@@ -41,6 +41,8 @@ export interface RelayAppOptions {
   now?: () => number
   /** bearer secret for GET /v1/cron/purge (thelastapi sets CRON_SECRET); no secret = the route is off */
   cronSecret?: string
+  /** this deployment's revision (Cloud Run K_REVISION), in /v1/health */
+  revision?: string
 }
 
 /** Contract gap filler: the unregister body (relay.ts names the path but no schema). */
@@ -65,7 +67,7 @@ export function createRelayApp(opts: RelayAppOptions): Hono<Env> {
   })
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'no such route' } }, 404))
 
-  app.get('/v1/health', (c) => c.json({ ok: true, v: RELAY_PROTOCOL }))
+  app.get('/v1/health', (c) => c.json({ ok: true, v: RELAY_PROTOCOL, ...(opts.revision ? { rev: opts.revision } : {}) }))
 
   /** Verify the signed headers over the raw body; stash key + raw body for the handler. */
   const signed = async (c: Context<Env>, next: () => Promise<void>) => {

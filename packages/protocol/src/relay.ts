@@ -112,7 +112,12 @@ export type RelayServerMsg = z.infer<typeof RelayServerMsg>
 
 /** Relay -> server. */
 export const RelayToServerMsg = z.discriminatedUnion('t', [
-  z.object({ t: z.literal('welcome'), v: z.literal(RELAY_PROTOCOL) }),
+  /**
+   * rev: the relay deployment that holds this socket (Cloud Run's revision). GET /v1/health answers the current one
+   * as {ok, v, rev}; a server whose socket sits on an older rev than health reports redials, so a redeploy never
+   * leaves it on a draining instance that new phones cannot reach.
+   */
+  z.object({ t: z.literal('welcome'), v: z.literal(RELAY_PROTOCOL), rev: z.string().max(200).optional() }),
   /** a phone connected; deviceId is what it claimed (the handshake proves it) */
   z.object({ t: z.literal('open'), conn: z.string(), deviceId: DeviceId }),
   z.object({ t: z.literal('frame'), conn: z.string(), data: B64u }),

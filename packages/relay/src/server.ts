@@ -26,6 +26,8 @@ export interface RelayServerOptions {
   maxPendingPerIp?: number
   maxPhonesPerDevice?: number
   clientIp?: (req: import('node:http').IncomingMessage) => string
+  /** this deployment's revision (Cloud Run sets K_REVISION) */
+  revision?: string
 }
 
 export interface RunningRelay {

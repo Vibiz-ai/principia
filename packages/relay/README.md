@@ -31,9 +31,12 @@ container on Cloud Run:
 - **Postgres** is the dedicated thelastapi project `principia-relay` (`prj_01ma3ws3g2j3zap1h1tj11`, its own database,
   nothing else in it). Its `DATABASE_URL` lives only in Secret Manager (`principia-relay-database-url`, readable by the
   relay's service account) and reaches the container as an env var at run time; it is not in the image.
-- **WebSockets on Cloud Run** live at most `--timeout` (1 h), and a redeploy or instance restart drops them: both ends
-  redial on their own (principiad's `RelayTunnel` with backoff, re-sending its device tickets; the phone's tunnel
-  transport reconnects on the next call and its event stream with backoff). `packages/e2e` tests this.
+- **WebSockets on Cloud Run** live at most `--timeout` (1 h), and an instance restart drops them: both ends redial on
+  their own (principiad's `RelayTunnel` with backoff, re-sending its device tickets; the phone's tunnel transport
+  reconnects on the next call and its event stream with backoff). A **redeploy** does not drop an open socket: the old
+  revision keeps it while new phones reach the new revision. So the relay says its revision (`K_REVISION`) in
+  `welcome` and `/v1/health`, and principiad checks `/v1/health` every minute and redials when its socket sits on an
+  older revision. `packages/e2e` tests both.
 - **Two instances**: tunnel splicing is in memory, so a phone must land on the instance that holds its server's socket.
   With concurrency 1000 Cloud Run keeps one instance for this load; if it ever runs two, a phone that lands on the
   other one is told `offline` and falls back to Tailscale until it retries. Use `--max-instances=1` to rule that out.

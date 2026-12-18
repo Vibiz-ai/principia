@@ -106,12 +106,17 @@ export interface TunnelDeps {
   keys: { sign: KeyPair; box: { publicKey: string; privateKey: string } }
   /** tests: a WebSocket constructor */
   WebSocketImpl?: typeof WebSocket
+  /** tests: fetch for the revision check, and how often it runs */
+  fetchImpl?: typeof fetch
+  revCheckMs?: number
 }
 
 /** principiad pings the relay this often; the relay answers pong */
 export const TUNNEL_PING_MS = 25_000
 /** nothing from the relay for this long: the link is dead (half-open) */
 export const TUNNEL_DEAD_MS = 70_000
+/** how often principiad asks the relay's /v1/health which deployment is current (redial when ours is older) */
+export const TUNNEL_REV_CHECK_MS = 60_000
 
 export class RelayTunnel {
   private readonly d: TunnelDeps
@@ -121,6 +126,9 @@ export class RelayTunnel {
   private backoff = 500
   private ping: NodeJS.Timeout | null = null
   private welcomed = false
+  /** the relay deployment our socket is on (from welcome); null when the relay does not say */
+  private rev: string | null = null
+  private revTimer: NodeJS.Timeout | null = null
   /** when the relay last sent anything (a half-open link sends nothing: it is cut and redialed) */
   private lastHeard = 0
 
@@ -153,8 +161,31 @@ export class RelayTunnel {
     return this.welcomed && this.ws?.readyState === WebSocket.OPEN
   }
 
+  /**
+   * A redeploy (Cloud Run) sends new phones to the new revision while our socket may stay on the draining old one
+   * until the request timeout. Ask /v1/health which revision is current and redial when ours is older.
+   */
+  async checkRevision(): Promise<boolean> {
+    if (!this.rev || !this.connected()) return false
+    try {
+      const f = this.d.fetchImpl ?? fetch
+      const res = await f(this.d.relayUrl.replace(/\/+$/, '') + '/v1/health', { signal: AbortSignal.timeout(10_000) })
+      const j = (await res.json()) as { rev?: unknown }
+      if (typeof j.rev !== 'string' || j.rev === this.rev || !this.connected()) return false
+      this.d.core.log.info('relay redeployed; moving the tunnel to the new revision', { from: this.rev, to: j.rev })
+      this.ws?.close(1000, 'relay revision changed')
+      return true
+    } catch {
+      return false
+    }
+  }
+
   start(): void {
     if (this.closed || this.ws) return
+    if (!this.revTimer) {
+      this.revTimer = setInterval(() => void this.checkRevision(), this.d.revCheckMs ?? TUNNEL_REV_CHECK_MS)
+      this.revTimer.unref()
+    }
     this.unsub ??= this.d.core.bus.subscribe((ev) => {
       if (ev.body.type === 'device.updated') this.sendDevices()
     })
@@ -203,6 +234,7 @@ export class RelayTunnel {
 
   close(): void {
     this.closed = true
+    if (this.revTimer) clearInterval(this.revTimer)
     this.unsub?.()
     this.unsub = null
     if (this.ping) clearInterval(this.ping)
@@ -230,6 +262,7 @@ export class RelayTunnel {
     switch (m.t) {
       case 'welcome':
         this.welcomed = true
+        this.rev = m.rev ?? null
         this.backoff = 500
         this.sendDevices()
         this.d.core.log.info('relay tunnel up', { relay: this.d.relayUrl })

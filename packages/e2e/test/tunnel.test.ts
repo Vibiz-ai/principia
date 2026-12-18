@@ -143,4 +143,28 @@ describe('phone -> relay -> principiad tunnel (app client, real relay, real prin
     events.stop()
     tunnel.close()
   }, 30_000)
+
+  it('a relay redeploy moves principiad to the new revision (it asks /v1/health which one is current)', async () => {
+    const store = new RelayStore(await sqliteAdapter(':memory:'))
+    await store.migrate()
+    const { tunnel } = await setup()
+    // the relay from setup() said no revision: nothing to compare, nothing happens
+    expect(await srv!.tunnel!.checkRevision()).toBe(false)
+    const port = relay!.port
+    await relay!.close()
+    relay = await startRelay({ store, push: async () => ({ ok: true }), port, revision: 'principia-relay-00007-abc' })
+    await until('redialed onto rev 7', () => srv!.tunnel?.connected() && (srv!.tunnel as any).rev === 'principia-relay-00007-abc', 15_000)
+    const health = await (await fetch(`http://127.0.0.1:${port}/v1/health`)).json()
+    expect(health).toEqual({ ok: true, v: 1, rev: 'principia-relay-00007-abc' })
+    expect(await srv!.tunnel!.checkRevision()).toBe(false)
+
+    // health now reports a newer revision (the old instance still holds our socket): principiad redials at once
+    const deps = (srv!.tunnel as any).d
+    deps.fetchImpl = async () => new Response(JSON.stringify({ ok: true, v: 1, rev: 'principia-relay-00008-def' }))
+    expect(await srv!.tunnel!.checkRevision()).toBe(true)
+    await until('down', () => !srv!.tunnel!.connected())
+    await until('back up', () => srv!.tunnel?.connected(), 15_000)
+    expect((await tunnel.call({ cmd: 'status', args: {}, wait: 0 })).status).toBe('ok')
+    tunnel.close()
+  }, 30_000)
 })

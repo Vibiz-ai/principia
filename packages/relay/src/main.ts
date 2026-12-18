@@ -24,6 +24,7 @@ const relay = await startRelay({
   hostname: process.env.HOST ?? '0.0.0.0',
   ...(process.env.CRON_SECRET ? { cronSecret: process.env.CRON_SECRET } : {}),
   ...(process.env.RELAY_TRUST_PROXY === '1' ? { clientIp: forwardedFor } : {}),
+  ...(process.env.K_REVISION ? { revision: process.env.K_REVISION } : {}),
   log: (m) => console.log(`[relay] ${m}`),
 })
 console.log(`[relay] listening on :${relay.port} (${store.db.dialect})`)

@@ -39,6 +39,8 @@ export interface TunnelHubOptions {
   clientIp?: (req: IncomingMessage) => string
   heartbeatMs?: number
   log?: (msg: string) => void
+  /** this deployment's revision (Cloud Run K_REVISION), told to servers in `welcome` */
+  revision?: string
 }
 
 /** WS close codes the relay uses. */
@@ -167,7 +169,7 @@ export class TunnelHub {
         if (old) this.dropServer(old, CLOSE.replaced, 'replaced')
         session = { serverId: msg.serverId, ws, phones: new Map(), ips: new Map(), answered: new Set(), devices: new Map(), tickets: new Map() }
         this.servers.set(msg.serverId, session)
-        send(ws, { t: 'welcome', v: RELAY_PROTOCOL } satisfies RelayToServerMsg)
+        send(ws, { t: 'welcome', v: RELAY_PROTOCOL, ...(this.opts.revision ? { rev: this.opts.revision } : {}) } satisfies RelayToServerMsg)
         this.log(`server up ${msg.serverId}`)
         return
       }
