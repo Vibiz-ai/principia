@@ -1,0 +1,20 @@
+{
+  "name": "@principia/importer",
+  "version": "2.0.0-dev",
+  "private": true,
+  "type": "module",
+  "description": "Reads Principia v1's hive.db read-only and proposes a reviewable v2 migration plan; moves one routine at a time",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "principia-import": "./src/cli.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@principia/protocol": "workspace:*"
+  }
+}
