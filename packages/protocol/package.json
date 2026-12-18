@@ -1,0 +1,17 @@
+{
+  "name": "@principia/protocol",
+  "version": "2.0.0-dev",
+  "private": true,
+  "type": "module",
+  "description": "The contract of Principia v2: entities, command registry, HTTP/WS API, events, hooks, relay and session-daemon protocols",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

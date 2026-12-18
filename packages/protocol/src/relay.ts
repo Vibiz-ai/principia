@@ -1,0 +1,175 @@
+/**
+ * The relay (packages/relay), a small Node service hosted on thelastapi. It does three things and sees routing ids
+ * only, never content:
+ *
+ *  1. Tunnel   phone <-> server. The server dials OUT (no inbound ports) and keeps one WebSocket open; phones connect
+ *              to the relay and are spliced to it by serverId. Frames are end-to-end encrypted between the device and
+ *              the server; inside them runs the same API as principiad's HTTP/WS (TunnelInner).
+ *  2. Push     stores push tokens per (serverId, deviceId) and sends content-free pushes when the server asks.
+ *  3. Mailbox  store-and-forward for peer envelopes between servers (signed, encrypted, 7-day retention).
+ *
+ * Fallback when the relay is down: the phone talks to principiad directly over Tailscale (tailnetUrl in the QR).
+ *
+ * CRYPTO (all keys 32 bytes, base64url):
+ *  - identity: each server has Ed25519 (sign) + X25519 (box) keys; each paired device has its own pair too.
+ *  - tunnel handshake (Noise-KK-like, both static keys known from pairing):
+ *      client -> {t:'hs1', e: ephC}            server -> {t:'hs2', e: ephS}
+ *      ikm = X25519(ephC, ephS) || X25519(ephC, staticS) || X25519(staticC, ephS)
+ *      salt = SHA-256("principia-tunnel-v1" || deviceId || serverId || ephC || ephS)
+ *      HKDF-SHA256(ikm, salt, info="c2s"|"s2c", 32) -> two ChaCha20-Poly1305 (IETF) keys
+ *      nonce = 4 zero bytes || uint64 big-endian counter, per direction, starting at 0; a repeated/out-of-order
+ *      counter closes the tunnel.
+ *  - mailbox envelopes: ciphertext = ChaCha20-Poly1305 under HKDF(X25519(ephemeral, recipientBox), info="peer-v1"),
+ *    random 12-byte nonce; the whole envelope minus `sig` is signed (Ed25519) by the sender over canonicalJson().
+ */
+import { z } from 'zod'
+import { B64u, DeviceId, PublicKey32, Signature64, Timestamp } from './ids.ts'
+import { CmdRequest, CmdResponse, StreamClientMsg, StreamServerMsg } from './api.ts'
+
+export const RELAY_PROTOCOL = 1
+export const RELAY_PATHS = {
+  /** WS: the server's outbound connection */
+  server: '/v1/tunnel/server',
+  /** WS: a phone's connection, ?serverId=…&deviceId=… */
+  phone: '/v1/tunnel/phone',
+  pushRegister: '/v1/push/register',
+  pushUnregister: '/v1/push/unregister',
+  pushSend: '/v1/push/send',
+  /** PUT one envelope; GET pending (?after=); POST /ack */
+  mailbox: '/v1/mailbox/:recipient',
+  mailboxAck: '/v1/mailbox/:recipient/ack',
+} as const
+
+export const MAILBOX_RETENTION_DAYS = 7
+export const MAILBOX_MAX_ENVELOPE_BYTES = 256 * 1024
+/** per sender -> recipient pair */
+export const MAILBOX_RATE_PER_HOUR = 120
+export const TUNNEL_MAX_FRAME_BYTES = 1024 * 1024
+
+/**
+ * Relay auth: every HTTP request and WS hello is signed by the caller's Ed25519 key over
+ * `principia-relay-v1\n<method>\n<path>\n<at>\n<sha256 hex of body>`; `at` must be within 60s of the relay's clock.
+ * Headers: X-Principia-Key (public key), X-Principia-At, X-Principia-Sig.
+ */
+export const RELAY_AUTH_HEADERS = { key: 'x-principia-key', at: 'x-principia-at', sig: 'x-principia-sig' } as const
+export function relayAuthString(method: string, path: string, at: string, bodySha256Hex: string): string {
+  return `principia-relay-v1\n${method.toUpperCase()}\n${path}\n${at}\n${bodySha256Hex}`
+}
+
+// ---- tunnel framing (between relay and each end; JSON text frames) ------------------------------------------------
+
+/** Server -> relay (its own outbound socket). */
+export const RelayServerMsg = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('hello'), v: z.literal(RELAY_PROTOCOL), serverId: z.string(), key: PublicKey32, at: Timestamp, sig: Signature64 }),
+  /** to one phone connection */
+  z.object({ t: z.literal('frame'), conn: z.string(), data: B64u }),
+  z.object({ t: z.literal('close'), conn: z.string(), reason: z.string().optional() }),
+  z.object({ t: z.literal('ping') }),
+])
+export type RelayServerMsg = z.infer<typeof RelayServerMsg>
+
+/** Relay -> server. */
+export const RelayToServerMsg = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('welcome'), v: z.literal(RELAY_PROTOCOL) }),
+  /** a phone connected; deviceId is what it claimed (the handshake proves it) */
+  z.object({ t: z.literal('open'), conn: z.string(), deviceId: DeviceId }),
+  z.object({ t: z.literal('frame'), conn: z.string(), data: B64u }),
+  z.object({ t: z.literal('close'), conn: z.string(), reason: z.string().optional() }),
+  z.object({ t: z.literal('pong') }),
+])
+export type RelayToServerMsg = z.infer<typeof RelayToServerMsg>
+
+/** Phone <-> relay: only opaque frames once connected (the relay closes the socket when the server is offline). */
+export const RelayPhoneMsg = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('frame'), data: B64u }),
+  z.object({ t: z.literal('offline') }),
+  z.object({ t: z.literal('ping') }),
+  z.object({ t: z.literal('pong') }),
+])
+export type RelayPhoneMsg = z.infer<typeof RelayPhoneMsg>
+
+/** The handshake, as the first plaintext frames (data = base64url of the JSON). */
+export const TunnelHandshake = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('hs1'), v: z.literal(1), deviceId: DeviceId, e: PublicKey32 }),
+  z.object({ t: z.literal('hs2'), v: z.literal(1), e: PublicKey32 }),
+])
+export type TunnelHandshake = z.infer<typeof TunnelHandshake>
+
+/** What runs inside the encrypted tunnel: principiad's API, multiplexed. */
+export const TunnelInner = z.discriminatedUnion('t', [
+  /** auth for this tunnel is the device's static key in the handshake; no bearer token inside */
+  z.object({ t: z.literal('cmd'), id: z.number().int(), req: CmdRequest }),
+  z.object({ t: z.literal('cmd.res'), id: z.number().int(), res: CmdResponse }),
+  z.object({ t: z.literal('stream.c'), msg: StreamClientMsg }),
+  z.object({ t: z.literal('stream.s'), msg: StreamServerMsg }),
+])
+export type TunnelInner = z.infer<typeof TunnelInner>
+
+// ---- push ------------------------------------------------------------------------------------------------------
+
+export const PushRegister = z.object({
+  serverId: z.string(),
+  deviceId: DeviceId,
+  provider: z.enum(['apns', 'fcm', 'expo']),
+  token: z.string().min(1).max(4096),
+})
+export type PushRegister = z.infer<typeof PushRegister>
+
+/**
+ * Content-free: the relay shows a fixed text ("Principia: something needs you") and the badge. The phone opens the
+ * inbox, which is the truth. No titles, names or ids ever go to Apple/Google.
+ */
+export const PushSend = z.object({
+  serverId: z.string(),
+  deviceId: DeviceId,
+  badge: z.number().int().min(0).max(9999).optional(),
+  /** collapse key so a burst of items becomes one notification */
+  collapse: z.string().max(64).optional(),
+})
+export type PushSend = z.infer<typeof PushSend>
+
+// ---- peer mailbox --------------------------------------------------------------------------------------------------
+
+/** A signed, encrypted message between two servers' identities. Recipient = its sign public key. */
+export const PeerEnvelope = z.object({
+  v: z.literal(1),
+  /** unique per envelope (dedupe on the receiving side) */
+  id: z.string().min(16).max(64),
+  from: PublicKey32,
+  to: PublicKey32,
+  at: Timestamp,
+  /** sender's ephemeral X25519 key for this envelope */
+  eph: PublicKey32,
+  nonce: z.string().regex(/^[A-Za-z0-9_-]{16}$/),
+  /** encrypted PeerPayload JSON (entities.ts) */
+  ct: B64u,
+  /** Ed25519 by `from` over canonicalJson(envelope without sig) */
+  sig: Signature64,
+})
+export type PeerEnvelope = z.infer<typeof PeerEnvelope>
+
+export const MailboxPutResult = z.object({ ok: z.literal(true), storedUntil: Timestamp })
+export const MailboxGetResult = z.object({ envelopes: z.array(z.object({ seq: z.number().int(), envelope: PeerEnvelope })), next: z.number().int().nullable() })
+export const MailboxAck = z.object({ seqs: z.array(z.number().int()).min(1).max(1000) })
+
+/** JSON with keys sorted recursively and no whitespace: the bytes that get signed. */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v === undefined ? null : v)).join(',')}]`
+  const obj = value as Record<string, unknown>
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort()
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`
+}
+
+/** The bytes a sender signs for an envelope. */
+export function envelopeSigningString(env: Omit<PeerEnvelope, 'sig'> | PeerEnvelope): string {
+  const { sig: _sig, ...rest } = env as PeerEnvelope
+  return canonicalJson(rest)
+}
+
+/** The bytes a device signs (Face ID gated key) to prove presence for one approval decision. */
+export function presenceSigningString(approvalId: string, decision: 'approve' | 'deny', at: string): string {
+  return `principia-presence-v1\n${approvalId}\n${decision}\n${at}`
+}
