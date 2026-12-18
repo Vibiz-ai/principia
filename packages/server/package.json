@@ -1,0 +1,14 @@
+{
+  "name": "@principia/server",
+  "version": "2.0.0-dev",
+  "private": true,
+  "type": "module",
+  "description": "principiad: the Principia v2 server",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@principia/protocol": "workspace:*"
+  }
+}

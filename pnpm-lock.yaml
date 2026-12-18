@@ -24,6 +24,12 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/server:
+    dependencies:
+      '@principia/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
 packages:
 
   '@jridgewell/resolve-uri@3.1.3':
