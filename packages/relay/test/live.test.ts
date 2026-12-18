@@ -73,7 +73,8 @@ async function call(signer: KeyPair, method: string, path: string, body?: unknow
 describe.skipIf(!BASE)(`live relay ${BASE}`, () => {
   it('health', async () => {
     const r = await fetch(`${BASE}/v1/health`)
-    expect(await r.json()).toEqual({ ok: true, v: RELAY_PROTOCOL })
+    // rev: the Cloud Run revision serving now (principiad redials when its socket is on an older one)
+    expect(await r.json()).toMatchObject({ ok: true, v: RELAY_PROTOCOL, rev: expect.stringMatching(/^principia-relay-/) })
   })
 
   it('tunnel: a test server and a test phone, E2E encrypted, ticket-gated', async () => {
@@ -87,7 +88,7 @@ describe.skipIf(!BASE)(`live relay ${BASE}`, () => {
     await server.opened()
     const at = new Date().toISOString()
     server.send({ t: 'hello', v: RELAY_PROTOCOL, serverId, key: sign.publicKey, at, sig: signDetached(helloSigningString(serverId, at), sign) })
-    expect(await server.next()).toEqual({ t: 'welcome', v: RELAY_PROTOCOL })
+    expect(await server.next()).toMatchObject({ t: 'welcome', v: RELAY_PROTOCOL, rev: expect.stringMatching(/^principia-relay-/) })
     const ticket = relayTicket(srvBox, devBox.publicKey, serverId, dev)
     server.send({ t: 'devices', tickets: [{ deviceId: dev, hash: sha256Hex(ticket) }] })
 
