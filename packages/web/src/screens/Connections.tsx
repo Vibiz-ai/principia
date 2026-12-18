@@ -9,6 +9,7 @@ import { useAction, useConnection, useEvents, useQuery } from '../lib/hooks.tsx'
 import { Button, CopyButton, Empty, ErrorLine, Kicker, Tile, Title, ago, colors, relative } from './kit.tsx'
 import { QrCode } from './Qr.tsx'
 import { fromQr, loadServerInfo, saveServerInfo, type ServerInfo } from './serverInfo.ts'
+import { ServersSection } from './Servers.tsx'
 
 const NAME: Record<AccountTool, string> = { claude: 'Claude Code', codex: 'Codex', gh: 'GitHub', vibiz: 'vibiz' }
 const WHAT: Record<AccountTool, string> = {
@@ -511,6 +512,7 @@ export function Connections() {
   return (
     <div className="page">
       <Title sub="Logins, devices and coworkers: what this server is connected to, and where to add more.">Connections</Title>
+      <ServersSection />
       <Logins />
       <Devices info={info} onInfo={setInfo} />
       <Coworkers />

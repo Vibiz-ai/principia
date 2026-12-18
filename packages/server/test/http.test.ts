@@ -210,3 +210,25 @@ describe('HTTP and WebSocket', () => {
     ws.close()
   })
 })
+
+describe('CORS for the Mac app', () => {
+  it('answers preflights and allows only the configured origin', async () => {
+    h = await harness({ config: { corsOrigins: ['app://principia'] } })
+    const { port } = await h.srv.listen()
+    const base = `http://127.0.0.1:${port}`
+    const pre = await fetch(`${base}/v1/cmd`, { method: 'OPTIONS', headers: { origin: 'app://principia', 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization,content-type' } })
+    expect(pre.status).toBe(204)
+    expect(pre.headers.get('access-control-allow-origin')).toBe('app://principia')
+    expect(pre.headers.get('access-control-allow-headers')).toContain('authorization')
+    const ok = await fetch(`${base}/v1/health`, { headers: { origin: 'app://principia' } })
+    expect(ok.headers.get('access-control-allow-origin')).toBe('app://principia')
+    const other = await fetch(`${base}/v1/cmd`, { method: 'POST', headers: { origin: 'https://evil.example' }, body: JSON.stringify({ cmd: 'queue.status' }) })
+    expect(other.headers.get('access-control-allow-origin')).toBeNull()
+  })
+  it('sends no CORS headers when none is configured', async () => {
+    h = await harness()
+    const { port } = await h.srv.listen()
+    const r = await fetch(`http://127.0.0.1:${port}/v1/health`, { headers: { origin: 'app://principia' } })
+    expect(r.headers.get('access-control-allow-origin')).toBeNull()
+  })
+})

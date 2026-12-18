@@ -296,3 +296,25 @@ select.input { width: auto; padding-right: 32px; }
 .connect .display { font-size: 34px; }
 .details summary { cursor: pointer; min-height: 32px; }
 .details .form-row { margin-top: 10px; }
+
+/* the Mac app: the window's traffic lights sit over the top-left, and the top strip drags the window */
+html.desktop .sidebar-inner { padding-top: 46px; }
+html.desktop .drag { position: fixed; top: 0; left: 0; right: 0; height: 32px; -webkit-app-region: drag; z-index: 50; }
+html.desktop button, html.desktop a, html.desktop input, html.desktop textarea { -webkit-app-region: no-drag; }
+
+/* the Mac app: the server switcher (VM / This Mac) at the top of the sidebar, Connections → Servers */
+.switcher { position: relative; padding: 0 0 18px; }
+.switcher-btn { appearance: none; background: none; border: 0; font: inherit; color: inherit; width: 100%; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 14px; cursor: pointer; text-align: left; }
+.switcher-btn:hover, .switcher-btn[aria-expanded='true'] { background: rgba(255, 255, 255, 0.05); }
+.switcher-btn .server-text { flex: 1; }
+.switcher-chev { color: var(--muted); transform: rotate(90deg); display: inline-flex; }
+.switcher-menu { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% - 12px); padding: 6px; border-radius: 16px; background: var(--raised); border: 1px solid var(--line-2); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; gap: 2px; }
+.switcher-item { appearance: none; background: none; border: 0; font: inherit; color: var(--ink); display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 12px; border-radius: 12px; cursor: pointer; text-align: left; text-decoration: none; }
+.switcher-item:hover, .switcher-item.on { background: rgba(255, 255, 255, 0.07); }
+.switcher-item-text { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.switcher-item-name { font-weight: 600; font-size: 15px; }
+.switcher-item-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.switcher-add { color: var(--soft); font-size: 14px; min-height: 40px; }
+.local-toggle { margin-top: 8px; }
+.local-offer { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.log-tail { margin: 0; padding: 12px; max-width: 640px; max-height: 40vh; overflow: auto; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); color: var(--soft); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; text-align: left; }

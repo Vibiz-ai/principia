@@ -420,3 +420,13 @@ describe('a launch that cannot start', () => {
     expect(live.length).toBe(1)
   })
 })
+
+describe('hook command quoting', () => {
+  it('leaves a plain binary name alone and quotes a path with spaces (the Mac app)', async () => {
+    const { shellWord } = await import('../src/agents.ts')
+    expect(shellWord('principia')).toBe('principia')
+    expect(shellWord('/usr/local/bin/principia')).toBe('/usr/local/bin/principia')
+    expect(shellWord('/Users/me/Library/Application Support/Principia 2/server/bin/principia')).toBe("'/Users/me/Library/Application Support/Principia 2/server/bin/principia'")
+    expect(shellWord("it's")).toBe("'it'\\''s'")
+  })
+})

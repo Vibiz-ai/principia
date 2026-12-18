@@ -5,7 +5,16 @@
  */
 import type { PairingQr } from '@principia/protocol'
 
-const KEY = 'principia.server'
+const BASE_KEY = 'principia.server'
+let KEY = BASE_KEY
+
+/**
+ * The Mac app holds two servers (the VM and "This Mac"): each keeps its own info. null/'vm' = the original key, so
+ * a browser and the VM pairing read what they always did.
+ */
+export function setServerInfoScope(scope: string | null): void {
+  KEY = !scope || scope === 'vm' ? BASE_KEY : `${BASE_KEY}.${scope}`
+}
 
 export interface ServerInfo {
   serverId: string | null
@@ -27,6 +36,17 @@ export function loadServerInfo(storage: Storage | undefined = globalThis.localSt
     return { serverId: s(v.serverId), serverName: s(v.serverName), relayUrl: s(v.relayUrl), tailnetUrl: s(v.tailnetUrl), deviceId: s(v.deviceId) }
   } catch {
     return EMPTY
+  }
+}
+
+/** The VM's name as its pairing saved it, whichever server is on screen (the Mac app's switcher). */
+export function vmServerName(storage: Storage | undefined = globalThis.localStorage): string | null {
+  const key = KEY
+  KEY = BASE_KEY
+  try {
+    return loadServerInfo(storage).serverName
+  } finally {
+    KEY = key
   }
 }
 

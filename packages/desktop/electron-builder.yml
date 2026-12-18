@@ -1,0 +1,26 @@
+appId: ai.vibiz.principia.v2
+productName: Principia 2
+copyright: Copyright © 2026 Vibiz
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+extraResources:
+  - from: ../web/dist
+    to: web
+  # "This Mac": principiad, the session daemon and the CLI (esbuild bundles) with node-pty (native, N-API)
+  - from: out-server
+    to: server
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.icns
+  identity: "Vibiz Inc (49N6AJM729)"
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  notarize: false
+  target:
+    - target: dir
+      arch: [arm64]

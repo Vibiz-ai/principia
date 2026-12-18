@@ -367,7 +367,7 @@ export class Agents {
     for (const name of CLAUDE_HOOK_NAMES) {
       const tool = name === 'PreToolUse' || name === 'PostToolUse' || name === 'PermissionRequest'
       // the event name on argv lets the CLI arm the right deadline (PermissionRequest waits for the owner)
-      const hook = { type: 'command', command: `${this.core.config.hookBin} hook ${name}`, ...(name === 'PermissionRequest' ? { timeout: PERMISSION_HOOK_WAIT_S + 30 } : {}) }
+      const hook = { type: 'command', command: `${shellWord(this.core.config.hookBin)} hook ${name}`, ...(name === 'PermissionRequest' ? { timeout: PERMISSION_HOOK_WAIT_S + 30 } : {}) }
       hooks[name] = [{ ...(tool ? { matcher: '*' } : {}), hooks: [hook] }]
     }
     return JSON.stringify({ hooks }, null, 2)
@@ -1305,4 +1305,9 @@ export function parseClaudeLine(o: ClaudeLine): { items: Omit<TranscriptItem, 's
     }
   }
   return { items }
+}
+
+/** Claude Code runs hook commands through a shell: a hook binary path with spaces (the Mac app's) is quoted. */
+export function shellWord(s: string): string {
+  return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`
 }

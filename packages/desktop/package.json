@@ -1,0 +1,24 @@
+{
+  "name": "@principia/desktop",
+  "version": "2.0.0-dev",
+  "private": true,
+  "type": "module",
+  "description": "Principia v2 for the Mac: the desktop client in its own app, talking to principiad on the VM through the relay (E2E) and, when turned on, to its own principiad on this Mac; pairing and tokens kept in the Keychain",
+  "main": "out/main.cjs",
+  "scripts": {
+    "build": "pnpm --filter @principia/web build && node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "start": "pnpm build && electron .",
+    "dist": "pnpm build && electron-builder --mac dir --arm64",
+    "install-app": "pnpm dist && node scripts/install.mjs"
+  },
+  "devDependencies": {
+    "@principia/cli": "workspace:*",
+    "@principia/daemon": "workspace:*",
+    "@principia/server": "workspace:*",
+    "electron": "^39.2.0",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.0"
+  }
+}

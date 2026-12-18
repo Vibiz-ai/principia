@@ -24,6 +24,11 @@ export interface HttpDeps {
   /** the unix socket's owner token check (local-auth.ts); never consulted for TCP */
   isOwnerToken: (token: string | null) => boolean
   webDir: string | null
+  /**
+   * Origins allowed to call /v1 cross-origin over TCP (PRINCIPIA_CORS_ORIGINS): the Mac app's page (app://principia)
+   * talking to its own local principiad. Auth is the bearer header, never a cookie, so this grants nothing by itself.
+   */
+  corsOrigins?: readonly string[]
 }
 
 export function bearerOf(header: string | undefined | null): string | null {
@@ -61,6 +66,26 @@ export function buildApp(d: HttpDeps, transport: Transport): Hono {
     const text = await req.text()
     if (Buffer.byteLength(text) > MAX_REQUEST_BYTES) throw new PrincipiaError('too_large', 'the request is over the size cap')
     return text
+  }
+
+  const cors = transport === 'tcp' ? (d.corsOrigins ?? []) : []
+  if (cors.length) {
+    app.use('/v1/*', async (c, next) => {
+      const origin = c.req.header('origin')
+      if (!origin || !cors.includes(origin)) return next()
+      if (c.req.method === 'OPTIONS') {
+        return c.body(null, 204, {
+          'access-control-allow-origin': origin,
+          'access-control-allow-methods': 'GET, POST',
+          'access-control-allow-headers': `${HEADERS.authorization}, content-type, ${HEADERS.protocol}`,
+          'access-control-max-age': '600',
+          vary: 'Origin',
+        })
+      }
+      await next()
+      c.res.headers.set('access-control-allow-origin', origin)
+      c.res.headers.append('vary', 'Origin')
+    })
   }
 
   app.get(API_PATHS.health, (c) => c.json({ ok: true, protocol: PROTOCOL_VERSION }))

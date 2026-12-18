@@ -1,12 +1,15 @@
-import { StrictMode, useEffect, useState } from 'react'
+import { StrictMode, useCallback, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App, Connect } from './App.tsx'
 import { createHttpClient, newIdempotencyKey, type PrincipiaClient } from './lib/client.ts'
 import { ClientProvider } from './lib/hooks.tsx'
 import { clearToken, loadToken, saveToken } from './lib/pairing.ts'
 import { clearRelaySession, createRelayClient, createUnpairedRelayClient, detectHost, loadRelaySession, type AppHost, type RelaySession } from './lib/relay.ts'
+import { desktop, type DesktopBridge, type LocalServerState } from './lib/desktop.ts'
+import { chooseActive, LOCAL_NAME, loadActive, parseServerRoute, saveActive, serverEntries, ServersContext, type ServerId, type ServersApi } from './lib/servers.tsx'
 import { GuestView, parseGuestLink } from './screens/Guest.tsx'
-import { clearServerInfo } from './screens/serverInfo.ts'
+import { LocalWaiting } from './screens/Servers.tsx'
+import { clearServerInfo, saveServerInfo, setServerInfoScope, vmServerName } from './screens/serverInfo.ts'
 import './styles.css'
 
 /**
@@ -57,9 +60,10 @@ function DirectRoot() {
  * The relay serves this page (no Tailscale on this machine): everything goes through the E2E tunnel to principiad,
  * dialed at this page's own origin. Pairing goes through the relay too (Connect -> pairBrowser sees `via: relay`).
  */
-function RelayRoot() {
-  const relayUrl = globalThis.location.origin
+function RelayRoot({ onPaired }: { onPaired?: (paired: boolean) => void } = {}) {
+  const relayUrl = desktop?.relayUrl ?? globalThis.location.origin
   const [session, setSession] = useState<RelaySession | null>(() => loadRelaySession())
+  useEffect(() => onPaired?.(session !== null), [session])
   const client = useOwnedClient(() => (session ? createRelayClient({ ...session, relayUrl }) : createUnpairedRelayClient(relayUrl)), session)
   if (!client) return null
   if (!session) {
@@ -84,9 +88,111 @@ function RelayRoot() {
   )
 }
 
+/** "This Mac": the app's own principiad, straight over http://127.0.0.1:<port> with the app's device token. */
+function LocalRoot({ bridge, state }: { bridge: DesktopBridge; state: LocalServerState | null }) {
+  const url = state?.status === 'running' ? state.url : null
+  const token = url ? (bridge.local?.token() ?? null) : null
+  const key = url && token ? `${url}|${token}` : null
+  const client = useOwnedClient(() => createHttpClient({ baseUrl: url ?? '', token, live: key !== null }), key)
+  useEffect(() => {
+    if (key) saveServerInfo({ serverName: LOCAL_NAME, relayUrl: null, tailnetUrl: null, deviceId: state?.deviceId ?? null })
+  }, [key, state?.deviceId])
+  if (!key) return <LocalWaiting />
+  if (!client) return null
+  return (
+    <ClientProvider client={client}>
+      <App />
+    </ClientProvider>
+  )
+}
+
+/**
+ * The server not on screen, watched in the background: a native notification for each new thing that needs the
+ * owner there (clicking it switches servers), and its count for the Dock badge.
+ */
+function BackgroundWatch({ bridge, server, vmPaired, local, onNeeds }: { bridge: DesktopBridge; server: ServerId; vmPaired: boolean; local: LocalServerState | null; onNeeds: (n: number) => void }) {
+  const session = server === 'vm' && vmPaired ? loadRelaySession() : null
+  const url = server === 'local' && local?.status === 'running' ? local.url : null
+  const token = url ? (bridge.local?.token() ?? null) : null
+  const key = session ? `vm:${session.deviceId}` : url && token ? `local:${url}|${token}` : null
+  useEffect(() => {
+    onNeeds(0)
+    if (!key) return
+    const c = session ? createRelayClient({ ...session, relayUrl: bridge.relayUrl }) : createHttpClient({ baseUrl: url!, token, live: true })
+    const name = server === 'vm' ? (vmServerName() ?? 'VM') : LOCAL_NAME
+    let live = true
+    const refresh = () =>
+      void c
+        .cmd('status', {})
+        .then((r) => {
+          if (live && r.status === 'ok') onNeeds(r.result.inboxUnresolved)
+        })
+        .catch(() => {})
+    refresh()
+    const timer = setInterval(refresh, 60_000)
+    const off = c.stream.onEvent((e) => {
+      if (e.body.type === 'inbox.created') {
+        const it = e.body.item
+        bridge.notify({ title: `${name}: ${it.title}`, body: it.body.slice(0, 180), route: `@${server}/${it.agentId ? `agents/${it.agentId}` : ''}` })
+      }
+      if (e.body.type.startsWith('inbox.')) refresh()
+    })
+    return () => {
+      live = false
+      clearInterval(timer)
+      off()
+      c.stream.close()
+    }
+  }, [key])
+  return null
+}
+
+/** The Mac app: the VM (relay) and, when turned on, This Mac; the owner switches between them. */
+function DesktopRoot({ bridge }: { bridge: DesktopBridge }) {
+  const [local, setLocal] = useState<LocalServerState | null>(() => bridge.local?.state() ?? null)
+  useEffect(() => bridge.local?.onState(setLocal), [])
+  const [vmPaired, setVmPaired] = useState(() => loadRelaySession() !== null)
+  const [saved, setSaved] = useState(() => loadActive(bridge.store))
+  const [otherNeeds, setOtherNeeds] = useState(0)
+  const active = chooseActive(saved, { vmPaired, local })
+  // each server keeps its own name/device info; set before the App below renders
+  setServerInfoScope(active)
+  const switchTo = useCallback((id: ServerId) => {
+    saveActive(bridge.store, id)
+    setSaved(id)
+  }, [])
+  useEffect(
+    () =>
+      bridge.onNavigate((r) => {
+        const p = parseServerRoute(r)
+        if (!p) return
+        switchTo(p.server)
+        globalThis.location.hash = `#/${p.route}`
+      }),
+    [switchTo],
+  )
+  const setLocalEnabled = bridge.local
+    ? async (on: boolean) => {
+        const st = (await bridge.local!.setEnabled(on)) as LocalServerState | null
+        if (st) setLocal(st)
+        if (!on && active === 'local') switchTo('vm')
+      }
+    : null
+  const api = useMemo<ServersApi>(
+    () => ({ entries: serverEntries({ vmName: vmServerName(), vmPaired, local }), active, switchTo, local, setLocalEnabled, otherNeeds }),
+    [vmPaired, local, active, otherNeeds],
+  )
+  return (
+    <ServersContext.Provider value={api}>
+      {active === 'local' ? <LocalRoot key="local" bridge={bridge} state={local} /> : <RelayRoot key="vm" onPaired={setVmPaired} />}
+      <BackgroundWatch bridge={bridge} server={active === 'local' ? 'vm' : 'local'} vmPaired={vmPaired} local={local} onNeeds={setOtherNeeds} />
+    </ServersContext.Provider>
+  )
+}
+
 function Root() {
   // a stored relay session means the relay served us before: no need to ask
-  const [host, setHost] = useState<AppHost | null>(() => (loadRelaySession() ? 'relay' : null))
+  const [host, setHost] = useState<AppHost | null>(() => (desktop || loadRelaySession() ? 'relay' : null))
   useEffect(() => {
     if (host) return
     let live = true
@@ -96,6 +202,7 @@ function Root() {
     }
   }, [host])
   if (!host) return null
+  if (desktop) return <DesktopRoot bridge={desktop} />
   return host === 'relay' ? <RelayRoot /> : <DirectRoot />
 }
 

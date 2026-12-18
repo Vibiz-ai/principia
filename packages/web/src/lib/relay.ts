@@ -38,6 +38,9 @@ export interface RelaySession {
 const SESSION_KEY = 'principia.relay'
 
 const defaultStore = (): KeyValueStore | undefined => {
+  // the Mac app keeps the pairing in the Keychain (safeStorage), not in localStorage
+  const app = (globalThis as { principiaDesktop?: { store: KeyValueStore } }).principiaDesktop
+  if (app) return app.store
   try {
     return globalThis.localStorage
   } catch {

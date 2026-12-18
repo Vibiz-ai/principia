@@ -1,13 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { PrincipiaClient } from './lib/client.ts'
 import { errorText, useConnection, useEvents, useQuery, useRoute } from './lib/hooks.tsx'
+import { desktop } from './lib/desktop.ts'
 import { pairBrowser, parsePairingUri } from './lib/pairing.ts'
+import { useServers } from './lib/servers.tsx'
 import { AgentDetail } from './screens/AgentDetail.tsx'
 import { Chats } from './screens/Chats.tsx'
 import { Connections } from './screens/Connections.tsx'
 import { ArchMark, Button, CalendarIcon, ErrorLine, ExitIcon, FolderIcon, HomeIcon, IconButton, LinkIcon, MenuIcon, Tile, colors } from './screens/kit.tsx'
 import { Projects } from './screens/Projects.tsx'
 import { Schedule } from './screens/Schedule.tsx'
+import { ServerSwitcher } from './screens/Servers.tsx'
 import { fromQr, loadServerInfo, saveServerInfo } from './screens/serverInfo.ts'
 
 type Place = 'chats' | 'schedule' | 'projects' | 'connections'
@@ -40,10 +43,15 @@ function placeOf(first: string | undefined): Place {
 /** The phone's drawer as a sidebar: the server on top, then the places; Sign out at the bottom. */
 function Sidebar({ place, needs, onSignOut, onNavigate }: { place: Place; needs: number; onSignOut?: (() => void) | undefined; onNavigate: () => void }) {
   const conn = useConnection()
+  const servers = useServers()
   const name = loadServerInfo().serverName ?? 'Principia'
   const connText = conn === 'open' ? 'Online' : conn === 'connecting' ? 'Connecting…' : 'Offline · reconnecting'
   return (
     <div className="sidebar-inner">
+      {servers ? (
+        // the Mac app: the server name is a switcher (VM / This Mac)
+        <ServerSwitcher />
+      ) : (
       <div className="server">
         <ArchMark size={30} />
         <div className="server-text">
@@ -54,6 +62,7 @@ function Sidebar({ place, needs, onSignOut, onNavigate }: { place: Place; needs:
           </span>
         </div>
       </div>
+      )}
       <nav aria-label="Sections" className="places">
         {PLACES.map((p) => (
           <a key={p.id} href={`#/${p.id === 'chats' ? '' : p.id}`} className={`place${place === p.id ? ' on' : ''}`} aria-current={place === p.id ? 'page' : undefined} onClick={onNavigate}>
@@ -86,8 +95,20 @@ export function App({ onSignOut }: { onSignOut?: () => void }) {
   const status = useQuery('status', {})
   useEvents((e) => {
     if (!e || e.body.type.startsWith('inbox.') || e.body.type === 'queue.updated') status.reload()
+    // the Mac app: a native notification for each new thing that needs you
+    if (desktop && e?.body.type === 'inbox.created') {
+      const it = e.body.item
+      desktop.notify({ title: it.title, body: it.body.slice(0, 180), route: it.agentId ? `agents/${it.agentId}` : 'chats' })
+    }
   })
   const needs = status.data?.inboxUnresolved ?? 0
+  const servers = useServers()
+  // the Dock badge counts both servers in the Mac app (the other one's count comes from its background watch)
+  const badge = needs + (servers?.otherNeeds ?? 0)
+  useEffect(() => desktop?.setBadge(badge), [badge])
+  // `@local/…` / `@vm/…` routes switch servers first (main.tsx DesktopRoot handles them)
+  useEffect(() => desktop?.onNavigate((r) => (r.startsWith('@') ? undefined : go(r))), [go])
+  const serverName = (servers ? servers.entries.find((e) => e.id === servers.active)?.name : null) ?? loadServerInfo().serverName ?? 'Principia'
 
   // the drawer closes on navigation and on Escape
   const route = parts.join('/')
@@ -115,7 +136,7 @@ export function App({ onSignOut }: { onSignOut?: () => void }) {
         <IconButton label="Open menu" aria-expanded={drawer} aria-controls="sidebar" onClick={() => setDrawer(true)}>
           <MenuIcon size={20} />
         </IconButton>
-        <span className="topbar-name">{loadServerInfo().serverName ?? 'Principia'}</span>
+        <span className="topbar-name">{serverName}</span>
       </header>
       {drawer ? <button type="button" className="scrim" aria-label="Close menu" onClick={() => setDrawer(false)} /> : null}
       <aside id="sidebar" className="sidebar" aria-label="Menu">
@@ -133,8 +154,18 @@ export function App({ onSignOut }: { onSignOut?: () => void }) {
 
 /** First run: pair this browser with a pairing link from `principia device pair.start` (or paste a device token). */
 export function Connect({ client, onToken }: { client: PrincipiaClient; onToken: (token: string) => void }) {
-  const [uri, setUri] = useState('')
-  const [name, setName] = useState('Browser')
+  // the Mac app: a pairing link already on the clipboard fills itself in (and again whenever the window gets focus)
+  const [uri, setUri] = useState(() => desktop?.clipboardPairLink() ?? '')
+  const [name, setName] = useState(desktop ? 'Mac' : 'Browser')
+  useEffect(() => {
+    if (!desktop) return
+    const onFocus = () => {
+      const link = desktop?.clipboardPairLink()
+      if (link) setUri((cur) => cur || link)
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
   const [token, setToken] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -188,6 +219,32 @@ export function Connect({ client, onToken }: { client: PrincipiaClient; onToken:
         </form>
       </details>
       <ErrorLine text={error} />
+      <LocalOffer />
     </main>
+  )
+}
+
+/** The Mac app, not paired with the VM yet: agents can run on this Mac instead. */
+function LocalOffer() {
+  const servers = useServers()
+  const [busy, setBusy] = useState(false)
+  if (!servers?.setLocalEnabled) return null
+  const on = servers.local?.enabled === true
+  return (
+    <div className="local-offer">
+      <p className="muted small">No server yet? Agents can run right here on this Mac.</p>
+      <Button
+        disabled={busy}
+        onClick={() => {
+          setBusy(true)
+          void (on ? Promise.resolve() : servers.setLocalEnabled!(true)).finally(() => {
+            setBusy(false)
+            servers.switchTo('local')
+          })
+        }}
+      >
+        {on ? 'Use This Mac' : 'Run agents on this Mac'}
+      </Button>
+    </div>
   )
 }

@@ -169,7 +169,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   const ownerCheck = (t: string | null): boolean => isOwnerToken(ownerToken, t)
   const dispatcher = new Dispatcher(core, { handlers: buildHandlers(services), approvals, agents, queue, resolveRef })
   const stream = new Stream({ core, agents, daemon: o.daemon, terminals, serverId: () => devices.identity().serverId, resolveBearer, isOwnerToken: ownerCheck })
-  const httpDeps = { dispatcher, agents, log, resolveBearer, isOwnerToken: ownerCheck, webDir: config.webDir }
+  const httpDeps = { dispatcher, agents, log, resolveBearer, isOwnerToken: ownerCheck, webDir: config.webDir, corsOrigins: config.corsOrigins }
   // a revoked device / share / contact loses its open streams at once, not only its next command
   dispatcher.onOk((cmd) => {
     if (/^(device|share|contact)\./.test(cmd)) stream.revalidate()

@@ -80,6 +80,8 @@ export interface Config {
   backupDir: string
   backupKeepDaily: number
   webDir: string | null
+  /** origins allowed to call /v1 cross-origin (PRINCIPIA_CORS_ORIGINS, comma-separated; the Mac app: app://principia) */
+  corsOrigins: string[]
   relayUrl: string | null
   tailnetUrl: string | null
   prices: Record<string, Price>
@@ -139,6 +141,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     backupDir: env.PRINCIPIA_BACKUP_DIR ?? join(dataDir, 'backups'),
     backupKeepDaily: num(env.PRINCIPIA_BACKUP_KEEP, 14),
     webDir: env.PRINCIPIA_WEB_DIR ?? bundledWebDir(),
+    corsOrigins: (env.PRINCIPIA_CORS_ORIGINS ?? '').split(',').map((x) => x.trim()).filter(Boolean),
     relayUrl: env.PRINCIPIA_RELAY_URL ?? null,
     tailnetUrl: env.PRINCIPIA_TAILNET_URL ?? null,
     prices,
