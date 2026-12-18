@@ -379,7 +379,13 @@ export class Agents {
     env.COLORTERM = 'truecolor'
     // the pinned CLI version stays pinned: Claude Code must not update itself under us (runtime.pin)
     env.DISABLE_AUTOUPDATER = '1'
-    if (Number(r.sandboxed) !== 1) Object.assign(env, this.d.projects.env(String(r.project_id)))
+    if (Number(r.sandboxed) !== 1) {
+      // where an agent saves what it makes (reports, drafts): routines imported from v1 write to $ARTIFACTS_DIR
+      const artifacts = join(this.core.config.dataDir, 'artifacts', String(r.id))
+      mkdirSync(artifacts, { recursive: true, mode: 0o700 })
+      env.ARTIFACTS_DIR = artifacts
+      Object.assign(env, this.d.projects.env(String(r.project_id)))
+    }
     env[AGENT_ENV.url] = this.core.config.agentUrl
     env[AGENT_ENV.token] = token
     env[AGENT_ENV.agentId] = String(r.id)
