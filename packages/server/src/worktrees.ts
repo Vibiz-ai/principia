@@ -112,6 +112,18 @@ export class Worktrees {
     return this.get(id)
   }
 
+  /**
+   * Throws away a worktree made for a launch that never started: removes it even with changes (there are none yet)
+   * and deletes its branch, so a retried launch leaves nothing behind.
+   */
+  async discard(id: string): Promise<void> {
+    const wt = await this.remove(id, true)
+    const p = this.projects.get(wt.projectId)
+    await this.locks.run(p.repoPath, async () => {
+      await git(['branch', '-D', '--', wt.branch], p.repoPath).catch(() => undefined)
+    })
+  }
+
   /** Removes clean worktrees whose agents all ended more than the retention ago. Returns the ids removed. */
   async cleanup(now: number): Promise<string[]> {
     const cutoff = iso(now - this.core.config.worktreeRetentionDays * 86_400_000)

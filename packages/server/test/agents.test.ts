@@ -400,3 +400,23 @@ describe('launch: trust and --permission-mode', () => {
     expect(h.daemon.last().args).not.toContain('--permission-mode')
   })
 })
+
+describe('a launch that cannot start', () => {
+  it('throws away its new worktree and branch, so a retry leaves nothing behind', async () => {
+    const { execFileSync } = await import('node:child_process')
+    h = await harness()
+    const repo = gitRepo(h.dir)
+    const p = await h.ok('project.add', { name: 'Git', path: repo })
+    h.daemon.up = false
+    const r = await h.call('agent.launch', { projectId: p.id, prompt: 'go', worktree: 'new', name: 'retry-me' }, {})
+    expect(r.status).toBe('error')
+    const wts = await h.ok('worktree.list', { projectId: p.id })
+    expect(wts.items.filter((w: any) => !w.removedAt)).toEqual([])
+    expect(execFileSync('git', ['branch', '--list', 'principia/*'], { cwd: repo, encoding: 'utf8' }).trim()).toBe('')
+    h.daemon.up = true
+    const a = await h.ok('agent.launch', { projectId: p.id, prompt: 'go', worktree: 'new', name: 'retry-me' })
+    expect(a.state).toBe('busy')
+    const live = (await h.ok('worktree.list', { projectId: p.id })).items.filter((w: any) => !w.removedAt)
+    expect(live.length).toBe(1)
+  })
+})

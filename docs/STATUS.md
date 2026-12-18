@@ -95,36 +95,49 @@ reported by the relay work, but the independent check did not re-run them by han
   - Now it serves loopback and the socket, logs a warning and binds the tailnet address every 5 s until it appears.
   - The regression test (`http.test.ts`) fails on the old code.
 
+## Update 2026-12-18 evening: real agents on the VM
+
+- **Logins done:** Tailscale (`principia.tailfb4938.ts.net`, `100.101.251.1`), Claude, gh (HTTPS, gh is git's
+  credential helper) and vibiz. Codex is not logged in, on purpose.
+- **principiad.env is set:** tailnet host and URL, relay URL and `PRINCIPIA_PERMISSION_MODE=auto`. The journal shows
+  `relay tunnel up`, and `/v1/health` answers on the tailnet address.
+- **Real agents (Claude Code 2.1.352):**
+  - `packages/server/scripts/smoke-real-claude.ts` passed (busy, idle, done; transcript `OK`).
+  - 3 interactive agents in 3 new worktrees each wrote and ran a file. The files ran correctly afterwards.
+  - principiad got SIGKILL 30 s into a real agent's turn. The agent finished all its steps, and its transcript and
+    log were complete.
+- **Bug found by real agents, fixed (`e7c9104`):** a new worktree stopped at Claude Code's folder-trust prompt.
+  principiad now marks each project's repo trusted in `~/.claude.json`, which covers all of its worktrees.
+  `agent.launch` takes `permissionMode` (server default `PRINCIPIA_PERMISSION_MODE`). A worker always runs with its
+  parent's mode.
+- **`$ARTIFACTS_DIR` (`1590750`):** most v1 prompts save their output there. Each agent now gets its own folder,
+  `~/.principia/artifacts/<agent id>`.
+- **First v1 routine in v2:** "Weekly company review" for Papeleoya (`rtn_01MA542HQ00VHH665V7V8DQVXR`, Fridays 16:00
+  Europe/Rome). It was created from the importer plan, with `importedFrom` and v1's last fire time. A manual run
+  finished in about a minute for $0.81 and wrote `weekly-evidence.md` and `company-review.md`. v1 0.4.12 has no
+  CLI launcher (`run/bin/principia` does not exist), so `import routine` cannot turn v1 off. The owner turns the v1
+  schedule off in the v1 app.
+- **A failed launch no longer leaks:** its new worktree and branch are thrown away, so a retry leaves one agent and
+  one worktree. The failed attempt stays in history as `failed`.
+- **Relay:** runs at `--max-instances=1`.
+- **Cleanup done:** the test projects are archived, and `~/m1`, `~/principia-v2-gaps` and `~/real-m1` are removed.
+
 ## What is not done
 
-- **Logins on the VM:** claude, codex, gh and Tailscale are not logged in (`tailscale ip -4`: "NeedsLogin"; `gh`:
-  not logged in). M1 has not run with real agents.
-- **principiad has no relay or tailnet settings:** `~/.config/principia/principiad.env` does not exist, so the phone
-  cannot reach the server yet.
-- **Phone app:** the phone app is not built for a device (no dev build, no store build), and no phone has been paired.
-- **Real Claude hooks inside the peer sandbox:** these are untested. Inside bwrap, PATH is
-  `/usr/local/bin:/usr/bin:/bin`, and `principia` and `claude` live under `~/.local` and `~/.npm-global`. Making
-  them reachable needs `PRINCIPIA_SANDBOX_RO_BINDS` plus `PRINCIPIA_SANDBOX_MODEL_KEYS` (a spend-capped key).
-- **A failed launch can leave a duplicate agent:** a launch that fails with a retryable error after the agent row and
-  worktree exist leaves a failed agent and a leaked worktree, and the CLI retry creates a second agent. This is not
-  fixed.
-- **Relay instances:** splicing is kept in memory per instance, and `max-instances=2`. A phone that lands on the
-  other instance is told the server is offline and falls back to Tailscale. `--max-instances=1` would rule this out.
-- **Guest links** are served by principiad, so they work on the tailnet only.
+- **Phone app:** an iOS Release build is in progress (`packages/app/ios`, team 49N6AJM729, bundle
+  `ai.vibiz.principia.v2dev`). It needs a pnpm patch to `expo-modules-jsi` because Xcode 26.2's Swift 6 checker is
+  stricter (see `patches/`). Pairing needs the iPhone on the tailnet once.
+- **Real Claude hooks inside the peer sandbox:** these are untested. They need `PRINCIPIA_SANDBOX_RO_BINDS` and
+  `PRINCIPIA_SANDBOX_MODEL_KEYS`.
+- **Artifacts are only on disk:** the web client and the phone app do not list `$ARTIFACTS_DIR` files yet.
+- **Codex:** it is not logged in, and Codex token usage is not counted against budgets.
+- **Guest links** work on the tailnet only.
 - **Real push** has not been tested (`EXPO_ACCESS_TOKEN` is not set).
-- **Relay database location:** the relay's database is Neon in us-east-1, which adds about 100 ms to push and mailbox
-  calls.
-- **Socket owner token:** it stops accidental escalation, not a hostile agent running as the same Unix user.
-- **Install path:** the services run from `~/principia-v2` (linked from `~/.local/bin`), not `/opt/principia` as
-  the shipped unit-file comments say.
-- **Web client build:** `packages/web/dist` on the VM is from an earlier build. Run `pnpm build` after each code
-  update.
-- **Leftovers on the VM:**
-  - `~/m1` holds the test projects and `state.json`.
-  - principiad's database holds finished `m1-*` agents, and their worktrees are under `~/.principia/worktrees`.
-  - `~/principia-v2-gaps` is a second checkout used by the relay work.
-- **No v1 routine has been moved yet.** The read-only plan on the Mac shows 45 schedules (27 enabled): 23 are ready
-  to move and 4 need a human.
+- **Relay database:** it is Neon in us-east-1, which adds about 100 ms.
+- **Socket owner token:** it stops accidental escalation, not a hostile agent running as the same user.
+- **Install path:** the unit comments say `/opt/principia`, but the services run from `~/principia-v2`. Run
+  `pnpm build` after each update.
+- **v1 routines:** 22 clean ones are still on v1, and 4 need a human.
 
 ## Next steps for the owner
 

@@ -324,6 +324,10 @@ export class Agents {
     } catch (e) {
       const err = PrincipiaError.from(e)
       this.setState(id, 'failed', 'exit_error', `could not start: ${err.message}`)
+      // a worktree made for this launch is thrown away: a retry must not leave one behind per attempt
+      if (s.worktree === 'new' && worktreeId) {
+        await this.d.worktrees.discard(worktreeId).catch((de: unknown) => this.core.log.warn('could not discard the worktree of a failed launch', { agentId: id, worktreeId, error: PrincipiaError.from(de).message }))
+      }
       throw err
     }
     return this.get(id)
