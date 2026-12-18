@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "Principia",
+    "slug": "principia",
+    "scheme": "principia",
+    "version": "2.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "primaryColor": "#0081C0",
+    "ios": {
+      "bundleIdentifier": "ai.vibiz.principia.v2dev",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Principia uses Face ID to confirm risky approvals.",
+        "NSCameraUsageDescription": "Principia uses the camera to scan the pairing code."
+      }
+    },
+    "android": {
+      "package": "ai.vibiz.principia.v2dev",
+      "permissions": ["CAMERA", "USE_BIOMETRIC", "USE_FINGERPRINT"]
+    },
+    "plugins": [
+      "expo-router",
+      ["expo-secure-store", { "faceIDPermission": "Principia uses Face ID to confirm risky approvals." }],
+      ["expo-local-authentication", { "faceIDPermission": "Principia uses Face ID to confirm risky approvals." }],
+      ["expo-camera", { "cameraPermission": "Principia uses the camera to scan the pairing code.", "recordAudioAndroid": false }],
+      ["expo-notifications", { "color": "#0081C0" }]
+    ],
+    "experiments": { "typedRoutes": false }
+  }
+}
