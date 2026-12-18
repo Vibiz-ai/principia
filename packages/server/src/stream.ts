@@ -28,13 +28,21 @@ interface SocketLike {
   terminate(): void
 }
 
+type TermEvent = { e: 'data'; start: number; data: string } | { e: 'exit'; code: number | null; signal: number | null }
+
 interface Conn {
   id: string
   ws: SocketLike
   caller: Caller | null
+  /** the bearer token it authenticated with (re-checked: a revoked device or share loses its open streams) */
+  token: string | null
+  /** virtual connections (the relay tunnel): is the caller still allowed? */
+  valid: (() => boolean) | null
   topics: Set<string>
   /** agentId -> procId attached */
   terms: Map<string, string>
+  /** attaches replaying the backlog: live terminal events wait here so they never arrive before the history */
+  attaching: Map<string, { procId: string; held: TermEvent[] }>
 }
 
 export interface StreamDeps {
@@ -65,10 +73,11 @@ export class Stream {
       return
     }
     let caller: Caller | null = null
+    let token: string | null = null
     try {
       if (transport === 'unix') caller = { kind: 'owner', deviceId: null }
       else {
-        const token = bearerOf(req.headers.authorization)
+        token = bearerOf(req.headers.authorization)
         if (token) caller = this.d.resolveBearer(token)
       }
     } catch {
@@ -76,11 +85,11 @@ export class Stream {
       socket.destroy()
       return
     }
-    this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, caller))
+    this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, caller, token))
   }
 
-  private accept(ws: WebSocket, caller: Caller | null): void {
-    const conn: Conn = { id: `c_${randomToken(9)}`, ws, caller, topics: new Set(), terms: new Map() }
+  private accept(ws: WebSocket, caller: Caller | null, token: string | null): void {
+    const conn: Conn = { id: `c_${randomToken(9)}`, ws, caller, token, valid: null, topics: new Set(), terms: new Map(), attaching: new Map() }
     this.conns.add(conn)
     this.registerOwner(conn)
     ws.on('message', (raw) => {
@@ -98,7 +107,7 @@ export class Stream {
    * A stream connection that is not a WebSocket: the relay tunnel carries StreamClientMsg / StreamServerMsg inside
    * its encrypted frames. `send` gets each server message as JSON text; feed client messages to `receive`.
    */
-  attachVirtual(caller: Caller, send: (text: string) => void): { receive(raw: string): void; close(): void } {
+  attachVirtual(caller: Caller, send: (text: string) => void, valid: (() => boolean) | null = null, onClosed: () => void = () => undefined): { receive(raw: string): void; close(): void } {
     let open = true
     const conn: Conn = {
       id: `c_${randomToken(9)}`,
@@ -113,13 +122,18 @@ export class Stream {
         terminate: () => drop(),
       },
       caller,
+      token: null,
+      valid,
       topics: new Set(),
       terms: new Map(),
+      attaching: new Map(),
     }
     const drop = () => {
+      if (!open) return
       open = false
       this.conns.delete(conn)
       this.d.terminals.dropConn(conn.id)
+      onClosed()
     }
     this.conns.add(conn)
     this.registerOwner(conn)
@@ -171,6 +185,7 @@ export class Stream {
       }
       if (msg.token && !conn.caller) {
         conn.caller = this.d.resolveBearer(msg.token)
+        conn.token = msg.token
         this.registerOwner(conn)
       }
       this.send(conn, { t: 'hello', protocol: PROTOCOL_VERSION, serverId: this.d.serverId(), seq: this.d.core.bus.lastSeq(), connId: conn.id })
@@ -199,20 +214,42 @@ export class Stream {
         this.mayView(caller, msg.agentId)
         const procId = this.d.agents.procOf(msg.agentId)
         if (!procId) throw new PrincipiaError('conflict', 'the agent has no running process', { hint: 'read its transcript instead' })
-        conn.terms.set(msg.agentId, procId)
-        const size = await this.sizeOf(procId).catch(() => null)
-        if (size) this.send(conn, { t: 'term.size', agentId: msg.agentId, ...size })
+        // live output during the replay is held back and sent after it, trimmed to what the replay did not cover
+        conn.terms.delete(msg.agentId)
+        const att = { procId, held: [] as TermEvent[] }
+        conn.attaching.set(msg.agentId, att)
         let from = msg.from ?? 0
-        for (;;) {
-          const c = await this.d.daemon.request('read', { procId, from, max: daemon.ATTACH_CHUNK })
-          if (!c.data) break
-          this.send(conn, { t: 'term.data', agentId: msg.agentId, start: c.start, data: c.data })
-          from = c.start + c.data.length
+        try {
+          const size = await this.sizeOf(procId).catch(() => null)
+          if (size) this.send(conn, { t: 'term.size', agentId: msg.agentId, ...size })
+          for (;;) {
+            const c = await this.d.daemon.request('read', { procId, from, max: daemon.ATTACH_CHUNK })
+            if (!c.data) break
+            this.sendData(conn, msg.agentId, c.start, c.data)
+            from = c.start + c.data.length
+          }
+        } finally {
+          if (conn.attaching.get(msg.agentId) === att) conn.attaching.delete(msg.agentId)
         }
+        let exited = false
+        for (const ev of att.held) {
+          if (ev.e === 'exit') {
+            this.send(conn, { t: 'term.exit', agentId: msg.agentId, code: ev.code, signal: ev.signal })
+            exited = true
+            continue
+          }
+          if (ev.start + ev.data.length <= from) continue
+          const data = ev.start < from ? ev.data.slice(from - ev.start) : ev.data
+          const start = Math.max(ev.start, from)
+          this.sendData(conn, msg.agentId, start, data)
+          from = start + data.length
+        }
+        if (!exited) conn.terms.set(msg.agentId, procId)
         return
       }
       case 'term.detach':
         conn.terms.delete(msg.agentId)
+        conn.attaching.delete(msg.agentId)
         return
       case 'term.input': {
         if (caller.kind !== 'owner') throw new PrincipiaError('forbidden', 'only the owner types into a terminal')
@@ -260,10 +297,47 @@ export class Stream {
     for (const conn of this.conns) if (this.wants(conn, ev)) this.send(conn, { t: 'event', event: ev })
   }
 
+  /**
+   * Terminal bytes to one connection. Viewers other than the owner (guests, other agents) get project secrets
+   * masked: same length, so the byte offsets stay true; a secret cut across two chunks is masked on both sides.
+   */
+  private sendData(conn: Conn, agentId: string, start: number, data: string): void {
+    const out = conn.caller?.kind === 'owner' ? data : this.d.core.redactor.mask(data)
+    this.send(conn, { t: 'term.data', agentId, start, data: out })
+  }
+
+  /**
+   * Re-checks every connection's caller: a revoked or expired device, agent token or share loses its open streams
+   * at once (called after device / share / contact changes, and on every tick for expiries).
+   */
+  revalidate(): void {
+    for (const conn of [...this.conns]) {
+      let ok = true
+      if (conn.valid) ok = conn.valid()
+      else if (conn.token) {
+        try {
+          conn.caller = this.d.resolveBearer(conn.token)
+        } catch {
+          ok = false
+        }
+      }
+      if (ok) continue
+      this.send(conn, { t: 'error', error: { code: 'revoked', message: 'this connection’s access was revoked or expired' } })
+      this.conns.delete(conn)
+      this.d.terminals.dropConn(conn.id)
+      conn.ws.close(4001, 'revoked')
+    }
+  }
+
   private onTerminal(t: Parameters<Parameters<Agents['onTerminal']>[0]>[0]): void {
     for (const conn of this.conns) {
+      const att = conn.attaching.get(t.agentId)
+      if (att && att.procId === t.procId) {
+        att.held.push(t.e === 'data' ? { e: 'data', start: t.start, data: t.data } : { e: 'exit', code: t.exit.code, signal: t.exit.signal })
+        continue
+      }
       if (conn.terms.get(t.agentId) !== t.procId) continue
-      if (t.e === 'data') this.send(conn, { t: 'term.data', agentId: t.agentId, start: t.start, data: t.data })
+      if (t.e === 'data') this.sendData(conn, t.agentId, t.start, t.data)
       else {
         this.send(conn, { t: 'term.exit', agentId: t.agentId, code: t.exit.code, signal: t.exit.signal })
         conn.terms.delete(t.agentId)

@@ -39,6 +39,31 @@ export class Redactor {
     return out
   }
 
+  /**
+   * Same-length masking for byte streams with offsets (terminal output to viewers other than the owner): each known
+   * value becomes '*' of its length, and a chunk that starts with a secret's tail or ends with its head (a secret
+   * cut across chunks) gets that part masked too.
+   */
+  mask(s: string): string {
+    let out = s
+    for (const v of this.values) {
+      if (out.includes(v)) out = out.split(v).join('*'.repeat(v.length))
+      for (let k = Math.min(v.length - 1, out.length); k >= MIN_SECRET_LEN; k--) {
+        if (out.endsWith(v.slice(0, k))) {
+          out = out.slice(0, out.length - k) + '*'.repeat(k)
+          break
+        }
+      }
+      for (let k = Math.min(v.length - 1, out.length); k >= MIN_SECRET_LEN; k--) {
+        if (out.startsWith(v.slice(v.length - k))) {
+          out = '*'.repeat(k) + out.slice(k)
+          break
+        }
+      }
+    }
+    return out
+  }
+
   /** Deep copy with secret-named fields blanked and known values replaced. `extraKeys`: more fields to blank. */
   value(v: unknown, extraKeys: readonly string[] = [], depth = 0): unknown {
     if (depth > 20) return REDACTED

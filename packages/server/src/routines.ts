@@ -12,7 +12,7 @@
 import { AgentLimits, newId, PrincipiaError, type Routine, type RoutineTrigger, type Run } from '@principia/protocol'
 import type { Agents } from './agents.ts'
 import type { Core } from './core.ts'
-import { nextFire, parseCron } from './cron.ts'
+import { type CronSpec, nextFire, parseCron } from './cron.ts'
 import type { Inbox } from './inbox.ts'
 import type { Projects } from './projects.ts'
 import type { Queue } from './queue.ts'
@@ -36,8 +36,38 @@ export interface RoutineInput {
   lastRunAt?: string | null | undefined
 }
 
-/** how many past slots one tick walks at most (an every-minute job after a month offline) */
-const MAX_SLOTS_PER_TICK = 50_000
+/** missed slots are counted one by one up to this many (beyond it the count says "more than") */
+const MISSED_COUNT_MAX = 100
+
+/**
+ * Runs of a routine that hold its place: queued, running, or interrupted with their agent parked to resume (a usage
+ * limit, a logout or a reboot mid-task) -- that agent comes back by itself.
+ */
+const HOLDING = `(status IN ('queued','running') OR (status = 'interrupted' AND agent_id IN (SELECT id FROM agents WHERE resume_pending = 1)))`
+
+/**
+ * The last slot in [from, until], or null: a binary search over time (about 20 nextFire calls for a month), so a
+ * long outage never means walking every missed minute inside one tick.
+ */
+export function lastSlot(spec: CronSpec, tz: string, from: number, until: number): number | null {
+  const first = nextFire(spec, tz, from - 1)
+  if (first === null || first > until) return null
+  let lo = first
+  let hi = until
+  // invariant: a slot exists in [lo, until]; none in (hi, until] beyond what [lo, ...] finds
+  while (hi - lo > 60_000) {
+    const mid = lo + Math.floor((hi - lo) / 2)
+    const n = nextFire(spec, tz, mid - 1)
+    if (n !== null && n <= until) lo = n
+    else hi = mid
+  }
+  let last = lo
+  for (;;) {
+    const n = nextFire(spec, tz, last)
+    if (n === null || n > until) return last
+    last = n
+  }
+}
 
 export class Routines {
   private readonly core: Core
@@ -54,7 +84,8 @@ export class Routines {
     this.queue = deps.queue
     this.inbox = deps.inbox
     this.agents.onEnded(() => void this.dispatch(this.core.clock.now()))
-    this.queue.onResume(() => void this.dispatch(this.core.clock.now()))
+    // after the agents the pause parked are resumed: they hold their routine's slot and count against the cap
+    this.agents.onQueueResumed(() => void this.dispatch(this.core.clock.now()))
   }
 
   // ---- CRUD ----------------------------------------------------------------------------------------------------
@@ -150,12 +181,20 @@ export class Routines {
     const cur = this.get(id)
     if (cur.enabled === enabled) return cur
     const now = this.core.clock.now()
-    this.core.db.run('UPDATE routines SET enabled = :e, next_run_at = :next, updated_at = :now WHERE id = :id', {
-      id,
-      e: enabled ? 1 : 0,
-      next: enabled ? iso(this.next(cur.trigger, now)) : null,
-      now: iso(now),
+    const canceled = this.core.db.tx(() => {
+      this.core.db.run('UPDATE routines SET enabled = :e, next_run_at = :next, updated_at = :now WHERE id = :id', {
+        id,
+        e: enabled ? 1 : 0,
+        next: enabled ? iso(this.next(cur.trigger, now)) : null,
+        now: iso(now),
+      })
+      if (enabled) return []
+      // its scheduled runs still waiting (jitter, the cap, a paused queue) do not start after it was turned off
+      const ids = this.core.db.all<{ id: string }>(`SELECT id FROM runs WHERE routine_id = :id AND status = 'queued' AND trigger = 'routine'`, { id }).map((r) => r.id)
+      this.core.db.run(`UPDATE runs SET status = 'canceled', ended_at = :now, reason = 'routine disabled' WHERE routine_id = :id AND status = 'queued' AND trigger = 'routine'`, { id, now: iso(now) })
+      return ids
     })
+    for (const runId of canceled) this.publishRun(runId)
     return this.publish(id)
   }
 
@@ -225,7 +264,7 @@ export class Routines {
     const id = newId('run', now)
     const made = db.tx(() => {
       if (slotIso && db.get('SELECT 1 FROM runs WHERE routine_id = :r AND slot = :slot', { r: routine.id, slot: slotIso })) return false
-      const active = db.all<{ status: string }>(`SELECT status FROM runs WHERE routine_id = :r AND status IN ('queued','running')`, { r: routine.id })
+      const active = db.all<{ status: string }>(`SELECT status FROM runs WHERE routine_id = :r AND ${HOLDING}`, { r: routine.id })
       const base = { id, routineId: routine.id, slot: slotIso, now: iso(now) }
       if (active.length > 0) {
         const waiting = active.some((a) => a.status === 'queued')
@@ -259,18 +298,19 @@ export class Routines {
   }
 
   /** Records skipped runs for missed slots under the skip policy. */
-  private skipMissed(routine: Routine, slot: number, count: number): void {
+  private skipMissed(routine: Routine, slot: number, n: string, count: number): void {
     const now = iso(this.core.clock.now())
     const id = newId('run', this.core.clock.now())
+    const plural = count === 1 && n === '1' ? '' : 's'
     const res = this.core.db.run(
       `INSERT OR IGNORE INTO runs(id, routine_id, trigger, status, slot, queued_at, ended_at, reason) VALUES (:id, :r, 'routine', 'skipped', :slot, :now, :now, :reason)`,
-      { id, r: routine.id, slot: iso(slot), now, reason: `missed: the server was down (${count} slot${count === 1 ? '' : 's'})` },
+      { id, r: routine.id, slot: iso(slot), now, reason: `missed: the server was down (${n} slot${plural})` },
     )
     if (res.changes) this.publishRun(id)
     this.inbox.create({
       kind: 'routine_missed',
-      title: `${routine.name} missed ${count} run${count === 1 ? '' : 's'}`,
-      body: `The server was down at ${iso(slot)}${count > 1 ? ` (and ${count - 1} earlier slots)` : ''}. Its missed-run policy is skip.`,
+      title: `${routine.name} missed ${n} run${plural}`,
+      body: `The server was down at ${iso(slot)}${count > 1 ? ' (and earlier slots)' : ''}. Its missed-run policy is skip.`,
       routineId: routine.id,
     })
   }
@@ -283,23 +323,30 @@ export class Routines {
       const r = toRoutine(row)
       try {
         const spec = parseCron(r.trigger.cron)
-        const slots: number[] = []
-        let s: number | null = Date.parse(r.nextRunAt!)
-        while (s !== null && s <= now && slots.length < MAX_SLOTS_PER_TICK) {
-          slots.push(s)
-          s = nextFire(spec, r.trigger.tz, s)
+        const tz = r.trigger.tz
+        const first = Date.parse(r.nextRunAt!)
+        const latest = lastSlot(spec, tz, first, now) ?? first
+        const s = nextFire(spec, tz, now)
+        // count the slots in [first, latest], one by one only up to a small cap
+        let count = 0
+        let capped = false
+        for (let c: number | null = first; c !== null && c <= latest; c = nextFire(spec, tz, c)) {
+          count++
+          if (count >= MISSED_COUNT_MAX && c < latest) {
+            capped = true
+            break
+          }
         }
-        if (s !== null && s <= now) s = nextFire(spec, r.trigger.tz, now)
-        const latest = slots.at(-1)!
         const onTime = now - latest <= grace
-        const missedCount = onTime ? slots.length - 1 : slots.length
+        const missedCount = onTime ? count - 1 : count
+        const missedLabel = capped ? `${missedCount}+` : String(missedCount)
         if (onTime) {
-          if (missedCount > 0 && r.missedPolicy === 'skip') this.skipMissed(r, slots.at(-2)!, missedCount)
-          this.fire(r, latest, { jitter: true, reason: missedCount > 0 && r.missedPolicy === 'run_once' ? `${missedCount} missed slot(s) collapsed into this run` : null })
+          if (missedCount > 0 && r.missedPolicy === 'skip') this.skipMissed(r, lastSlot(spec, tz, first, latest - 1) ?? first, missedLabel, missedCount)
+          this.fire(r, latest, { jitter: true, reason: missedCount > 0 && r.missedPolicy === 'run_once' ? `${missedLabel} missed slot(s) collapsed into this run` : null })
         } else if (r.missedPolicy === 'run_once') {
-          this.fire(r, latest, { jitter: true, reason: `missed: the server was down; ${missedCount} slot(s) collapsed into one run` })
+          this.fire(r, latest, { jitter: true, reason: `missed: the server was down; ${missedLabel} slot(s) collapsed into one run` })
         } else {
-          this.skipMissed(r, latest, missedCount)
+          this.skipMissed(r, latest, missedLabel, missedCount)
         }
         this.core.db.run('UPDATE routines SET next_run_at = :next WHERE id = :id', { id: r.id, next: s === null ? null : iso(s) })
         this.publish(r.id)
@@ -316,12 +363,15 @@ export class Routines {
     this.dispatching = true
     try {
       while (!this.queue.isPaused()) {
-        const st = this.queue.status()
-        if (st.running >= st.cap) break
+        // parked runs come back on their own: they count against the cap like running ones
+        const busy = Number(
+          this.core.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM runs WHERE routine_id IS NOT NULL AND status <> 'queued' AND ${HOLDING}`)?.n ?? 0,
+        )
+        if (busy >= this.queue.status().cap) break
         const next = this.core.db.get<{ id: string; routine_id: string }>(
           `SELECT q.id, q.routine_id FROM runs q JOIN routines t ON t.id = q.routine_id
-           WHERE q.status = 'queued' AND q.not_before <= :now AND t.deleted_at IS NULL
-             AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.routine_id = q.routine_id AND x.status = 'running')
+           WHERE q.status = 'queued' AND q.not_before <= :now AND t.deleted_at IS NULL AND (t.enabled = 1 OR q.trigger = 'manual')
+             AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.routine_id = q.routine_id AND x.status <> 'queued' AND ${HOLDING.replaceAll('status', 'x.status').replaceAll('agent_id', 'x.agent_id')})
            ORDER BY q.not_before, q.id LIMIT 1`,
           { now: iso(now) },
         )

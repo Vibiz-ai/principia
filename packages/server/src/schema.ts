@@ -97,4 +97,11 @@ CREATE TABLE backups (
 
 CREATE TABLE runtimes (cli TEXT PRIMARY KEY, pinned TEXT, previous TEXT);
 `,
+  /* 2 */ `
+-- parked by a usage limit, a logout or a reboot mid-task: it resumes when the queue does (and still holds its routine slot)
+ALTER TABLE agents ADD COLUMN resume_pending INTEGER NOT NULL DEFAULT 0;
+-- wall time counts working time only (busy / compacting), not time spent idle at the prompt
+ALTER TABLE agents ADD COLUMN work_ms INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agents ADD COLUMN active_since TEXT;
+`,
 ]

@@ -37,6 +37,8 @@ export const VERSION = '2.0.0-dev'
 export const TICK_MS = 15_000
 /** longest a request may stay open: PERMISSION_HOOK_WAIT_S / agent.wait's 600 s plus margin */
 const LONG_POLL_MS = 660_000
+/** how long one tick waits for the relay mailbox poll */
+const POLL_WAIT_MS = 5_000
 
 export interface PrincipiadOptions {
   config: Config
@@ -80,6 +82,12 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
 
   // calls that were running when principiad died: forget them so a retry with the same key runs again
   db.run(`DELETE FROM idempotency WHERE status = 'running'`)
+  // held calls approved but never run (principiad stopped between the decision and the run): answer them honestly
+  db.run(
+    `UPDATE idempotency SET status = 'done', response = :r
+     WHERE status = 'pending' AND response IS NULL AND approval_id IN (SELECT id FROM approvals WHERE status = 'approved')`,
+    { r: JSON.stringify({ status: 'error', error: { code: 'conflict', message: 'approved, but the server restarted before it ran; nothing was done', hint: 'call again with a new idempotency key' } }) },
+  )
 
   const inbox = new Inbox(core)
   const devices = new Devices(core)
@@ -149,24 +157,51 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   const dispatcher = new Dispatcher(core, { handlers: buildHandlers(services), approvals, agents, queue, resolveRef })
   const stream = new Stream({ core, agents, daemon: o.daemon, terminals, serverId: () => devices.identity().serverId, resolveBearer })
   const httpDeps = { dispatcher, agents, log, resolveBearer, webDir: config.webDir }
+  // a revoked device / share / contact loses its open streams at once, not only its next command
+  dispatcher.onOk((cmd) => {
+    if (/^(device|share|contact)\./.test(cmd)) stream.revalidate()
+  })
+  bus.subscribe((ev) => {
+    if (ev.body.type === 'device.updated' && ev.body.device.revokedAt) stream.revalidate()
+  })
 
   agents.start()
+  agents.cancelOrphanedPermissions()
   if (o.daemon.connected()) await agents.reconcile().catch((e) => log.error('reconcile failed', { error: e }))
 
   let lastHourly = 0
   let ticking = false
+  let polling: Promise<void> | null = null
+  // the relay mailbox poll: a tick waits for it a few seconds at most, so a hung relay never holds up schedules,
+  // limits or expiries (the poll goes on by itself; the next tick does not start a second one)
+  const poll = async (): Promise<void> => {
+    if (!services.people?.poll) return
+    if (!polling) {
+      polling = services.people
+        .poll()
+        .catch((e) => log.warn('people poll failed', { error: e }))
+        .finally(() => {
+          polling = null
+        })
+    }
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([polling, new Promise<void>((res) => (timer = setTimeout(res, POLL_WAIT_MS)))])
+    clearTimeout(timer)
+  }
   const tick = async (now: number = clock.now()): Promise<void> => {
     if (ticking) return
     ticking = true
     try {
       queue.tick(now)
       approvals.expire(now)
+      stream.revalidate()
       await routines.tick(now)
       await agents.tickLimits(now)
-      await services.people?.poll?.().catch((e) => log.warn('people poll failed', { error: e }))
+      await poll()
       if (now - lastHourly >= 3_600_000) {
         lastHourly = now
         bus.prune()
+        agents.pruneLogs(now)
         await worktrees.cleanup(now)
         await backups.tick(now)
       }
@@ -219,8 +254,10 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
       tunnel?.close()
       stream.close()
       agents.stop()
-      await Promise.all(servers.map((s) => new Promise<void>((res) => s.close(() => res()))))
+      // long-polls (permission hooks, agent.wait) hold requests up to 600 s: close() alone would wait for them
+      const closed = Promise.all(servers.map((s) => new Promise<void>((res) => s.close(() => res()))))
       for (const s of servers) s.closeAllConnections()
+      await closed
       o.daemon.close()
       db.close()
     },

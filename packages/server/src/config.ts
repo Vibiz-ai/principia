@@ -10,10 +10,39 @@ function bundledWebDir(): string | null {
   return existsSync(join(dir, 'index.html')) ? dir : null
 }
 
-/** Price per million tokens, for the daily budget (no built-in prices: set PRINCIPIA_PRICES to enable budgets). */
+/**
+ * Price per million tokens, for the daily budget. Cache reads and writes default to 0.1x and 1.25x the input price
+ * when not given.
+ */
 export interface Price {
   inputPerMTok: number
   outputPerMTok: number
+  cacheReadPerMTok?: number
+  cacheWritePerMTok?: number
+}
+
+/**
+ * Anthropic list prices (first-party API, USD per million tokens) by model id prefix; the longest matching prefix
+ * wins. PRINCIPIA_PRICES (JSON, same shape) adds to or replaces these. Codex agents report no token usage, so they
+ * are not priced (their budget is not enforced).
+ */
+export const DEFAULT_PRICES: Record<string, Price> = {
+  'claude-fable-5-2': { inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.2 },
+  'claude-fable-5-1': { inputPerMTok: 10, outputPerMTok: 50 },
+  'claude-fable-5': { inputPerMTok: 10, outputPerMTok: 50 },
+  'claude-mythos-5-2': { inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.2 },
+  'claude-mythos-5-1': { inputPerMTok: 10, outputPerMTok: 50 },
+  'claude-mythos-5': { inputPerMTok: 10, outputPerMTok: 50 },
+  'claude-opus-5-5': { inputPerMTok: 4, outputPerMTok: 20, cacheReadPerMTok: 0.2 },
+  'claude-opus-5': { inputPerMTok: 5, outputPerMTok: 25 },
+  'claude-opus-4-8': { inputPerMTok: 5, outputPerMTok: 25 },
+  'claude-opus-4-7': { inputPerMTok: 5, outputPerMTok: 25 },
+  'claude-opus-4-6': { inputPerMTok: 5, outputPerMTok: 25 },
+  'claude-sonnet-5-5': { inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1 },
+  'claude-sonnet-5': { inputPerMTok: 2, outputPerMTok: 10 },
+  'claude-sonnet-4-6': { inputPerMTok: 3, outputPerMTok: 15 },
+  'claude-haiku-5-5': { inputPerMTok: 0.1, outputPerMTok: 0.5 },
+  'claude-haiku-4-5': { inputPerMTok: 1, outputPerMTok: 5 },
 }
 
 export interface Config {
@@ -56,6 +85,8 @@ export interface Config {
   defaultDailyBudgetUsd: number | null
   /** how long a held `wait` call or an agent-command approval may stay pending */
   approvalTtlS: number
+  /** Claude Code's transcripts (<dir>/<project>/<session>.jsonl): the only files a hook's transcript_path may name */
+  claudeProjectsDir: string
 }
 
 function num(v: string | undefined, d: number): number {
@@ -67,12 +98,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
   const dataDir = overrides.dataDir ?? env.PRINCIPIA_DATA_DIR ?? join(homedir(), '.principia')
   const runDir = env.PRINCIPIA_RUN_DIR ?? '/run/principia'
   const port = num(env.PRINCIPIA_PORT, DEFAULT_PORT)
-  let prices: Record<string, Price> = {}
+  let prices: Record<string, Price> = { ...DEFAULT_PRICES }
   if (env.PRINCIPIA_PRICES) {
     try {
-      prices = JSON.parse(env.PRINCIPIA_PRICES) as Record<string, Price>
+      prices = { ...prices, ...(JSON.parse(env.PRINCIPIA_PRICES) as Record<string, Price>) }
     } catch {
-      prices = {}
+      /* keep the defaults */
     }
   }
   return {
@@ -102,6 +133,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     prices,
     defaultDailyBudgetUsd: env.PRINCIPIA_DAILY_BUDGET_USD ? num(env.PRINCIPIA_DAILY_BUDGET_USD, 0) : null,
     approvalTtlS: num(env.PRINCIPIA_APPROVAL_TTL_S, 24 * 3600),
+    claudeProjectsDir: join(env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects'),
     ...overrides,
   }
 }

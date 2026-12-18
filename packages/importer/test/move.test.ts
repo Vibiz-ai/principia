@@ -138,3 +138,18 @@ describe('disableV1Schedule', () => {
     await expect(disableV1Schedule('sc_1', async () => ({ code: 3, stdout: '', stderr: 'not signed in' }))).rejects.toThrow('not signed in')
   })
 })
+
+describe('principia-import move flags', () => {
+  it('build the overrides that clear blockers', async () => {
+    const { moveOverrides } = await import('../src/move.ts')
+    expect(moveOverrides({ prompt: 'p', cron: '0 9 * * 1', tz: 'Europe/Madrid', cli: 'codex', model: 'm' })).toEqual({
+      prompt: 'p',
+      trigger: { kind: 'cron', cron: '0 9 * * 1', tz: 'Europe/Madrid' },
+      cli: 'codex',
+      model: 'm',
+    })
+    expect(moveOverrides({ 'prompt-file': '/x' }, () => 'from file')).toEqual({ prompt: 'from file' })
+    expect(() => moveOverrides({ cron: '0 9 * * *' })).toThrow(/--tz/)
+    expect(() => moveOverrides({ cli: 'gpt' })).toThrow(/claude or codex/)
+  })
+})

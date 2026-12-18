@@ -110,6 +110,11 @@ export function signRelayRequest(signer: KeyPair, method: string, path: string, 
   return { key: signer.publicKey, at, sig: signDetached(relayAuthString(method, path, at, sha256Hex(body)), signer) }
 }
 
+/** A server's id is base64url(sha256(its Ed25519 sign key))[0..22]: a key can only ever claim its own id. */
+export function serverIdOfKey(signPublicKey: string): string {
+  return createHash('sha256').update(fromB64u(signPublicKey)).digest('base64url').slice(0, 22)
+}
+
 /** The server's tunnel `hello` signature string (protocol relay.ts helloSigningString over sha256(serverId)). */
 export function helloSigningString(serverId: string, at: string): string {
   return protocolHelloSigningString(at, sha256Hex(serverId))

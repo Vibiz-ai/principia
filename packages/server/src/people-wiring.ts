@@ -11,6 +11,7 @@
 import { newId, PrincipiaError, type Actor, type Agent, type Approval, type PeerEnvelope } from '@principia/protocol'
 import type { Caller } from './auth.ts'
 import type { Services } from './handlers.ts'
+import { git } from './git.ts'
 import { iso, json } from './util.ts'
 import { serverIdOf, type Identity } from './people/crypto.ts'
 import { type Mailbox, RelayMailbox } from './people/mailbox.ts'
@@ -123,17 +124,27 @@ export function wirePeople(o: PeopleWiringOptions): (s: Services) => PeopleApi {
         async prepareSharedWorktree(p) {
           const target = agentByName(p.toAgent)
           if (!target) throw new PrincipiaError('not_found', `no agent named ${p.toAgent}`)
+          // the worktree holds only the paths the owner shared with this contact (sparse checkout; none by default),
+          // set again before every run so a policy change applies to the next request
+          const narrow = async (path: string) => {
+            const patterns = p.sharedPaths.length ? p.sharedPaths : ['!/*']
+            await git(['sparse-checkout', 'set', '--no-cone', ...patterns], path)
+          }
           const row = core.db.get<{ worktree_id: string }>('SELECT worktree_id FROM people_worktrees WHERE contact_id = :c AND to_agent = :a', { c: p.contactId, a: p.toAgent })
           if (row) {
             try {
               const wt = s.worktrees.get(row.worktree_id)
-              if (!wt.removedAt && !s.worktrees.liveAgentIn(wt.id)) return { projectId: wt.projectId, path: wt.path }
+              if (!wt.removedAt && !s.worktrees.liveAgentIn(wt.id)) {
+                await narrow(wt.path)
+                return { projectId: wt.projectId, path: wt.path }
+              }
             } catch {
               /* gone: make a new one */
             }
           }
           const wt = await s.worktrees.create({ projectId: target.projectId, hint: `peer-${p.contactName}` })
           core.db.run('INSERT OR REPLACE INTO people_worktrees(contact_id, to_agent, worktree_id) VALUES (:c, :a, :w)', { c: p.contactId, a: p.toAgent, w: wt.id })
+          await narrow(wt.path)
           return { projectId: wt.projectId, path: wt.path }
         },
         async launchSandboxed(p) {

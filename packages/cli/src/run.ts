@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { PROTOCOL_VERSION, PrincipiaError, type AnyCommand, type CmdRequest, type CmdResponse } from '@principia/protocol'
 import { UsageError, commandsUnder, matchCommand, parseCommandArgs, parseJson, parseLeading, type Globals } from './argv.ts'
 import { agentContext, commandHelp, groupHelp, topHelp } from './context.ts'
-import { EXIT, exitCodeFor, formatResult } from './format.ts'
+import { EXIT, exitCodeFor, formatResult, terminalSafe } from './format.ts'
 import { runHook, runNotify } from './hook.ts'
 import { DEFAULT_DAEMON_BIN, DEFAULT_SERVER_BIN, runCommands, serve, serviceFiles, which, writeServiceFiles } from './service.ts'
 import { resolveEndpoint, sendCmd, writeLogin, type Endpoint, type Env } from './transport.ts'
@@ -171,7 +171,7 @@ function waitOf(args: unknown, maxWaitS: number): number {
 
 function fail(err: PrincipiaError, g: Globals, io: Io, exit?: number): number {
   if (g.json) io.stdout(JSON.stringify({ error: err.toJSON() }, null, 2) + '\n')
-  else io.stderr(`error [${err.code}]: ${err.message}\n${err.hint ? `hint: ${err.hint}\n` : ''}`)
+  else io.stderr(terminalSafe(`error [${err.code}]: ${err.message}\n${err.hint ? `hint: ${err.hint}\n` : ''}`))
   return exit ?? exitCodeFor(err.code)
 }
 
@@ -182,13 +182,14 @@ async function service(words: string[], rest: string[], g: Globals, io: Io): Pro
   if (words[0] !== 'install' || g.help) {
     io.stdout(
       'principia service install [--daemon-bin <path>] [--server-bin <path>] [--dry-run] [--start]\n\n' +
-        'Writes a systemd user unit (Linux) or a LaunchAgent (macOS) for the session daemon and for principiad.\n' +
+        'Writes the systemd user units (Linux) for the session daemon and for principiad.\n' +
         '--dry-run prints the files instead of writing them; --start also enables and starts them.\n',
     )
     return g.help ? EXIT.ok : EXIT.usage
   }
   const platform = io.platform ?? process.platform
-  if (platform !== 'linux' && platform !== 'darwin') throw new UsageError(`service install supports Linux and macOS, not ${platform}`)
+  // the server runs on one Linux box (memory caps and scopes need systemd); a Mac is a client
+  if (platform !== 'linux') throw new UsageError(`service install is for the Linux server, not ${platform}; on a Mac use the web client or the CLI against the server`)
   const daemonName = (opts['daemon-bin'] as string | undefined) ?? DEFAULT_DAEMON_BIN
   const serverName = (opts['server-bin'] as string | undefined) ?? io.env.PRINCIPIA_SERVER_BIN ?? DEFAULT_SERVER_BIN
   const daemonBin = which(daemonName, io.env)
@@ -198,7 +199,6 @@ async function service(words: string[], rest: string[], g: Globals, io: Io): Pro
     throw new PrincipiaError('not_found', `cannot find ${missing}`, { hint: 'install them, or pass --daemon-bin / --server-bin with their paths' })
   }
   const out = serviceFiles({
-    platform,
     home: (opts.home as string | undefined) ?? io.env.HOME ?? homedir(),
     daemonBin,
     serverBin,
@@ -214,7 +214,7 @@ async function service(words: string[], rest: string[], g: Globals, io: Io): Pro
   else {
     io.stdout(`wrote:\n${written.map((w) => `  ${w}`).join('\n')}\n`)
     if (!opts.start) io.stdout(`start them with:\n${out.next.map((c) => `  ${c.join(' ')}`).join('\n')}\n`)
-    if (platform === 'linux') io.stdout('to keep them running after logout: loginctl enable-linger $USER\n')
+    io.stdout('to keep them running after logout: loginctl enable-linger $USER\n')
   }
   return opts.start ? runCommands(out.next, io.env) : EXIT.ok
 }

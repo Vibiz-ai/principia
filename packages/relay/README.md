@@ -27,7 +27,11 @@ thelastapi hosting runs server code as request functions: **WebSocket servers do
 ## Auth
 
 Every HTTP request carries `X-Principia-Key/At/Sig`: Ed25519 over
-`relayAuthString(method, <URL pathname without query>, at, sha256hex(raw body))`, `at` within 60 s. A serverId is bound
-to the first key that uses it (push register/send, tunnel hello). The tunnel `hello` signs
-`relayAuthString('WS', '/v1/tunnel/server', at, sha256hex(serverId))`. Phones are not authenticated by the relay: the
-hs1/hs2 handshake proves the device to principiad, which closes any conn that fails it.
+`relayAuthString(method, relayAuthTarget(url), at, sha256hex(raw body))` — the target is the pathname **plus** its
+`?query` (a paged mailbox GET signs its `?cursor=`) — with `at` within 60 s. A serverId must be
+`base64url(sha256(key))[0..22]` of the key that presents it (push register/send, tunnel hello), so nobody can claim
+another server's id; it is also bound to that key in the store. The tunnel `hello` signs `helloSigningString(at,
+sha256hex(serverId))` (protocol relay.ts). Phones are not authenticated by the relay: the hs1/hs2 handshake proves the
+device to principiad, which closes any conn that fails it or sends no frame that decrypts within 30 s. The relay
+closes a phone conn the server has not answered within 15 s and allows at most 8 phone conns per client address per
+server (64 in all).

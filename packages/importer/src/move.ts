@@ -12,6 +12,7 @@
  *
  * This module never writes hive.db and never runs the v1 CLI itself.
  */
+import { readFileSync } from 'node:fs'
 import type { AgentCli, Routine, RoutineTrigger } from '@principia/protocol'
 import { buildImport, type PlanOptions, type RoutineInputDraft } from './plan.ts'
 import { readV1ScheduleState } from './v1.ts'
@@ -22,6 +23,26 @@ export interface MoveOverrides {
   trigger?: RoutineTrigger
   cli?: AgentCli
   model?: string
+}
+
+/**
+ * Overrides from `principia-import move` flags: --prompt TEXT or --prompt-file PATH, --cron EXPR with --tz ZONE,
+ * --cli, --model. Throws on an incomplete trigger or an unknown CLI.
+ */
+export function moveOverrides(opts: Record<string, string | undefined>, readFile: (p: string) => string = (p) => readFileSync(p, 'utf8')): MoveOverrides {
+  const o: MoveOverrides = {}
+  if (opts['prompt-file']) o.prompt = readFile(opts['prompt-file'])
+  else if (opts.prompt) o.prompt = opts.prompt
+  if (opts.cron || opts.tz) {
+    if (!opts.cron || !opts.tz) throw new Error('--cron and --tz go together')
+    o.trigger = { kind: 'cron', cron: opts.cron, tz: opts.tz }
+  }
+  if (opts.cli) {
+    if (opts.cli !== 'claude' && opts.cli !== 'codex') throw new Error('--cli is claude or codex')
+    o.cli = opts.cli
+  }
+  if (opts.model) o.model = opts.model
+  return o
 }
 
 export interface MoveRequest {

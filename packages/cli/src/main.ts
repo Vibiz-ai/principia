@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /**
- * The `principia` binary. Kept tiny so the hook shims arm their deadline before anything heavy loads: a hook (other
- * than PermissionRequest) can never hold the agent longer than 2s, whatever happens below.
+ * The `principia` binary. Kept tiny so the hook shims arm their deadline before anything heavy loads: a hook can
+ * never hold the agent longer than 2s (20s for the events that retry while principiad restarts: Stop, Notification,
+ * SessionEnd, Codex notify; hook.ts DURABLE_*), whatever happens below. PermissionRequest arms its own below.
  */
 const argv = process.argv.slice(2)
 const isShim = argv[0] === 'hook' || argv[0] === 'notify'
 if (isShim && !(argv[0] === 'hook' && argv[1] === 'PermissionRequest')) {
-  setTimeout(() => process.exit(0), 2000).unref()
+  const durable = argv[0] === 'notify' || ['Stop', 'Notification', 'SessionEnd'].includes(argv[1] ?? '')
+  setTimeout(() => process.exit(0), durable ? 20_000 : 2000).unref()
 }
 
 const exit = (code: number): void => {

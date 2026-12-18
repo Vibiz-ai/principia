@@ -7,7 +7,7 @@ import { PushRegister, PushRegisterResult, PushSendResult, RELAY_AUTH_HEADERS, R
 import type { z } from 'zod'
 import { relayAuth, type KeyPair } from './people/crypto.ts'
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>
 
 export class RelayClient {
   private readonly base: string
@@ -28,6 +28,7 @@ export class RelayClient {
       method: 'POST',
       headers: { [RELAY_AUTH_HEADERS.key]: auth.key, [RELAY_AUTH_HEADERS.at]: auth.at, [RELAY_AUTH_HEADERS.sig]: auth.sig, 'content-type': 'application/json' },
       body: text,
+      signal: AbortSignal.timeout(20_000),
     })
     const out = await res.text()
     if (!res.ok) throw new PrincipiaError('unavailable', `relay ${path} failed: HTTP ${res.status}`)

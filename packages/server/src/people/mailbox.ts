@@ -27,7 +27,10 @@ export class MailboxError extends Error {
   }
 }
 
-type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{
+/** a relay call gives up after this long (a hung relay must not hold anything up) */
+const RELAY_TIMEOUT_MS = 20_000
+
+type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
   ok: boolean
   status: number
   text(): Promise<string>
@@ -51,7 +54,7 @@ export class RelayMailbox implements Mailbox {
       [RELAY_AUTH_HEADERS.sig]: auth.sig,
     }
     if (body !== undefined) headers['content-type'] = 'application/json'
-    const res = await this.fetchImpl(new URL(path, base).toString(), { method, headers, ...(body !== undefined ? { body: text } : {}) })
+    const res = await this.fetchImpl(new URL(path, base).toString(), { method, headers, signal: AbortSignal.timeout(RELAY_TIMEOUT_MS), ...(body !== undefined ? { body: text } : {}) })
     const out = await res.text()
     if (!res.ok) throw new MailboxError(res.status, `relay ${method} ${path.split('?')[0]} failed: HTTP ${res.status}`)
     return out ? JSON.parse(out) : null

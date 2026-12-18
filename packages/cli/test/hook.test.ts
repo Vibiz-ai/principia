@@ -127,3 +127,45 @@ describe('the real binary', () => {
     expect(r.ms).toBeLessThan(2000)
   })
 })
+
+describe('durable events', () => {
+  it('a Stop sent while principiad restarts is retried until it answers; a PostToolUse is not', async () => {
+    const { createServer } = await import('node:http')
+    const { createServer: netServer } = await import('node:net')
+    // a free port with nothing listening yet (principiad down)
+    const port = await new Promise<number>((r) => {
+      const s = netServer().listen(0, '127.0.0.1', () => {
+        const p = (s.address() as { port: number }).port
+        s.close(() => r(p))
+      })
+    })
+    const got: unknown[] = []
+    const e = { PRINCIPIA_URL: `http://127.0.0.1:${port}`, PRINCIPIA_TOKEN: 't', PRINCIPIA_AGENT_ID: agentId }
+    // principiad comes back 1.2 s later
+    let srv: ReturnType<typeof createServer> | null = null
+    const up = setTimeout(() => {
+      srv = createServer((req, res) => {
+        let b = ''
+        req.on('data', (c) => (b += c))
+        req.on('end', () => {
+          got.push(JSON.parse(b))
+          res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
+        })
+      }).listen(port, '127.0.0.1')
+    }, 1200)
+    try {
+      const lost = hookIo(JSON.stringify({ session_id: 's', hook_event_name: 'PostToolUse' }), e)
+      expect(await runHook('PostToolUse', lost.io)).toBe(0)
+      expect(got).toHaveLength(0)
+      const stop = hookIo(JSON.stringify({ session_id: 's', hook_event_name: 'Stop' }), e)
+      const t0 = Date.now()
+      expect(await runHook('Stop', stop.io)).toBe(0)
+      expect(got).toHaveLength(1)
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(1000)
+      expect(stop.out.stdout).toBe('')
+    } finally {
+      clearTimeout(up)
+      await new Promise<void>((r) => (srv ? srv.close(() => r()) : r()))
+    }
+  })
+})

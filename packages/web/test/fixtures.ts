@@ -142,7 +142,7 @@ export const contact: Contact = {
   id: ids.contact,
   name: 'Ana',
   identity: { serverId: 'srv_ana', name: 'ana-box', signPublicKey: KEY, boxPublicKey: KEY, relayUrl: null },
-  policy: { agents: ['researcher'], requireApproval: true, maxRequestsPerHour: 10, allowShares: true },
+  policy: { agents: ['researcher'], requireApproval: true, maxRequestsPerHour: 10, allowShares: true, sharedPaths: [] },
   addedAt: T,
   lastMessageAt: null,
   revokedAt: null,

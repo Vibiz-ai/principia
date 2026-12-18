@@ -4,10 +4,13 @@
 #
 # Both units share the run dir %t/principia (= /run/user/<uid>/principia): principiad's socket principiad-v2.sock and
 # the daemon's daemon-v2.sock. Secrets and settings: ~/.config/principia/principiad.env (0600).
+#
+# The daemon is the template principia-daemon@.service (enabled per instance, e.g. principia-daemon@main). Its
+# instances say Before=principiad.service, so principiad starts after them and, at shutdown, stops before them: it
+# never sees the agents' shutdown exits as failures. (A template cannot be named in Wants=/After= here.)
 [Unit]
 Description=Principia server (principiad)
-Wants=principia-daemon.service
-After=principia-daemon.service network-online.target
+After=network-online.target
 
 [Service]
 Type=simple
@@ -21,6 +24,8 @@ RuntimeDirectoryPreserve=yes
 KillMode=process
 Restart=always
 RestartSec=2
+# long-polls (permission hooks, agent.wait) are cut on stop; never wait systemd's default 90 s
+TimeoutStopSec=15
 UMask=0077
 NoNewPrivileges=true
 

@@ -49,7 +49,7 @@ export async function harness(o: Omit<Partial<PrincipiadOptions>, 'config' | 'da
   const logs: string[] = []
   const disk = { pct: 10 }
   const { config: overrides, daemon: _d, clock: _c, dir: _dir, ...rest } = o
-  const config = loadConfig({}, { dataDir: dir, port: 0, socketPath: join(dir, 'p.sock'), runDir: dir, webDir: null, jitterMaxS: 0, hookBin: 'principia', ...overrides })
+  const config = loadConfig({}, { dataDir: dir, port: 0, socketPath: join(dir, 'p.sock'), runDir: dir, webDir: null, jitterMaxS: 0, hookBin: 'principia', claudeProjectsDir: join(dir, 'claude-projects'), ...overrides })
   const make = () =>
     createPrincipiad({
       config,
@@ -146,3 +146,11 @@ export async function hook(h: Harness, agentId: string, payload: Record<string, 
 export const agentCaller = (h: Harness, agentId: string): Caller => ({ kind: 'agent', agent: h.srv.services.agents.get(agentId) })
 
 export const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
+
+/** where Claude Code would keep this agent's session transcript (the only path a hook may report) */
+export function transcriptFile(h: Harness, agentId: string): string {
+  const a = h.srv.services.agents.get(agentId)
+  const dir = join(h.config.claudeProjectsDir, '-work-proj')
+  mkdirSync(dir, { recursive: true })
+  return join(dir, `${a.sessionId}.jsonl`)
+}

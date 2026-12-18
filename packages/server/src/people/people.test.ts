@@ -29,7 +29,7 @@ describe('invites', () => {
     expect(Contact.safeParse(aOnB).success).toBe(true)
     expect(aOnB.identity.signPublicKey).toBe(a.identity.sign.publicKey)
     expect(bOnA.identity.signPublicKey).toBe(b.identity.sign.publicKey)
-    expect(bOnA.policy).toEqual({ agents: [], requireApproval: true, maxRequestsPerHour: 10, allowShares: true })
+    expect(bOnA.policy).toEqual({ agents: [], requireApproval: true, maxRequestsPerHour: 10, allowShares: true, sharedPaths: [] })
     expect(a.rec.inbox.at(-1)!.body).toContain('Fingerprint:')
     // the stored copy of the invite_accept never keeps the secret
     const out = (await b.people.peerList({ limit: 10 })).items[0]!

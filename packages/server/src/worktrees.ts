@@ -95,7 +95,7 @@ export class Worktrees {
 
   liveAgentIn(worktreeId: string): boolean {
     return (
-      this.core.db.get(`SELECT 1 FROM agents WHERE worktree_id = :id AND state NOT IN ('done','failed','interrupted') LIMIT 1`, { id: worktreeId }) !== undefined
+      this.core.db.get(`SELECT 1 FROM agents WHERE worktree_id = :id AND (state NOT IN ('done','failed','interrupted') OR resume_pending = 1) LIMIT 1`, { id: worktreeId }) !== undefined
     )
   }
 

@@ -14,11 +14,18 @@ const RESET_EPOCH = /limit reached\|(\d{10})/i
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g
 export const stripAnsi = (s: string): string => s.replace(ANSI, '')
 
-export function detectAccountProblem(text: string): AccountProblem | null {
+/**
+ * Only the CLIs' own wordings, for text that can also hold an agent's prose (terminal output, codex replies): a
+ * reply like "users who are not logged in are redirected" or "retry on rate_limit_error" must not pause the queue.
+ */
+const LOGIN_STRICT = /(invalid api key\s*·\s*please run \/login|please run \/login|oauth token (?:has )?expired)/i
+const USAGE_STRICT = /(claude ai usage limit reached|you(?:'|’)ve (?:hit|reached) your (?:usage )?limit|(?:5-hour|weekly|session|daily) limit reached\s*[·|∙-]\s*resets)/i
+
+export function detectAccountProblem(text: string, o: { strict?: boolean } = {}): AccountProblem | null {
   if (!text) return null
   const t = stripAnsi(text)
-  if (LOGIN.test(t)) return { kind: 'login_expired', resetAt: null }
-  if (USAGE.test(t)) {
+  if ((o.strict ? LOGIN_STRICT : LOGIN).test(t)) return { kind: 'login_expired', resetAt: null }
+  if ((o.strict ? USAGE_STRICT : USAGE).test(t)) {
     const m = RESET_EPOCH.exec(t)
     return { kind: 'usage_limit', resetAt: m ? Number(m[1]) * 1000 : null }
   }

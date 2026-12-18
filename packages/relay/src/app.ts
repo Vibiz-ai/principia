@@ -26,7 +26,7 @@ import {
   type ErrorCode,
 } from '@principia/protocol'
 import { z } from 'zod'
-import { sha256Hex, verifyDetached, verifyEnvelope } from './crypto.ts'
+import { serverIdOfKey, sha256Hex, verifyDetached, verifyEnvelope } from './crypto.ts'
 import type { PushSender } from './push.ts'
 import type { RelayStore } from './store.ts'
 
@@ -101,6 +101,8 @@ export function createRelayApp(opts: RelayAppOptions): Hono<Env> {
 
   /** The caller must hold the key bound to this serverId (bound on first use). */
   const requireServer = async (serverId: string, key: string) => {
+    // a serverId is the hash of its key (no squatting another server's id)
+    if (serverIdOfKey(key) !== serverId) fail('forbidden', 'this serverId does not belong to this key')
     const bound = await store.bindServer(serverId, key, now())
     if (bound !== key) fail('forbidden', 'this serverId is bound to another key')
   }

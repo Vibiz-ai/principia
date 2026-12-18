@@ -12,7 +12,7 @@
 import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { disableV1Schedule, moveRoutine, type CommandRunner } from './move.ts'
+import { disableV1Schedule, moveOverrides, moveRoutine, type CommandRunner } from './move.ts'
 import { buildImport, type PathMap } from './plan.ts'
 import { remotePorts } from './remote.ts'
 import { formatSummary } from './summary.ts'
@@ -41,7 +41,9 @@ for (let i = 0; i < rest.length; i++) {
 const usage = (): never => {
   process.stderr.write(
     'usage: principia-import <hive.db> [--json] [--path-map FROM=TO]\n' +
-      '       principia-import move <hive.db> --schedule <v1 id> --project <project id> --url <principiad URL> --token <device token> [--v1-bin PATH]\n',
+      '       principia-import move <hive.db> --schedule <v1 id> --project <project id> --url <principiad URL> --token <device token> [--v1-bin PATH]\n' +
+      '              [--prompt TEXT | --prompt-file PATH] [--cron EXPR --tz ZONE] [--cli claude|codex] [--model NAME]\n' +
+      '              (overrides: the reviewed values for fields the plan could not build; each clears that blocker)\n',
   )
   process.exit(2)
 }
@@ -63,7 +65,7 @@ if (!isMove) {
   const bin = opts['v1-bin'] ?? join(homedir(), 'Library', 'Application Support', 'Hive', 'run', 'bin', 'principia')
   try {
     const res = await moveRoutine(
-      { hiveDbPath: db!, v1ScheduleId: opts.schedule!, projectId: opts.project!, planOptions: { pathMap } },
+      { hiveDbPath: db!, v1ScheduleId: opts.schedule!, projectId: opts.project!, planOptions: { pathMap }, overrides: moveOverrides(opts) },
       { ...remotePorts({ url: url!, token: token! }), disableInV1: (id) => disableV1Schedule(id, run, { bin }) },
     )
     process.stdout.write(json ? `${JSON.stringify(res, null, 2)}\n` : `moved: ${res.routine.name} -> ${res.routine.id} (enabled in v2, disabled in v1)\n`)

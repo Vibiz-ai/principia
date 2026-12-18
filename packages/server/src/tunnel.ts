@@ -70,7 +70,12 @@ interface PhoneConn {
   deviceId: string
   keys: { recv: FrameCipher; send: FrameCipher } | null
   stream: ReturnType<Stream['attachVirtual']> | null
+  /** a frame that decrypted arrived: the phone holds the device's key (not just its id) */
+  proven: boolean
 }
+
+/** after hs2, a phone that sends no frame that decrypts within this long is dropped (it frees the relay slot) */
+const PROVE_WITHIN_MS = 30_000
 
 export interface TunnelDeps {
   core: Core
@@ -83,6 +88,11 @@ export interface TunnelDeps {
   WebSocketImpl?: typeof WebSocket
 }
 
+/** principiad pings the relay this often; the relay answers pong */
+export const TUNNEL_PING_MS = 25_000
+/** nothing from the relay for this long: the link is dead (half-open) */
+export const TUNNEL_DEAD_MS = 70_000
+
 export class RelayTunnel {
   private readonly d: TunnelDeps
   private ws: WebSocket | null = null
@@ -91,6 +101,8 @@ export class RelayTunnel {
   private backoff = 500
   private ping: NodeJS.Timeout | null = null
   private welcomed = false
+  /** when the relay last sent anything (a half-open link sends nothing: it is cut and redialed) */
+  private lastHeard = 0
 
   constructor(d: TunnelDeps) {
     this.d = d
@@ -112,10 +124,19 @@ export class RelayTunnel {
       const at = new Date(this.d.core.clock.now()).toISOString()
       const sig = signDetached(helloSigningString(at, createHash('sha256').update(serverId).digest('hex')), this.d.keys.sign)
       this.raw({ t: 'hello', v: 1, serverId, key: this.d.keys.sign.publicKey, at, sig })
-      this.ping = setInterval(() => this.raw({ t: 'ping' }), 25_000)
+      this.lastHeard = Date.now()
+      this.ping = setInterval(() => {
+        if (Date.now() - this.lastHeard > TUNNEL_DEAD_MS) {
+          this.d.core.log.warn('relay tunnel silent; reconnecting', { relay: this.d.relayUrl })
+          ws.terminate()
+          return
+        }
+        this.raw({ t: 'ping' })
+      }, TUNNEL_PING_MS)
       this.ping.unref()
     })
     ws.on('message', (data) => {
+      this.lastHeard = Date.now()
       try {
         this.onRelay(String(data))
       } catch (e) {
@@ -151,8 +172,9 @@ export class RelayTunnel {
   }
 
   private drop(conn: string, reason: string): void {
-    this.phones.get(conn)?.stream?.close()
+    const p = this.phones.get(conn)
     this.phones.delete(conn)
+    p?.stream?.close()
     this.raw({ t: 'close', conn, reason })
   }
 
@@ -169,7 +191,7 @@ export class RelayTunnel {
       case 'pong':
         return
       case 'open':
-        this.phones.set(m.conn, { deviceId: m.deviceId, keys: null, stream: null })
+        this.phones.set(m.conn, { deviceId: m.deviceId, keys: null, stream: null, proven: false })
         return
       case 'close':
         this.phones.get(m.conn)?.stream?.close()
@@ -193,13 +215,31 @@ export class RelayTunnel {
     } catch {
       return this.drop(conn, 'bad frame')
     }
+    p.proven = true
     if (inner.t === 'cmd') void this.onCmd(conn, p, inner.id, inner.req)
     else if (inner.t === 'stream.c') {
       if (!p.stream) {
+        if (!this.deviceLive(p.deviceId)) return this.drop(conn, 'revoked')
         const caller: Caller = { kind: 'owner', deviceId: p.deviceId }
-        p.stream = this.d.stream.attachVirtual(caller, (text) => this.sendInner(conn, { t: 'stream.s', msg: JSON.parse(text) }))
+        p.stream = this.d.stream.attachVirtual(
+          caller,
+          (text) => this.sendInner(conn, { t: 'stream.s', msg: JSON.parse(text) }),
+          // re-checked by Stream.revalidate: a revoked phone's event and terminal stream stops too, not only its commands
+          () => this.deviceLive(p.deviceId),
+          () => {
+            if (this.phones.get(conn) === p) this.drop(conn, 'revoked')
+          },
+        )
       }
       p.stream.receive(JSON.stringify(inner.msg))
+    }
+  }
+
+  private deviceLive(deviceId: string): boolean {
+    try {
+      return !this.d.devices.get(deviceId).revokedAt
+    } catch {
+      return false
     }
   }
 
@@ -230,6 +270,9 @@ export class RelayTunnel {
     })
     this.raw({ t: 'frame', conn, data: Buffer.from(JSON.stringify({ t: 'hs2', v: 1, e: k.ephS.toString('base64url') })).toString('base64url') })
     p.keys = { recv: k.recv, send: k.send }
+    setTimeout(() => {
+      if (this.phones.get(conn) === p && !p.proven) this.drop(conn, 'no frame after the handshake')
+    }, PROVE_WITHIN_MS).unref()
     this.d.core.log.info('tunnel: device connected', { deviceId: hs.deviceId })
   }
 

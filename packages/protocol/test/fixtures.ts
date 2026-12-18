@@ -158,7 +158,7 @@ export const contact = {
   id: ids.contact,
   name: 'Ana',
   identity,
-  policy: { agents: ['reviewer'], requireApproval: true, maxRequestsPerHour: 10, allowShares: true },
+  policy: { agents: ['reviewer'], requireApproval: true, maxRequestsPerHour: 10, allowShares: true, sharedPaths: [] },
   addedAt: T,
   lastMessageAt: null,
   revokedAt: null,

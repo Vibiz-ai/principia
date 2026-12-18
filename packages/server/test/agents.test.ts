@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { agentCaller, FakeClock, flush, type Harness, harness, hook, project } from './helpers.ts'
+import { agentCaller, FakeClock, flush, type Harness, harness, hook, project, transcriptFile } from './helpers.ts'
 
 let h: Harness
 afterEach(async () => h?.close())
@@ -138,7 +138,7 @@ describe('state from hooks', () => {
   it('reads the Claude transcript file into the transcript', async () => {
     h = await harness()
     const { a } = await launch(h)
-    const t = join(h.dir, 'transcript.jsonl')
+    const t = transcriptFile(h, a.id)
     writeFileSync(
       t,
       [
@@ -295,7 +295,7 @@ describe('limits and account problems', () => {
   it('a usage limit in the transcript pauses the queue, tells the owner once, and resumes after the reset', async () => {
     h = await harness({ clock: new FakeClock('2026-12-18T08:00:00.000Z') })
     const { a } = await launch(h)
-    const t = join(h.dir, 't.jsonl')
+    const t = transcriptFile(h, a.id)
     const reset = Math.floor(Date.parse('2026-12-18T11:00:00.000Z') / 1000)
     writeFileSync(t, JSON.stringify({ type: 'assistant', isApiErrorMessage: true, message: { content: [{ type: 'text', text: `Claude AI usage limit reached|${reset}` }] } }) + '\n')
     await hook(h, a.id, { hook_event_name: 'Stop', transcript_path: t })
@@ -326,7 +326,7 @@ describe('limits and account problems', () => {
   it('a daily budget stops the agent once its cost passes it', async () => {
     h = await harness({ config: { prices: { 'claude-x': { inputPerMTok: 1_000_000, outputPerMTok: 0 } } } })
     const { a } = await launch(h, { limits: { dailyBudgetUsd: 5 } })
-    const t = join(h.dir, 'b.jsonl')
+    const t = transcriptFile(h, a.id)
     writeFileSync(t, JSON.stringify({ type: 'assistant', message: { model: 'claude-x-1', content: [{ type: 'text', text: 'working on it, this is a long enough message to not be an error line' }], usage: { input_tokens: 6, output_tokens: 1 } } }) + '\n')
     await hook(h, a.id, { hook_event_name: 'PostToolUse', tool_name: 'x', tool_input: {}, transcript_path: t })
     await flush()

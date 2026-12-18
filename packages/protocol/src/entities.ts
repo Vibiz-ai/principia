@@ -86,7 +86,7 @@ export const AgentCli = z.enum(['claude', 'codex'])
 export type AgentCli = z.infer<typeof AgentCli>
 
 export const AgentLimits = z.object({
-  /** the agent is stopped (failed, reason wall_time) after this many minutes of existence */
+  /** the agent is stopped (failed, reason wall_time) after this many minutes of work (busy or compacting; idle time does not count) */
   wallTimeMin: z.number().int().min(1).max(7 * 24 * 60).default(240),
   /** busy with no hook event for this long counts as stuck: an inbox item, then a stop at twice the time */
   stuckAfterMin: z.number().int().min(1).max(24 * 60).default(20),
@@ -409,6 +409,11 @@ export const ContactPolicy = z.object({
   maxRequestsPerHour: z.number().int().min(0).max(1000).default(10),
   /** may this contact Watch / Work on chats you share */
   allowShares: z.boolean().default(true),
+  /**
+   * repo paths (gitignore-style patterns, e.g. "/docs/") the contact's sandboxed requests may see in their shared
+   * worktree; empty = none: the worktree holds no file of the repo until the owner lists some
+   */
+  sharedPaths: z.array(z.string().min(1).max(200)).max(100).default([]),
 })
 export type ContactPolicy = z.infer<typeof ContactPolicy>
 

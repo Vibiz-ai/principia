@@ -17,7 +17,7 @@ import {
   TUNNEL_MAX_FRAME_BYTES,
   type RelayToServerMsg,
 } from '@principia/protocol'
-import { helloSigningString, verifyDetached } from './crypto.ts'
+import { helloSigningString, serverIdOfKey, verifyDetached } from './crypto.ts'
 import type { RelayStore } from './store.ts'
 
 export interface TunnelHubOptions {
@@ -25,6 +25,12 @@ export interface TunnelHubOptions {
   now?: () => number
   helloTimeoutMs?: number
   maxPhonesPerServer?: number
+  /** phone connections to one server from one address at most (a stranger cannot fill the server's slots) */
+  maxPhonesPerIp?: number
+  /** a phone connection the server has not answered (hs2) within this long is closed */
+  phoneHandshakeMs?: number
+  /** the client address of an upgrade request (behind a proxy: from its forwarding header) */
+  clientIp?: (req: IncomingMessage) => string
   heartbeatMs?: number
   log?: (msg: string) => void
 }
@@ -46,6 +52,10 @@ interface ServerSession {
   serverId: string
   ws: WebSocket
   phones: Map<string, WebSocket>
+  /** conn -> client address */
+  ips: Map<string, string>
+  /** conns the server has sent a frame to (the handshake answered) */
+  answered: Set<string>
 }
 
 const AUTH_SKEW_MS = 60_000
@@ -99,7 +109,8 @@ export class TunnelHub {
     if (url.pathname === RELAY_PATHS.phone) {
       const serverId = url.searchParams.get('serverId') ?? ''
       const deviceId = url.searchParams.get('deviceId') ?? ''
-      this.wss.handleUpgrade(req, socket, head, (ws) => this.onPhone(ws, serverId, deviceId))
+      const ip = this.opts.clientIp ? this.opts.clientIp(req) : (req.socket.remoteAddress ?? '')
+      this.wss.handleUpgrade(req, socket, head, (ws) => this.onPhone(ws, serverId, deviceId, ip))
       return true
     }
     return false
@@ -140,7 +151,7 @@ export class TunnelHub {
         if (ws.readyState !== WebSocket.OPEN) return
         const old = this.servers.get(msg.serverId)
         if (old) this.dropServer(old, CLOSE.replaced, 'replaced')
-        session = { serverId: msg.serverId, ws, phones: new Map() }
+        session = { serverId: msg.serverId, ws, phones: new Map(), ips: new Map(), answered: new Set() }
         this.servers.set(msg.serverId, session)
         send(ws, { t: 'welcome', v: RELAY_PROTOCOL } satisfies RelayToServerMsg)
         this.log(`server up ${msg.serverId}`)
@@ -151,13 +162,18 @@ export class TunnelHub {
           return ws.close(CLOSE.policy, 'hello twice')
         case 'frame': {
           const phone = session.phones.get(msg.conn)
-          if (phone) send(phone, { t: 'frame', data: msg.data } satisfies RelayPhoneMsg)
+          if (phone) {
+            session.answered.add(msg.conn)
+            send(phone, { t: 'frame', data: msg.data } satisfies RelayPhoneMsg)
+          }
           return
         }
         case 'close': {
           const phone = session.phones.get(msg.conn)
           if (phone) {
             session.phones.delete(msg.conn)
+            session.ips.delete(msg.conn)
+            session.answered.delete(msg.conn)
             phone.close(CLOSE.closedByServer, (msg.reason ?? 'closed').slice(0, 100))
           }
           return
@@ -181,6 +197,8 @@ export class TunnelHub {
   private async verifyHello(msg: Extract<RelayServerMsg, { t: 'hello' }>): Promise<boolean> {
     const at = Date.parse(msg.at)
     if (!Number.isFinite(at) || Math.abs(this.now() - at) > AUTH_SKEW_MS) return false
+    // the serverId is the hash of the key: nobody can bind (squat) another server's id
+    if (serverIdOfKey(msg.key) !== msg.serverId) return false
     if (!verifyDetached(helloSigningString(msg.serverId, msg.at), msg.sig, msg.key)) return false
     try {
       return (await this.opts.store.bindServer(msg.serverId, msg.key, this.now())) === msg.key
@@ -202,7 +220,7 @@ export class TunnelHub {
 
   // ---- phone side ----
 
-  private onPhone(ws: WebSocket, serverId: string, deviceId: string): void {
+  private onPhone(ws: WebSocket, serverId: string, deviceId: string, ip: string): void {
     this.track(ws)
     if (!serverId || !DeviceId.safeParse(deviceId).success) return ws.close(CLOSE.policy, 'serverId and deviceId required')
     const session = this.servers.get(serverId)
@@ -211,9 +229,18 @@ export class TunnelHub {
       return ws.close(CLOSE.offline, 'server offline')
     }
     if (session.phones.size >= (this.opts.maxPhonesPerServer ?? 64)) return ws.close(CLOSE.tryLater, 'too many connections')
+    let fromIp = 0
+    for (const x of session.ips.values()) if (x === ip) fromIp++
+    if (fromIp >= (this.opts.maxPhonesPerIp ?? 8)) return ws.close(CLOSE.tryLater, 'too many connections from this address')
     const conn = randomBytes(9).toString('base64url')
     session.phones.set(conn, ws)
+    session.ips.set(conn, ip)
     send(session.ws, { t: 'open', conn, deviceId } satisfies RelayToServerMsg)
+    // the server answers a real phone's handshake at once; an idle or unknown one does not keep a slot
+    const hsTimer = setTimeout(() => {
+      if (session.phones.get(conn) === ws && !session.answered.has(conn)) ws.close(CLOSE.policy, 'handshake timeout')
+    }, this.opts.phoneHandshakeMs ?? 15_000)
+    hsTimer.unref()
 
     ws.on('message', (data) => {
       const parsed = RelayPhoneMsg.safeParse(parseJson(data))
@@ -223,6 +250,9 @@ export class TunnelHub {
       else if (msg.t === 'ping') send(ws, { t: 'pong' } satisfies RelayPhoneMsg)
     })
     ws.on('close', () => {
+      clearTimeout(hsTimer)
+      session.ips.delete(conn)
+      session.answered.delete(conn)
       if (session.phones.get(conn) === ws) {
         session.phones.delete(conn)
         send(session.ws, { t: 'close', conn } satisfies RelayToServerMsg)

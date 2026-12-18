@@ -14,7 +14,7 @@ import { detectMemoryCap } from './memcap.ts'
 import { loadNodePty } from './pty.ts'
 import { reapOrphans } from './sessions.ts'
 import { DaemonServer, type DaemonLog } from './server.ts'
-import { defaultRunDir } from './client.ts'
+import { DaemonClient, daemonSocketPath, defaultRunDir } from './client.ts'
 
 function arg(name: string): string | null {
   const i = process.argv.indexOf(name)
@@ -26,8 +26,30 @@ const log: DaemonLog = {
   warn: (m, meta) => process.stderr.write(`${new Date().toISOString()} warn ${m}${meta ? ` ${JSON.stringify(meta)}` : ''}\n`),
 }
 
+/**
+ * `principia-daemon --retire-current`: the handover step before a new daemon starts (its unit's ExecStartPre). The
+ * running daemon, if any, moves its socket aside and keeps its agents until they end; principiad keeps talking to
+ * it for those and spawns new agents on the new daemon. Exits 0 when there was nothing to retire.
+ */
+async function retireCurrent(runDir: string): Promise<void> {
+  let c: DaemonClient
+  try {
+    c = await DaemonClient.connect(daemonSocketPath(runDir), { client: 'principia-daemon --retire-current', role: 'server', timeoutMs: 3000 })
+  } catch {
+    log.info('daemon: nothing to retire')
+    return
+  }
+  try {
+    const r = await c.request('retire', {})
+    log.info('daemon: retired the running daemon', { pid: c.hello.pid, procs: r.procs })
+  } finally {
+    c.close()
+  }
+}
+
 async function main(): Promise<void> {
   const runDir = arg('--run-dir') ?? defaultRunDir()
+  if (process.argv.includes('--retire-current')) return retireCurrent(runDir)
   const version = (createRequire(import.meta.url)('../package.json') as { version: string }).version
   fs.mkdirSync(runDir, { recursive: true, mode: 0o700 })
   // a terminal or a parent going away never stops the daemon

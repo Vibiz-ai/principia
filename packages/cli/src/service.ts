@@ -4,10 +4,8 @@
  * serve      runs principiad in the foreground (signals forwarded, its exit code returned).
  * service    writes one unit per process: the session daemon and principiad are separate units so that restarting
  *            or upgrading principiad never touches the daemon (and the agents' PTYs it holds).
- *              Linux:  ~/.config/systemd/user/principia-daemon.service + principiad.service
- *                      (shared runtime dir %t/principia, kept across restarts; PRINCIPIA_RUN_DIR points at it)
- *              macOS:  ~/Library/LaunchAgents/dev.principia.daemon.plist + dev.principia.server.plist
- *                      (run dir ~/.principia/run, logs ~/.principia/logs)
+ *              ~/.config/systemd/user/principia-daemon@.service (enabled as principia-daemon@main) + principiad.service
+ *              (shared runtime dir %t/principia, kept across restarts; PRINCIPIA_RUN_DIR points at it). Linux only.
  */
 import { spawn } from 'node:child_process'
 import { accessSync, constants, mkdirSync, writeFileSync } from 'node:fs'
@@ -77,12 +75,13 @@ function signalNumber(sig: NodeJS.Signals): number {
 }
 
 export interface ServiceSpec {
-  platform: 'linux' | 'darwin'
   home: string
   daemonBin: string
   serverBin: string
   /** PATH for the units: the daemon spawns claude/codex, which must be found there */
   path: string
+  /** the daemon unit's instance name (one instance per daemon build; a new one hands over from the old) */
+  daemonInstance?: string
 }
 
 export interface UnitFile {
@@ -92,118 +91,87 @@ export interface UnitFile {
 }
 
 const systemdQuote = (s: string): string => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
-const xml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-function systemdUnit(description: string, exec: string, path: string, extraUnit: string[], service: string[]): string {
-  return [
+export const SYSTEMD_UNITS = { daemonTemplate: 'principia-daemon@.service', server: 'principiad.service' } as const
+export const daemonUnit = (instance: string): string => `principia-daemon@${instance}.service`
+
+/**
+ * The two systemd user units, matching the reference files in packages/{daemon,server}/systemd:
+ *  - principia-daemon@.service: a template, one instance per daemon build. Starting a new instance first retires the
+ *    running one (ExecStartPre `--retire-current`): it keeps its agents until they end, principiad talks to both.
+ *    No RuntimeDirectory= here: systemd would remove the shared run dir (and the other instance's socket) on stop.
+ *  - principiad.service: ordered after every daemon instance (they say Before=principiad.service), so at shutdown
+ *    principiad stops first and never sees its agents' shutdown exits as failures.
+ * The server runs on Linux only (§1): memory caps and scopes need systemd.
+ */
+export function serviceFiles(spec: ServiceSpec): { files: UnitFile[]; dirs: string[]; next: string[][] } {
+  if (!isAbsolute(spec.daemonBin) || !isAbsolute(spec.serverBin)) throw new Error('service binaries must be absolute paths')
+  const dir = join(spec.home, '.config', 'systemd', 'user')
+  const instance = spec.daemonInstance ?? 'main'
+  const env = ['Environment="PRINCIPIA_RUN_DIR=%t/principia"', `Environment=${systemdQuote(`PATH=${spec.path}`)}`, 'UMask=0077']
+  const daemon = [
     '[Unit]',
-    `Description=${description}`,
-    ...extraUnit,
+    'Description=Principia session daemon (%i)',
+    'Before=principiad.service',
     '',
     '[Service]',
     'Type=simple',
-    `ExecStart=${systemdQuote(exec)}`,
-    'Environment="PRINCIPIA_RUN_DIR=%t/principia"',
-    `Environment=${systemdQuote(`PATH=${path}`)}`,
-    // both units share the run dir (sockets); keep it when either one stops
-    'RuntimeDirectory=principia',
-    'RuntimeDirectoryMode=0700',
-    'RuntimeDirectoryPreserve=yes',
-    'UMask=0077',
-    ...service,
+    ...env,
+    `ExecStartPre=${systemdQuote(spec.daemonBin)} --run-dir %t/principia --retire-current`,
+    `ExecStart=${systemdQuote(spec.daemonBin)} --run-dir %t/principia`,
+    // SIGTERM to the daemon only (it ends its agents itself); exit 3 = another daemon already owns the socket
+    'KillMode=mixed',
+    'TimeoutStopSec=10',
+    'Restart=on-failure',
     'RestartSec=2',
+    'RestartPreventExitStatus=3',
     '',
     '[Install]',
     'WantedBy=default.target',
     '',
   ].join('\n')
-}
-
-function launchAgent(label: string, exec: string, spec: ServiceSpec, runDir: string, logDir: string, name: string): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>${xml(label)}</string>
-  <key>ProgramArguments</key>
-  <array><string>${xml(exec)}</string></array>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PRINCIPIA_RUN_DIR</key><string>${xml(runDir)}</string>
-    <key>PATH</key><string>${xml(spec.path)}</string>
-  </dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>${xml(join(logDir, `${name}.log`))}</string>
-  <key>StandardErrorPath</key><string>${xml(join(logDir, `${name}.log`))}</string>
-</dict>
-</plist>
-`
-}
-
-export const LAUNCHD_LABELS = { daemon: 'dev.principia.daemon', server: 'dev.principia.server' } as const
-export const SYSTEMD_UNITS = { daemon: 'principia-daemon.service', server: 'principiad.service' } as const
-
-export function serviceFiles(spec: ServiceSpec): { files: UnitFile[]; dirs: string[]; next: string[][] } {
-  if (!isAbsolute(spec.daemonBin) || !isAbsolute(spec.serverBin)) throw new Error('service binaries must be absolute paths')
-  if (spec.platform === 'linux') {
-    const dir = join(spec.home, '.config', 'systemd', 'user')
-    return {
-      dirs: [dir],
-      files: [
-        {
-          path: join(dir, SYSTEMD_UNITS.daemon),
-          // SIGTERM to the daemon only (it ends its agents itself); exit 3 = another daemon already owns the socket
-          content: systemdUnit('Principia session daemon (agent terminals)', spec.daemonBin, spec.path, [], [
-            'KillMode=mixed',
-            'TimeoutStopSec=10',
-            'Restart=on-failure',
-            'RestartPreventExitStatus=3',
-          ]),
-          mode: 0o644,
-        },
-        {
-          path: join(dir, SYSTEMD_UNITS.server),
-          content: systemdUnit('Principia server (principiad)', spec.serverBin, spec.path, [
-            `Wants=${SYSTEMD_UNITS.daemon}`,
-            `After=${SYSTEMD_UNITS.daemon}`,
-          ], [
-            // settings and secrets (relay URL, tailnet, prices, sandbox model key): 0600, never in the unit itself
-            'EnvironmentFile=-%h/.config/principia/principiad.env',
-            // agents live in the session daemon: stopping or restarting principiad never touches them
-            'KillMode=process',
-            'Restart=always',
-          ]),
-          mode: 0o644,
-        },
-      ],
-      next: [
-        ['systemctl', '--user', 'daemon-reload'],
-        ['systemctl', '--user', 'enable', '--now', SYSTEMD_UNITS.daemon, SYSTEMD_UNITS.server],
-      ],
-    }
-  }
-  const agents = join(spec.home, 'Library', 'LaunchAgents')
-  const runDir = join(spec.home, '.principia', 'run')
-  const logDir = join(spec.home, '.principia', 'logs')
-  const daemonPlist = join(agents, `${LAUNCHD_LABELS.daemon}.plist`)
-  const serverPlist = join(agents, `${LAUNCHD_LABELS.server}.plist`)
+  const server = [
+    '[Unit]',
+    'Description=Principia server (principiad)',
+    'After=network-online.target',
+    '',
+    '[Service]',
+    'Type=simple',
+    `ExecStart=${systemdQuote(spec.serverBin)}`,
+    ...env,
+    // the shared run dir (sockets); kept when principiad stops
+    'RuntimeDirectory=principia',
+    'RuntimeDirectoryMode=0700',
+    'RuntimeDirectoryPreserve=yes',
+    // settings and secrets (relay URL, tailnet, prices, sandbox model key): 0600, never in the unit itself
+    'EnvironmentFile=-%h/.config/principia/principiad.env',
+    // agents live in the session daemon: stopping or restarting principiad never touches them
+    'KillMode=process',
+    'Restart=always',
+    'RestartSec=2',
+    // long-polls are cut on stop; never wait the default 90 s
+    'TimeoutStopSec=15',
+    '',
+    '[Install]',
+    'WantedBy=default.target',
+    '',
+  ].join('\n')
   return {
-    dirs: [agents, runDir, logDir],
+    dirs: [dir],
     files: [
-      { path: daemonPlist, content: launchAgent(LAUNCHD_LABELS.daemon, spec.daemonBin, spec, runDir, logDir, 'daemon'), mode: 0o644 },
-      { path: serverPlist, content: launchAgent(LAUNCHD_LABELS.server, spec.serverBin, spec, runDir, logDir, 'principiad'), mode: 0o644 },
+      { path: join(dir, SYSTEMD_UNITS.daemonTemplate), content: daemon, mode: 0o644 },
+      { path: join(dir, SYSTEMD_UNITS.server), content: server, mode: 0o644 },
     ],
     next: [
-      ['launchctl', 'bootstrap', `gui/${process.getuid?.() ?? 501}`, daemonPlist],
-      ['launchctl', 'bootstrap', `gui/${process.getuid?.() ?? 501}`, serverPlist],
+      ['systemctl', '--user', 'daemon-reload'],
+      ['systemctl', '--user', 'enable', '--now', daemonUnit(instance), SYSTEMD_UNITS.server],
     ],
   }
 }
 
 /** Writes the files (run dir 0700). Returns what it wrote. */
 export function writeServiceFiles(out: ReturnType<typeof serviceFiles>): string[] {
-  for (const d of out.dirs) mkdirSync(d, { recursive: true, mode: d.endsWith(join('.principia', 'run')) ? 0o700 : 0o755 })
+  for (const d of out.dirs) mkdirSync(d, { recursive: true, mode: 0o755 })
   for (const f of out.files) {
     mkdirSync(dirname(f.path), { recursive: true })
     writeFileSync(f.path, f.content, { mode: f.mode })
@@ -211,7 +179,7 @@ export function writeServiceFiles(out: ReturnType<typeof serviceFiles>): string[
   return out.files.map((f) => f.path)
 }
 
-/** Runs the follow-up commands (systemctl / launchctl) when asked with --start. */
+/** Runs the follow-up commands (systemctl) when asked with --start. */
 export function runCommands(cmds: string[][], env: Env): Promise<number> {
   return cmds.reduce<Promise<number>>(
     (prev, [cmd, ...args]) =>

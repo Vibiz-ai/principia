@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createRelayApp } from '../src/app.ts'
-import { generateSignKeyPair, type KeyPair } from '../src/crypto.ts'
+import { generateSignKeyPair, serverIdOfKey, type KeyPair } from '../src/crypto.ts'
 import { expoMessage, expoPushSender, EXPO_PUSH_URL, PUSH_BODY, PUSH_TITLE, type PushMessage, type PushOutcome } from '../src/push.ts'
 import type { RelayStore } from '../src/store.ts'
 import { BACKENDS, clock, deviceId, makeStore, signedCall } from './helpers.ts'
@@ -12,7 +12,7 @@ describe.each(BACKENDS)('push on $name', ({ make }) => {
   let outcome: PushOutcome
   let app: ReturnType<typeof createRelayApp>
   let server: KeyPair
-  const serverId = 'srv-push'
+  let serverId = ''
   let dev: string
 
   beforeEach(async () => {
@@ -22,6 +22,7 @@ describe.each(BACKENDS)('push on $name', ({ make }) => {
     outcome = { ok: true }
     app = createRelayApp({ store, now: clk.now, push: async (m) => (sent.push(m), outcome) })
     server = generateSignKeyPair()
+    serverId = serverIdOfKey(server.publicKey)
     dev = deviceId()
   })
   afterEach(() => store.db.close())
@@ -36,9 +37,11 @@ describe.each(BACKENDS)('push on $name', ({ make }) => {
     expect(sent).toEqual([{ token: 'ExponentPushToken[abc]', badge: 3 }])
   })
 
-  it('the serverId is bound to the first key that used it', async () => {
-    await register()
+  it('a serverId belongs to its key: no other key can use it, even on a fresh relay', async () => {
     const other = generateSignKeyPair()
+    // squatting first does not work: the id is the hash of the victim's key
+    expect((await register(other)).status).toBe(403)
+    expect((await register()).json).toEqual({ ok: true })
     expect((await register(other)).status).toBe(403)
     expect((await call('/v1/push/send', { serverId, deviceId: dev }, other)).status).toBe(403)
     expect(sent).toEqual([])

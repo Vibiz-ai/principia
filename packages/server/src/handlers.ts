@@ -1,5 +1,5 @@
 /** The command handlers: one per command in COMMANDS (a missing one is a type error). */
-import { AGENT_STATES, type AgentState, type Handlers, PrincipiaError, PROTOCOL_VERSION, type ServerStatus } from '@principia/protocol'
+import { AGENT_STATES, type AgentState, type ArgsOf, type Handlers, PrincipiaError, PROTOCOL_VERSION, type ServerStatus } from '@principia/protocol'
 import type { Agents } from './agents.ts'
 import type { Approvals } from './approvals.ts'
 import type { Caller } from './auth.ts'
@@ -314,7 +314,7 @@ export function buildHandlers(s: Services): HandlerTable {
     },
     async 'import.routine'(a) {
       if (!s.importer) throw new PrincipiaError('unavailable', 'the v1 importer is not installed on this server')
-      return importRoutine(s, a.v1ScheduleId, a.projectId, hivePath(a.hiveDbPath))
+      return importRoutine(s, a.v1ScheduleId, a.projectId, hivePath(a.hiveDbPath), a.overrides)
     },
   }
   return h as unknown as HandlerTable
@@ -325,7 +325,7 @@ export function buildHandlers(s: Services): HandlerTable {
  * v1 in the same operation; if v1 cannot be disabled the routine is disabled again, so it never fires in two places.
  * Repeating it for a schedule already moved returns the existing routine.
  */
-async function importRoutine(s: Services, v1ScheduleId: string, projectId: string, hiveDbPath: string) {
+async function importRoutine(s: Services, v1ScheduleId: string, projectId: string, hiveDbPath: string, overrides: ArgsOf<'import.routine'>['overrides']) {
   const { core } = s
   const ports: ImportMovePorts = {
     async findImported(v1) {
@@ -340,7 +340,7 @@ async function importRoutine(s: Services, v1ScheduleId: string, projectId: strin
     },
   }
   try {
-    return await s.importer!.move({ hiveDbPath, v1ScheduleId, projectId }, ports)
+    return await s.importer!.move({ hiveDbPath, v1ScheduleId, projectId, ...(overrides ? { overrides: stripUndef(overrides) } : {}) }, ports)
   } catch (e) {
     if (e instanceof PrincipiaError) throw e
     const code = (e as { code?: string }).code
@@ -353,3 +353,8 @@ async function importRoutine(s: Services, v1ScheduleId: string, projectId: strin
   }
 }
 
+
+/** drops undefined fields (exactOptionalPropertyTypes) */
+function stripUndef<T extends Record<string, unknown>>(o: T): { [K in keyof T]?: Exclude<T[K], undefined> } {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as { [K in keyof T]?: Exclude<T[K], undefined> }
+}

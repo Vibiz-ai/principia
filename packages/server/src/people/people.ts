@@ -67,9 +67,9 @@ export interface AgentsPort {
   agentName(agentId: string): Promise<string | null>
   /**
    * The worktree a contact's approved requests run in (one per contact and target agent, created on first use, holding
-   * only what the owner chose to share). Must not be a project's main checkout.
+   * only what the owner chose to share: the contact policy's sharedPaths). Must not be a project's main checkout.
    */
-  prepareSharedWorktree(p: { contactId: string; contactName: string; toAgent: string }): Promise<{ projectId: string; path: string }>
+  prepareSharedWorktree(p: { contactId: string; contactName: string; toAgent: string; sharedPaths: string[] }): Promise<{ projectId: string; path: string }>
   /**
    * Launch a sandboxed agent (Agent.sandboxed = true, no project env). principiad creates the agent and its token,
    * then calls `spawn(agentEnv)` for the exact process to start through the daemon (with a memory cap), and sends
@@ -587,7 +587,7 @@ export class People {
     }
     let wt: { projectId: string; path: string }
     try {
-      wt = await this.d.agents.prepareSharedWorktree({ contactId: c.id, contactName: c.name, toAgent: p.toAgent })
+      wt = await this.d.agents.prepareSharedWorktree({ contactId: c.id, contactName: c.name, toAgent: p.toAgent, sharedPaths: c.policy.sharedPaths ?? [] })
     } catch (e) {
       return fail(`No shared worktree: ${(e as Error).message}`)
     }

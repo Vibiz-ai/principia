@@ -62,6 +62,7 @@ export class Dispatcher {
   private readonly limiter: RateLimiter
   /** approved held calls being run: approvalId -> the answer body */
   private executions = new Map<string, Promise<Body>>()
+  private okListeners = new Set<(cmd: string) => void>()
 
   constructor(
     core: Core,
@@ -75,6 +76,21 @@ export class Dispatcher {
     this.resolveRef = deps.resolveRef
     this.limiter = new RateLimiter(() => core.clock.now())
     this.approvals.onDecided((a, call) => this.onDecided(a, call as HeldCall | null))
+  }
+
+  /** after a command succeeded (open streams re-check their callers after device / share / contact changes) */
+  onOk(fn: (cmd: string) => void): void {
+    this.okListeners.add(fn)
+  }
+
+  private notifyOk(cmd: string): void {
+    for (const fn of this.okListeners) {
+      try {
+        fn(cmd)
+      } catch (e) {
+        this.core.log.error('command listener failed', { cmd, error: e })
+      }
+    }
   }
 
   async handle(raw: unknown, caller: Caller, protocolHeader?: string | null): Promise<Answer> {
@@ -177,6 +193,11 @@ export class Dispatcher {
       const needsApproval = spec.approval === 'presence' || (spec.approval === 'agent' && caller.kind === 'agent')
       if (needsApproval) {
         const redacted = this.core.redactor.args(spec.name, args)
+        // the owner approves what it reads: a message whose text holds a project secret is refused, never sent with
+        // the secret while the approval showed [redacted]
+        if (spec.name === 'peer.send' && canonicalJson(redacted) !== canonicalJson(args)) {
+          throw new PrincipiaError('forbidden', 'the message contains a project secret (an env value); it is not sent', { hint: 'send it without the secret' })
+        }
         const call: HeldCall = { caller: refOf(caller), cmd: spec.name, args, key: key! }
         const a = this.approvals.create({
           kind: spec.approval === 'presence' ? 'risky_action' : 'command',
@@ -200,6 +221,7 @@ export class Dispatcher {
       // 12. audit
       audit(body.status === 'ok' ? 'ok' : 'error', args, body.status === 'error' ? body.error.code : null)
       if (spec.mutates) this.store(ckey, key!, body)
+      if (body.status === 'ok') this.notifyOk(spec.name)
       return answer(body)
     } catch (e) {
       const body = err(e)
@@ -255,6 +277,8 @@ export class Dispatcher {
     if (running) return running
     const row = this.core.db.get<{ response: string | null }>('SELECT response FROM idempotency WHERE approval_id = :a', { a: approvalId })
     if (row?.response) return JSON.parse(row.response) as Body
+    // approved (or canceled) but never run: never report that as the owner's denial
+    if (a.status === 'approved') return { status: 'error', error: NEVER_RAN }
     return { status: 'error', error: denial(a) }
   }
 
@@ -268,7 +292,10 @@ export class Dispatcher {
       try {
         caller = this.resolveRef(call.caller)
       } catch (e) {
-        return { status: 'error', error: this.safeError(e) }
+        // the caller is gone (an ended agent): keep the answer so a retry with the same key gets it
+        const body: Body = { status: 'error', error: this.safeError(e) }
+        this.core.db.run(`UPDATE idempotency SET status = 'done', response = :r WHERE approval_id = :a AND response IS NULL`, { a: a.id, r: json(body) })
+        return body
       }
       const ckey = callerKey(caller)
       if (a.status !== 'approved') {
@@ -281,6 +308,7 @@ export class Dispatcher {
       this.audit(caller, spec.name, call.args, body.status === 'ok' ? 'ok' : 'error', body.status === 'error' ? body.error.code : null, call.key, a.id)
       // keep the answer even when retryable: the approval was spent on this call
       this.core.db.run(`UPDATE idempotency SET status = 'done', response = :r WHERE caller = :c AND key = :k`, { c: ckey, k: call.key, r: json(body) })
+      if (body.status === 'ok') this.notifyOk(spec.name)
       return body
     })()
     this.executions.set(a.id, exec)
@@ -354,7 +382,10 @@ export class Dispatcher {
   }
 }
 
+const NEVER_RAN: ErrorShape = { code: 'conflict', message: 'approved, but it never ran (the server restarted or the caller is gone); nothing was done', hint: 'call again with a new idempotency key' }
+
 function denial(a: Approval): ErrorShape {
+  if (a.status === 'canceled') return { code: 'approval_denied', message: a.note ? `canceled: ${a.note}` : 'the approval was canceled' }
   if (a.status === 'expired') return { code: 'approval_expired', message: 'nobody decided in time' }
   return { code: 'approval_denied', message: a.note ? `denied: ${a.note}` : 'the owner denied this' }
 }

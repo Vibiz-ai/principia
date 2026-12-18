@@ -713,7 +713,15 @@ export const COMMANDS = [
   cmd({
     name: 'import.routine',
     summary: 'Move one v1 schedule: create and enable it in v2 and disable it in v1 in the same operation',
-    args: z.object({ v1ScheduleId: z.string().min(1), projectId: ProjectId, hiveDbPath: z.string().min(1).optional() }),
+    args: z.object({
+      v1ScheduleId: z.string().min(1),
+      projectId: ProjectId,
+      hiveDbPath: z.string().min(1).optional(),
+      /** the owner's reviewed values for what the plan could not build (each clears that field's blocker) */
+      overrides: z
+        .object({ prompt: z.string().min(1).max(100_000).optional(), trigger: RoutineTrigger.optional(), cli: AgentCli.optional(), model: z.string().max(100).optional() })
+        .optional(),
+    }),
     result: z.object({ routine: Routine, v1Disabled: z.literal(true) }),
     scope: 'owner',
     approval: 'none',

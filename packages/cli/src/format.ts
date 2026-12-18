@@ -37,7 +37,21 @@ function block(obj: Record<string, unknown>, indent = ''): string {
   return lines.join('\n')
 }
 
+/**
+ * Text safe to print to a terminal: control characters other than newline and tab (ESC, BEL, C1 codes like CSI) are
+ * shown as \xNN instead of acting. Results carry untrusted text (a contact's request, a peer reply, an agent's
+ * words), and escape sequences could hide or rewrite what the owner reads before approving, or set the clipboard.
+ */
+export function terminalSafe(s: string): string {
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
+}
+
 export function formatResult(result: unknown): string {
+  return terminalSafe(formatAny(result))
+}
+
+function formatAny(result: unknown): string {
   if (result === null || result === undefined) return 'ok'
   if (isPrimitive(result)) return String(result)
   if (Array.isArray(result)) return result.every((r) => r && typeof r === 'object') ? table(result as Record<string, unknown>[]) : JSON.stringify(result)

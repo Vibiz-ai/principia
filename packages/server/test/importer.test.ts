@@ -65,6 +65,16 @@ describe('import.* (v1 migration, real importer on a v1 fixture)', () => {
     expect(r.error.code).toBe('conflict')
   })
 
+  it('a blocked schedule moves once the owner passes the reviewed prompt as an override', async () => {
+    const st = { argv: [] as string[][] }
+    h = await harness({ importer: importer(st), defaultHiveDbPath: fx.path })
+    const p = await project(h)
+    const res = await h.ok('import.routine', { v1ScheduleId: 'sc_room', projectId: p.id, overrides: { prompt: 'Review the open PRs and leave a second opinion.' } })
+    expect(res.v1Disabled).toBe(true)
+    expect(res.routine).toMatchObject({ enabled: true, prompt: 'Review the open PRs and leave a second opinion.', importedFrom: { v1ScheduleId: 'sc_room' } })
+    expect(readV1ScheduleState(fx.path, 'sc_room')!.enabled).toBe(false)
+  })
+
   it('routine.create with importedFrom keeps one routine per v1 schedule', async () => {
     h = await harness()
     const p = await project(h)

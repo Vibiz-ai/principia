@@ -4,7 +4,7 @@
  *  - People (invites, contacts, peer messages through relay mailboxes, shares and guest tokens, push via the relay)
  * Each is injected at startup. Without one, its commands answer `unavailable` (never a fake success).
  */
-import type { ArgsOf, CommandName, ImportPlan, ResultOf, Routine, Share } from '@principia/protocol'
+import type { AgentCli, ArgsOf, CommandName, ImportPlan, ResultOf, Routine, RoutineTrigger, Share } from '@principia/protocol'
 import type { Caller } from './auth.ts'
 
 /** What principiad's own routine store offers a move (the importer's MovePorts minus the v1 step). */
@@ -21,7 +21,10 @@ export interface ImportMovePorts {
  */
 export interface ImporterApi {
   plan(hiveDbPath: string): Promise<ImportPlan> | ImportPlan
-  move(req: { hiveDbPath: string; v1ScheduleId: string; projectId: string }, ports: ImportMovePorts): Promise<{ routine: Routine; v1Disabled: true }>
+  move(
+    req: { hiveDbPath: string; v1ScheduleId: string; projectId: string; overrides?: { prompt?: string; trigger?: RoutineTrigger; cli?: AgentCli; model?: string } },
+    ports: ImportMovePorts,
+  ): Promise<{ routine: Routine; v1Disabled: true }>
 }
 
 export type PeopleCommand =

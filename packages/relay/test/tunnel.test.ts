@@ -11,6 +11,7 @@ import {
   helloSigningString,
   signDetached,
   type KeyPair,
+  serverIdOfKey,
 } from '../src/crypto.ts'
 import { startRelay, type RunningRelay } from '../src/server.ts'
 import type { RelayStore } from '../src/store.ts'
@@ -59,7 +60,7 @@ describe('tunnel splicing through a running relay', () => {
   let store: RelayStore
   let relay: RunningRelay
   let clients: Client[]
-  const serverId = 'srv-tunnel'
+  let serverId = ''
   let serverSign: KeyPair
 
   beforeEach(async () => {
@@ -67,6 +68,7 @@ describe('tunnel splicing through a running relay', () => {
     relay = await startRelay({ store, push: async () => ({ ok: true }) })
     clients = []
     serverSign = generateSignKeyPair()
+    serverId = serverIdOfKey(serverSign.publicKey)
   })
   afterEach(async () => {
     for (const c of clients) c.ws.terminate()
@@ -203,11 +205,12 @@ describe('tunnel splicing through a running relay', () => {
     eager.send({ t: 'frame', conn: 'x', data: 'YQ' })
     expect((await eager.closed).code).toBe(CLOSE.policy)
 
-    await connectServer() // binds serverId -> serverSign
-    const impostor = client('/v1/tunnel/server')
-    await impostor.opened()
-    impostor.send(hello(generateSignKeyPair()))
-    expect((await impostor.closed).code).toBe(CLOSE.policy)
+    // a squatter cannot claim the victim's serverId first: the id is the hash of the victim's key
+    const squatter = client('/v1/tunnel/server')
+    await squatter.opened()
+    squatter.send(hello(generateSignKeyPair()))
+    expect((await squatter.closed).code).toBe(CLOSE.policy)
+    await connectServer()
   })
 
   it('a reconnecting server replaces its old socket', async () => {
@@ -218,6 +221,27 @@ describe('tunnel splicing through a running relay', () => {
     expect(await second.next()).toMatchObject({ t: 'open' })
     await p.opened()
     expect(relay.hub.stats()).toEqual([{ serverId, phones: 1 }])
+  })
+
+  it('a stranger cannot fill a server’s phone slots: per-address cap and a handshake timeout', async () => {
+    await relay.close()
+    relay = await startRelay({ store, push: async () => ({ ok: true }), maxPhonesPerIp: 2, phoneHandshakeMs: 300 })
+    const server = await connectServer()
+    const a = client(phonePath(deviceId()))
+    const b = client(phonePath(deviceId()))
+    await a.opened()
+    const openA = await server.next<Extract<RelayToServerMsg, { t: 'open' }>>()
+    await b.opened()
+    await server.next()
+    // a third from the same address is refused at once
+    const c = client(phonePath(deviceId()))
+    expect((await c.closed).code).toBe(CLOSE.tryLater)
+    expect(relay.hub.stats()[0]!.phones).toBe(2)
+    // the server answers a's handshake; b never gets an answer and loses its slot
+    server.send({ t: 'frame', conn: openA.conn, data: 'YQ' })
+    expect(await a.next()).toEqual({ t: 'frame', data: 'YQ' })
+    expect((await b.closed).code).toBe(CLOSE.policy)
+    expect(relay.hub.stats()[0]!.phones).toBe(1)
   })
 
   it('rejects phones without a valid deviceId and unknown paths', async () => {

@@ -19,6 +19,10 @@ export interface RelayServerOptions {
   cronSecret?: string
   purgeEveryMs?: number
   log?: (msg: string) => void
+  maxPhonesPerServer?: number
+  maxPhonesPerIp?: number
+  phoneHandshakeMs?: number
+  clientIp?: (req: import('node:http').IncomingMessage) => string
 }
 
 export interface RunningRelay {

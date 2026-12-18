@@ -11,8 +11,8 @@
  *  - messages: delivered into the terminal when the agent is idle, queued while it is busy.
  */
 import { randomUUID } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync, truncateSync, appendFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmSync, statSync, truncateSync, appendFileSync, writeFileSync } from 'node:fs'
+import { basename, join, sep } from 'node:path'
 import {
   type Agent,
   type AgentCli,
@@ -76,8 +76,17 @@ export interface AgentDeps {
   diskUsedPct: (path: string) => number
 }
 
+/** where Claude Code writes its transcripts: a hook's transcript_path must be a session file under it */
+export interface TranscriptRoots {
+  claudeProjectsDir: string
+}
+
 /** States that mean "the turn is still going": a process gone in one of these was interrupted mid-task. */
 const MID_TASK: readonly AgentState[] = ['busy', 'compacting', 'needs_permission']
+/** States that count as working time for the wall-time limit (idle and waiting for the owner do not) */
+const WORKING: readonly AgentState[] = ['busy', 'compacting']
+/** queued messages typed in at once at most (the daemon drops a connection whose line is over its MAX_LINE) */
+const DELIVER_MAX_CHARS = 256 * 1024
 const isTerminal = (s: AgentState): boolean => TERMINAL_AGENT_STATES.includes(s)
 const LOG_MARK_EVERY_MS = 1000
 const TRANSCRIPT_READ_MAX = 4 * 1024 * 1024
@@ -100,6 +109,8 @@ export class Agents {
   private termListeners = new Set<(ev: { agentId: string; procId: string } & ({ e: 'data'; start: number; data: string } | { e: 'exit'; exit: daemon.ExitInfo })) => void>()
   private unsubs: (() => void)[] = []
   private sandboxSpawns = new Map<string, NonNullable<LaunchSpec['sandboxSpawn']>>()
+  private resumedListeners = new Set<() => void>()
+  private lastLogError = 0
 
   constructor(core: Core, deps: AgentDeps) {
     this.core = core
@@ -113,12 +124,25 @@ export class Agents {
     this.unsubs.push(this.d.daemon.onEvent((ev) => this.onDaemonEvent(ev)))
     this.unsubs.push(
       this.d.daemon.onConnect(() => {
+        // a new connection starts with nothing attached on the daemon side: attach every live process again
+        for (const l of this.logs.values()) if (l.markTimer) clearTimeout(l.markTimer)
+        this.logs.clear()
         void this.reconcile().catch((e) => this.core.log.error('reconcile failed', { error: e }))
       }),
     )
-    this.d.queue.onResume((reason) => {
-      if (reason === 'usage_limit' || reason === 'login_expired') void this.resumeAfterAccountProblem()
+    this.d.queue.onResume(() => {
+      // the alerts that paused it are over; parked agents go first, then the run queue (onQueueResumed)
+      this.d.inbox.resolveWhere({ kind: 'usage_limit' })
+      this.d.inbox.resolveWhere({ kind: 'login_expired' })
+      void this.resumeParked().finally(() => {
+        for (const fn of this.resumedListeners) fn()
+      })
     })
+  }
+
+  /** after the queue resumed and the agents parked by it were resumed (the run queue dispatches here) */
+  onQueueResumed(fn: () => void): void {
+    this.resumedListeners.add(fn)
   }
 
   stop(): void {
@@ -217,14 +241,14 @@ export class Agents {
       throw new PrincipiaError('limit_exceeded', `the disk is ${used.toFixed(0)}% full; new agents are refused at ${config.diskMaxUsedPct}%`, { hint: 'free disk space (old worktrees, logs)' })
     }
     if (!this.d.daemon.connected()) throw new PrincipiaError('unavailable', 'the session daemon is not running')
-    const limits = AgentLimits.parse(s.limits ?? {})
+    const limits = this.clampToParent(AgentLimits.parse(s.limits ?? {}), s.parentId ?? null)
     const name = s.name ?? defaultName(s.prompt)
 
     let worktreeId: string | null = null
     let cwd = project.repoPath
     if (s.worktree === 'main') {
       const busy = db.get<{ id: string; name: string }>(
-        `SELECT id, name FROM agents WHERE project_id = :p AND worktree_id IS NULL AND state NOT IN ('done','failed','interrupted') LIMIT 1`,
+        `SELECT id, name FROM agents WHERE project_id = :p AND worktree_id IS NULL AND (state NOT IN ('done','failed','interrupted') OR resume_pending = 1) LIMIT 1`,
         { p: project.id },
       )
       if (busy) throw new PrincipiaError('conflict', `the main checkout is in use by agent ${busy.name} (${busy.id})`, { hint: 'launch in a new worktree' })
@@ -247,9 +271,9 @@ export class Agents {
     db.tx(() => {
       db.run(
         `INSERT INTO agents(id, project_id, worktree_id, parent_id, name, cli, model, state, session_id, cwd, origin, sandboxed,
-           limits, token_hash, cost_day, created_at, updated_at, started_at)
+           limits, token_hash, cost_day, created_at, updated_at, started_at, active_since)
          VALUES (:id, :projectId, :worktreeId, :parentId, :name, :cli, :model, 'busy', :sessionId, :cwd, :origin, :sandboxed,
-           :limits, :tokenHash, :day, :now, :now, :now)`,
+           :limits, :tokenHash, :day, :now, :now, :now, :now)`,
         {
           id,
           projectId: project.id,
@@ -299,6 +323,20 @@ export class Agents {
     return this.get(id)
   }
 
+  /** a worker never gets more than the agent that launched it: each limit is capped at the parent's own */
+  private clampToParent(limits: AgentLimits, parentId: string | null): AgentLimits {
+    if (!parentId) return limits
+    const p = this.get(parentId).limits
+    const parentBudget = p.dailyBudgetUsd ?? this.core.config.defaultDailyBudgetUsd
+    return {
+      ...limits,
+      wallTimeMin: Math.min(limits.wallTimeMin, p.wallTimeMin),
+      stuckAfterMin: Math.min(limits.stuckAfterMin, p.stuckAfterMin),
+      memoryMaxMb: limits.memoryMaxMb === null ? p.memoryMaxMb : p.memoryMaxMb === null ? limits.memoryMaxMb : Math.min(limits.memoryMaxMb, p.memoryMaxMb),
+      dailyBudgetUsd: parentBudget === null ? limits.dailyBudgetUsd : Math.min(limits.dailyBudgetUsd ?? parentBudget, parentBudget),
+    }
+  }
+
   /** Claude Code settings whose hooks report state: `principia hook` for every Claude Code hook */
   private settingsJson(): string {
     const hooks: Record<string, unknown[]> = {}
@@ -333,6 +371,8 @@ export class Agents {
     }
     env.TERM = 'xterm-256color'
     env.COLORTERM = 'truecolor'
+    // the pinned CLI version stays pinned: Claude Code must not update itself under us (runtime.pin)
+    env.DISABLE_AUTOUPDATER = '1'
     if (Number(r.sandboxed) !== 1) Object.assign(env, this.d.projects.env(String(r.project_id)))
     env[AGENT_ENV.url] = this.core.config.agentUrl
     env[AGENT_ENV.token] = token
@@ -347,14 +387,15 @@ export class Agents {
     const model = r.model ? String(r.model) : null
     if (String(r.cli) === 'codex') {
       const base = ['-c', `notify=${JSON.stringify([config.hookBin, 'notify'])}`, ...(model ? ['-m', model] : [])]
-      if (mode.kind === 'new') return { file: config.codexBin, args: [...base, mode.prompt] }
+      // '--' ends the options: a prompt or note starting with '-' is text, never a CLI flag
+      if (mode.kind === 'new') return { file: config.codexBin, args: [...base, '--', mode.prompt] }
       if (!r.session_id) throw new PrincipiaError('conflict', 'this codex agent never reported its session id; it cannot be resumed')
-      return { file: config.codexBin, args: [...base, 'resume', String(r.session_id), mode.note] }
+      return { file: config.codexBin, args: [...base, 'resume', String(r.session_id), '--', mode.note] }
     }
     const notes = this.d.projects.get(String(r.project_id)).notesPath
     const base = ['--settings', settingsPath, '--append-system-prompt', `Project notes live in ${notes}: read them first, and add what the next agent should know.`, ...(model ? ['--model', model] : [])]
-    if (mode.kind === 'new') return { file: config.claudeBin, args: [...base, '--session-id', String(r.session_id), mode.prompt] }
-    return { file: config.claudeBin, args: [...base, '--resume', String(r.session_id), mode.note] }
+    if (mode.kind === 'new') return { file: config.claudeBin, args: [...base, '--session-id', String(r.session_id), '--', mode.prompt] }
+    return { file: config.claudeBin, args: [...base, '--resume', String(r.session_id), '--', mode.note] }
   }
 
   private async spawn(agentId: string, token: string, mode: { kind: 'new'; prompt: string } | { kind: 'resume'; note: string }): Promise<void> {
@@ -374,21 +415,30 @@ export class Agents {
       const sb = build(env)
       // inside the sandbox nothing of the host is visible: settings go inline, no notes file
       ;({ file, cwd, env } = sb)
-      args = [...sb.args, '--settings', this.settingsJson(), '--session-id', String(r.session_id), mode.prompt]
+      args = [...sb.args, '--settings', this.settingsJson(), '--session-id', String(r.session_id), '--', mode.prompt]
     } else {
       ;({ file, args } = this.cliArgs(r, this.writeSettings(agentId), mode))
     }
-    // the spec carries the env: it goes over the 0600 socket only and is never logged
-    await this.d.daemon.request('spawn', {
-      procId,
-      file,
-      args,
-      cwd,
-      env,
-      memoryMaxMb: limits.memoryMaxMb,
-      meta: { agentId, generation },
-    })
+    // recorded before the daemon is asked: a crash or a lost reply after the daemon spawned never leaves a process
+    // nobody owns (reconcile finds it by proc_id), and the generation is spent so the next procId never collides
     this.core.db.run('UPDATE agents SET proc_id = :procId, generation = :generation WHERE id = :id', { id: agentId, procId, generation })
+    try {
+      // the spec carries the env: it goes over the 0600 socket only and is never logged
+      await this.d.daemon.request('spawn', {
+        procId,
+        file,
+        args,
+        cwd,
+        env,
+        memoryMaxMb: limits.memoryMaxMb,
+        meta: { agentId, generation },
+      })
+    } catch (e) {
+      this.core.db.run('UPDATE agents SET proc_id = NULL WHERE id = :id AND proc_id = :procId', { id: agentId, procId })
+      // the daemon may have spawned it before the request failed (timeout, dropped connection): make sure it ends
+      void this.d.daemon.request('signal', { procId, signal: 'SIGTERM', graceMs: 5000 }).catch(() => undefined)
+      throw e
+    }
     this.core.log.info('agent spawned', { agentId, procId, cli: String(r.cli), cwd, sandboxed: Number(r.sandboxed) === 1, memoryMaxMb: limits.memoryMaxMb })
     await this.attachLog(agentId, procId, null)
   }
@@ -435,7 +485,18 @@ export class Agents {
       chunk = chunk.slice(log.offset - s)
       s = log.offset
     }
-    appendFileSync(log.path, chunk)
+    try {
+      appendFileSync(log.path, chunk)
+    } catch (e) {
+      // a full or unwritable disk must not take principiad down: the bytes stay in the daemon's ring (the mark is
+      // not moved past them) and the next write tries again
+      const now = Date.now()
+      if (now - this.lastLogError > 60_000) {
+        this.lastLogError = now
+        this.core.log.error('terminal log write failed', { procId, error: e })
+      }
+      return
+    }
     log.offset = s + chunk.length
     this.scheduleMark(procId)
   }
@@ -453,7 +514,11 @@ export class Agents {
   private markNow(procId: string): void {
     const log = this.logs.get(procId)
     if (!log || !existsSync(log.path)) return
-    this.d.daemon.cast('mark', { procId, offset: log.offset, log: statSync(log.path).size })
+    try {
+      this.d.daemon.cast('mark', { procId, offset: log.offset, log: statSync(log.path).size })
+    } catch (e) {
+      this.core.log.warn('mark failed', { procId, error: e })
+    }
   }
 
   /** the agent's terminal log on disk (everything principiad saved, older than the daemon's ring too) */
@@ -465,14 +530,31 @@ export class Agents {
   // ---- daemon events -------------------------------------------------------------------------------------------
 
   private onDaemonEvent(ev: daemon.DaemonEvent): void {
+    // runs on the daemon socket's data callback: nothing here may throw out of it (it would kill principiad)
+    try {
+      this.handleDaemonEvent(ev)
+    } catch (e) {
+      this.core.log.error('daemon event handling failed', { procId: ev.proc, error: e })
+    }
+  }
+
+  private handleDaemonEvent(ev: daemon.DaemonEvent): void {
     const agentId = this.logs.get(ev.proc)?.agentId ?? this.agentIdOfProc(ev.proc)
     if (!agentId) return
     if (ev.e === 'data') {
       this.appendLog(ev.proc, ev.start, ev.d)
-      for (const fn of this.termListeners) fn({ agentId, procId: ev.proc, e: 'data', start: ev.start, data: ev.d })
+      for (const fn of this.termListeners) this.safely(() => fn({ agentId, procId: ev.proc, e: 'data', start: ev.start, data: ev.d }))
     } else {
-      for (const fn of this.termListeners) fn({ agentId, procId: ev.proc, e: 'exit', exit: ev.exit })
+      for (const fn of this.termListeners) this.safely(() => fn({ agentId, procId: ev.proc, e: 'exit', exit: ev.exit }))
       void this.locks.run(agentId, () => this.onExit(agentId, ev.proc, ev.exit)).catch((e) => this.core.log.error('exit handling failed', { agentId, error: e }))
+    }
+  }
+
+  private safely(fn: () => void): void {
+    try {
+      fn()
+    } catch (e) {
+      this.core.log.error('terminal listener failed', { error: e })
     }
   }
 
@@ -502,7 +584,8 @@ export class Agents {
     const a = toAgent(r)
     this.ingestTranscript(agentId)
     if (isTerminal(a.state)) return
-    const problem = exit.oom ? null : detectAccountProblem(stripAnsi(tail).slice(-4000))
+    // only a failing exit is looked at, and only for the CLI's own error lines (an agent's text can mention logins)
+    const problem = exit.oom || exit.code === 0 ? null : detectAccountProblem(stripAnsi(tail).slice(-2000), { strict: true })
     const pending = r.pending_report ? (JSON.parse(String(r.pending_report)) as { status: 'done' | 'failed'; summary: string }) : null
     if (exit.oom) this.setState(agentId, 'failed', 'memory_cap', `the agent used more than ${a.limits.memoryMaxMb} MB and was killed`)
     else if (pending) this.finishReport(agentId, pending)
@@ -526,6 +609,8 @@ export class Agents {
         const p = procId ? byId.get(procId) : undefined
         if (procId && p && !p.exited) {
           if (!this.logs.has(procId)) await this.attachLog(agentId, procId, p)
+          // hooks sent while principiad was down are lost: catch up on what the transcript says happened meanwhile
+          this.ingestTranscript(agentId)
           return
         }
         if (procId && p?.exited) {
@@ -537,16 +622,40 @@ export class Agents {
         this.core.db.run('UPDATE agents SET proc_id = NULL WHERE id = :id', { id: agentId })
         const a = toAgent(r)
         if (isTerminal(a.state)) return
-        const midTask = MID_TASK.includes(a.state)
+        const midTask = MID_TASK.includes(a.state) && a.sessionId !== null
+        // parked first, so the run it holds keeps its routine slot and the main checkout while it waits
+        if (midTask) this.core.db.run('UPDATE agents SET resume_pending = 1 WHERE id = :id', { id: agentId })
         this.setState(agentId, 'interrupted', 'reboot', midTask ? 'the server restarted mid-task; resuming' : 'the server restarted')
-        if (midTask && a.sessionId) {
-          try {
-            await this.resumeLocked(agentId, 'The server restarted while you were working (reboot). Your session was resumed: check where you were and continue the task.')
-          } catch (e) {
-            this.core.log.warn('resume after reboot failed', { agentId, error: e })
-          }
-        }
+        if (midTask) await this.resumeParkedLocked(agentId, 'The server restarted while you were working (reboot). Your session was resumed: check where you were and continue the task.')
       })
+    }
+    // processes of ours that no agent row points at (principiad died between spawn and recording it): end them
+    const owned = new Set(this.core.db.all<{ proc_id: string }>('SELECT proc_id FROM agents WHERE proc_id IS NOT NULL').map((x) => x.proc_id))
+    for (const p of procs) {
+      const meta = p.meta as { agentId?: unknown } | null | undefined
+      if (p.exited || typeof meta?.agentId !== 'string' || owned.has(p.procId)) continue
+      this.core.log.warn('ending an orphaned agent process', { procId: p.procId, agentId: meta.agentId })
+      await this.d.daemon.request('signal', { procId: p.procId, signal: 'SIGTERM', graceMs: 5000 }).catch(() => undefined)
+    }
+  }
+
+  /**
+   * Resumes a parked agent (usage limit, logout, reboot mid-task). A paused queue or a missing daemon keeps it
+   * parked for the next queue resume; any other failure ends the wait and tells the owner.
+   */
+  private async resumeParkedLocked(agentId: string, note: string): Promise<void> {
+    try {
+      await this.resumeLocked(agentId, note)
+    } catch (e) {
+      const err = PrincipiaError.from(e)
+      if (err.code === 'paused' || err.code === 'unavailable') {
+        this.setState(agentId, 'interrupted', toAgent(this.row(agentId)).stateReason, 'resumes when the run queue resumes')
+        return
+      }
+      this.core.log.warn('resume of a parked agent failed', { agentId, error: e })
+      this.core.db.run('UPDATE agents SET resume_pending = 0 WHERE id = :id', { id: agentId })
+      const a = this.setState(agentId, 'interrupted', toAgent(this.row(agentId)).stateReason, `could not resume: ${err.message}`)
+      this.d.inbox.create({ kind: 'failed', title: `${a.name} could not be resumed`, body: err.message, agentId })
     }
   }
 
@@ -557,10 +666,25 @@ export class Agents {
     const before = this.get(agentId)
     const now = iso(clock.now())
     const terminal = isTerminal(state)
+    const wasWorking = WORKING.includes(before.state)
+    const working = WORKING.includes(state)
+    const row = this.row(agentId)
+    const since = row.active_since ? Date.parse(String(row.active_since)) : clock.now()
     db.run(
       `UPDATE agents SET state = :state, state_reason = :reason, state_detail = :detail, updated_at = :now,
-         ended_at = CASE WHEN :terminal = 1 THEN :now ELSE NULL END WHERE id = :id`,
-      { id: agentId, state, reason, detail: detail === null ? null : redactor.string(detail).slice(0, 2000), now, terminal: terminal ? 1 : 0 },
+         ended_at = CASE WHEN :terminal = 1 THEN :now ELSE NULL END,
+         work_ms = work_ms + :addMs, active_since = :activeSince,
+         resume_pending = CASE WHEN :state IN ('done','failed') THEN 0 ELSE resume_pending END WHERE id = :id`,
+      {
+        id: agentId,
+        state,
+        reason,
+        detail: detail === null ? null : redactor.string(detail).slice(0, 2000),
+        now,
+        terminal: terminal ? 1 : 0,
+        addMs: wasWorking && !working ? Math.max(0, clock.now() - since) : 0,
+        activeSince: working ? (wasWorking ? iso(since) : now) : null,
+      },
     )
     const a = this.get(agentId)
     if (before.state === a.state && before.stateReason === a.stateReason && before.stateDetail === a.stateDetail) return a
@@ -618,6 +742,11 @@ export class Agents {
     return this.locks.run(agentId, async () => {
       const r = this.row(agentId)
       const a = toAgent(r)
+      if (Number(r.resume_pending) === 1) {
+        // parked (usage limit, logout, reboot): stopping it means it is not resumed later
+        this.core.db.run('UPDATE agents SET resume_pending = 0 WHERE id = :id', { id: agentId })
+        if (!r.proc_id) return this.setState(agentId, o.state ?? 'done', o.reason ?? 'stopped', o.detail ?? null)
+      }
       if (isTerminal(a.state) && !r.proc_id) return a
       const out = isTerminal(a.state) ? a : this.setState(agentId, o.state ?? 'done', o.reason ?? 'stopped', o.detail ?? null)
       if (r.proc_id) {
@@ -646,7 +775,8 @@ export class Agents {
     const token = randomToken(32)
     const now = iso(this.core.clock.now())
     this.core.db.run(
-      `UPDATE agents SET token_hash = :h, pending_report = NULL, stuck_notified = 0, started_at = :now, last_event_at = :now WHERE id = :id`,
+      `UPDATE agents SET token_hash = :h, pending_report = NULL, stuck_notified = 0, started_at = :now, last_event_at = :now,
+         resume_pending = 0, work_ms = 0 WHERE id = :id`,
       { id: agentId, h: sha256Hex(token), now },
     )
     const runId = r.run_id ? String(r.run_id) : null
@@ -707,18 +837,32 @@ export class Agents {
     })
   }
 
-  /** types a message into the CLI as a bracketed paste, then Enter */
+  /**
+   * types a message into the CLI as a bracketed paste, then Enter. Control characters are removed first: an ESC
+   * would let the text end the paste early and type raw keys (Ctrl-U, `!cmd`) into the agent's terminal.
+   */
   private typeInto(procId: string, text: string): void {
-    this.d.daemon.cast('write', { procId, data: `\u001b[200~${text}\u001b[201~` })
+    this.d.daemon.cast('write', { procId, data: `\u001b[200~${pasteSafe(text)}\u001b[201~` })
     setTimeout(() => this.d.daemon.cast('write', { procId, data: '\r' }), 150).unref()
   }
 
   private deliverQueued(agentId: string, procId: string): boolean {
     const msgs = this.core.db.all<{ id: number; text: string }>('SELECT id, text FROM agent_messages WHERE agent_id = :agentId AND delivered_at IS NULL ORDER BY id', { agentId })
     if (!msgs.length) return false
-    const text = msgs.map((m) => m.text).join('\n\n')
-    this.typeInto(procId, text)
-    this.core.db.run('UPDATE agent_messages SET delivered_at = :now WHERE agent_id = :agentId AND delivered_at IS NULL', { agentId, now: iso(this.core.clock.now()) })
+    // one turn's worth at most: the rest waits for the next turn end
+    const batch: typeof msgs = []
+    let size = 0
+    for (const m of msgs) {
+      if (batch.length && size + m.text.length > DELIVER_MAX_CHARS) break
+      batch.push(m)
+      size += m.text.length
+    }
+    this.typeInto(procId, batch.map((m) => m.text).join('\n\n'))
+    this.core.db.run('UPDATE agent_messages SET delivered_at = :now WHERE agent_id = :agentId AND delivered_at IS NULL AND id <= :last', {
+      agentId,
+      now: iso(this.core.clock.now()),
+      last: batch.at(-1)!.id,
+    })
     return true
   }
 
@@ -750,7 +894,8 @@ export class Agents {
 
     if (req.source === 'claude') {
       const p = req.payload
-      if (p.transcript_path) db.run('UPDATE agents SET transcript_path = :t WHERE id = :id', { id: agentId, t: p.transcript_path })
+      const tp = p.transcript_path ? this.trustedTranscriptPath(caller, p.transcript_path, p.session_id ?? null) : null
+      if (tp) db.run('UPDATE agents SET transcript_path = :t WHERE id = :id', { id: agentId, t: tp })
       if (p.session_id) db.run('UPDATE agents SET session_id = COALESCE(session_id, :s) WHERE id = :id', { id: agentId, s: p.session_id })
       if (this.ingestTranscript(agentId)) return { ok: true }
       if (p.hook_event_name === 'Notification') {
@@ -767,7 +912,7 @@ export class Agents {
       for (const m of p['input-messages'] ?? []) items.push({ role: 'user', text: m, toolName: null })
       if (p['last-assistant-message']) items.push({ role: 'assistant', text: p['last-assistant-message'], toolName: null })
       if (items.length) this.addTranscript(agentId, items)
-      const problem = p['last-assistant-message'] ? detectAccountProblem(p['last-assistant-message'].slice(0, 2000)) : null
+      const problem = p['last-assistant-message'] ? detectAccountProblem(p['last-assistant-message'].slice(0, 2000), { strict: true }) : null
       if (problem) {
         this.accountProblem(agentId, problem)
         return { ok: true }
@@ -784,6 +929,25 @@ export class Agents {
     const turnEnded = (req.source === 'claude' && req.payload.hook_event_name === 'Stop') || (req.source === 'codex' && req.payload.type === 'agent-turn-complete')
     if (turnEnded) await this.onTurnEnded(agentId)
     return { ok: true }
+  }
+
+  /**
+   * The transcript path a hook reports, only when it is this agent's own Claude Code session file: <claude projects
+   * dir>/<project>/<session id>.jsonl. principiad reads it as itself, so anything else would let an agent import any
+   * host file into its transcript. Sandboxed agents' paths are inside their sandbox and never read.
+   */
+  private trustedTranscriptPath(caller: Agent, path: string, sessionId: string | null): string | null {
+    if (caller.sandboxed) return null
+    const session = caller.sessionId ?? sessionId
+    if (!session || basename(path) !== `${session}.jsonl`) return null
+    try {
+      const root = realpathSync(this.core.config.claudeProjectsDir)
+      const real = realpathSync(path)
+      if (!real.startsWith(root + sep) || real.slice(root.length + 1).split(sep).length !== 2) return null
+      return real
+    } catch {
+      return null
+    }
   }
 
   private async onTurnEnded(agentId: string): Promise<void> {
@@ -815,7 +979,32 @@ export class Agents {
     }
     if (decided.status === 'denied') return { ok: true, permission: { behavior: 'deny', ...(decided.note ? { message: decided.note } : {}) } }
     this.d.approvals.cancel(ap.id, 'no decision in time; the terminal prompt stays')
+    this.permissionLeftInTerminal(agentId, tool)
     return { ok: true, permission: { behavior: 'ask' } }
+  }
+
+  /** the hook gave up (timeout, restart): the question now waits at the agent's terminal prompt; say so in the inbox */
+  private permissionLeftInTerminal(agentId: string, tool: string | null): void {
+    const a = this.get(agentId)
+    if (a.state !== 'needs_permission' || this.d.inbox.hasOpen('needs_input', { agentId })) return
+    this.d.inbox.create({
+      kind: 'needs_input',
+      title: `${a.name} waits for permission in its terminal`,
+      body: `${tool ? `It asked to use ${tool}. ` : ''}The approval is gone (no decision in time, or the server restarted); answer the prompt in the agent's terminal.`,
+      agentId,
+    })
+  }
+
+  /**
+   * On start: a permission approval's hook died with the old process, so its decision could never reach the CLI.
+   * Cancel those and point the owner at the terminal prompt instead.
+   */
+  cancelOrphanedPermissions(): void {
+    const rows = this.core.db.all<{ id: string; agent_id: string | null }>(`SELECT id, agent_id FROM approvals WHERE status = 'pending' AND kind = 'permission'`)
+    for (const r of rows) {
+      this.d.approvals.cancel(r.id, 'the server restarted; answer the prompt in the agent terminal')
+      if (r.agent_id) this.permissionLeftInTerminal(r.agent_id, null)
+    }
   }
 
   // ---- transcript, cost, account problems ---------------------------------------------------------------------
@@ -876,9 +1065,10 @@ export class Agents {
       const parsed = parseClaudeLine(o)
       items.push(...parsed.items)
       cost += this.costOf(o)
-      if (o.type === 'assistant') {
+      // only the CLI's own API error lines: the agent's replies can talk about logins and limits freely
+      if (o.type === 'assistant' && o.isApiErrorMessage === true) {
         const t = parsed.items.filter((i) => i.role === 'assistant').map((i) => i.text).join('\n')
-        if (o.isApiErrorMessage === true || (t.length > 0 && t.length < 400)) problem = detectAccountProblem(t) ?? problem
+        problem = detectAccountProblem(t) ?? problem
       }
     }
     this.addTranscript(agentId, items)
@@ -899,8 +1089,13 @@ export class Agents {
       .sort((a, b) => b.length - a.length)[0]
     if (!key) return 0
     const p = this.core.config.prices[key]!
-    const input = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)
-    return (input * p.inputPerMTok + (u.output_tokens ?? 0) * p.outputPerMTok) / 1e6
+    // prompt caching: reads and writes have their own prices (default 0.1x and 1.25x the input price)
+    const read = p.cacheReadPerMTok ?? p.inputPerMTok * CACHE_READ_FACTOR
+    const write = p.cacheWritePerMTok ?? p.inputPerMTok * CACHE_WRITE_FACTOR
+    return (
+      ((u.input_tokens ?? 0) * p.inputPerMTok + (u.cache_creation_input_tokens ?? 0) * write + (u.cache_read_input_tokens ?? 0) * read + (u.output_tokens ?? 0) * p.outputPerMTok) /
+      1e6
+    )
   }
 
   private addCost(agentId: string, usd: number): void {
@@ -935,20 +1130,26 @@ export class Agents {
     }
     const a = this.get(agentId)
     if (!isTerminal(a.state)) {
+      this.core.db.run('UPDATE agents SET resume_pending = 1 WHERE id = :id', { id: agentId })
       this.setState(agentId, 'interrupted', p.kind, p.kind === 'usage_limit' ? `resumes after ${iso(resetAt!)}` : 'resumes after login')
       const procId = this.row(agentId).proc_id
       if (procId) void this.d.daemon.request('signal', { procId: String(procId), signal: 'SIGTERM', graceMs: 5000 }).catch(() => undefined)
     }
   }
 
-  private async resumeAfterAccountProblem(): Promise<void> {
-    const ids = this.core.db.all<{ id: string }>(`SELECT id FROM agents WHERE state = 'interrupted' AND state_reason IN ('usage_limit','login_expired')`)
-    for (const { id } of ids) {
-      try {
-        await this.resume(id, 'The account problem that stopped you (usage limit or login) is over. Continue the task where you left off.')
-      } catch (e) {
-        this.core.log.warn('resume after account problem failed', { agentId: id, error: e })
-      }
+  /** every parked agent (usage limit, logout, reboot mid-task), whatever paused the queue */
+  private async resumeParked(): Promise<void> {
+    const ids = this.core.db.all<{ id: string; state_reason: string | null }>(`SELECT id, state_reason FROM agents WHERE state = 'interrupted' AND resume_pending = 1 ORDER BY id`)
+    for (const { id, state_reason } of ids) {
+      const note =
+        state_reason === 'reboot'
+          ? 'The server restarted while you were working (reboot). Your session was resumed: check where you were and continue the task.'
+          : 'The account problem that stopped you (usage limit or login) is over. Continue the task where you left off.'
+      await this.locks
+        .run(id, async () => {
+          if (Number(this.row(id).resume_pending) === 1) await this.resumeParkedLocked(id, note)
+        })
+        .catch((e) => this.core.log.warn('resume of a parked agent failed', { agentId: id, error: e }))
     }
   }
 
@@ -960,8 +1161,10 @@ export class Agents {
     for (const r of rows) {
       const a = toAgent(r)
       const started = Date.parse(String(r.started_at))
-      if (now - started > a.limits.wallTimeMin * 60_000) {
-        await this.stopAgent(a.id, { state: 'failed', reason: 'wall_time', detail: `ran longer than ${a.limits.wallTimeMin} minutes` })
+      // working time only: an interactive agent idling at its prompt for hours is not over its wall time
+      const workMs = Number(r.work_ms) + (WORKING.includes(a.state) && r.active_since ? now - Date.parse(String(r.active_since)) : 0)
+      if (workMs > a.limits.wallTimeMin * 60_000) {
+        await this.stopAgent(a.id, { state: 'failed', reason: 'wall_time', detail: `worked longer than ${a.limits.wallTimeMin} minutes` })
         continue
       }
       if (a.state === 'busy' || a.state === 'compacting') {
@@ -984,7 +1187,34 @@ export class Agents {
     const day = iso(now).slice(0, 10)
     this.core.db.run('UPDATE agents SET cost_usd_today = 0, cost_day = :day WHERE cost_day IS NOT NULL AND cost_day <> :day', { day })
   }
+
+  /** terminal logs: older generations of live agents, and every log of agents ended longer ago than the retention */
+  pruneLogs(now: number): void {
+    const cutoff = iso(now - this.core.config.worktreeRetentionDays * 86_400_000)
+    const root = join(this.core.config.dataDir, 'agents')
+    if (!existsSync(root)) return
+    for (const id of readdirSync(root)) {
+      const r = this.core.db.get<{ proc_id: string | null; generation: number; ended_at: string | null }>('SELECT proc_id, generation, ended_at FROM agents WHERE id = :id', { id })
+      if (!r) continue
+      const old = r.ended_at !== null && r.ended_at < cutoff && !r.proc_id
+      const keep = r.proc_id ? `term-${String(r.proc_id).slice(id.length + 1)}.log` : null
+      for (const f of readdirSync(join(root, id))) {
+        if (!/^term-g\d+\.log$/.test(f) || f === keep) continue
+        const gen = Number(f.slice(6, -4))
+        if (old || gen < Number(r.generation)) rmSync(join(root, id, f), { force: true })
+      }
+    }
+  }
 }
+
+/** text safe inside a bracketed paste: no ESC or other control characters except newline and tab */
+export function pasteSafe(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')
+}
+
+const CACHE_WRITE_FACTOR = 1.25
+const CACHE_READ_FACTOR = 0.1
 
 function defaultName(prompt: string): string {
   const words = prompt.replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ')
