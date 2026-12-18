@@ -15,6 +15,7 @@ const settingsArg = flag('--settings')
 const settings = JSON.parse(settingsArg.trim().startsWith('{') ? settingsArg : readFileSync(settingsArg, 'utf8'))
 const sessionId = flag('--session-id') ?? flag('--resume') ?? 'none'
 const resumed = argv.includes('--resume')
+// the prompt (new) or the resume note (--resume) comes last
 const prompt = argv[argv.length - 1]
 
 function hook(event, payload) {
@@ -37,6 +38,11 @@ async function turn(text) {
   // a tool call whose input carries the project secret: principiad must never log it
   const secret = process.env.E2E_SECRET ?? ''
   await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command: `curl -H "Authorization: Bearer ${secret}" https://api.example` } })
+  if (text.includes('long-task')) {
+    // stays mid-turn (busy) until the process dies: the reboot case
+    say('LONG TASK RUNNING')
+    return
+  }
   if (text.includes('ask-permission')) {
     say('ASKING PERMISSION')
     const out = await hook('PermissionRequest', { tool_name: 'Bash', tool_input: { command: `deploy --token ${secret}` } })

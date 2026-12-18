@@ -287,6 +287,40 @@ describe('end to end: daemon + principiad + CLI + stand-in agent', () => {
     expect(logs).toContain(`tick ${ticks[2]}`)
   }, 60_000)
 
+  it('a reboot (daemon and principiad both die) resumes the mid-task agent with --resume and a note', async () => {
+    cli('agent', 'send', '--args', JSON.stringify({ agentId, text: 'long-task now' }))
+    await until('mid-task', () => stream.term.includes('LONG TASK RUNNING') && cli('agent', 'get', '--args', JSON.stringify({ agentId })).state === 'busy')
+    const before = cli('agent', 'get', '--args', JSON.stringify({ agentId }))
+    stream.close()
+    // the machine goes down: everything dies at once
+    principiad!.kill('SIGKILL')
+    daemon!.kill('SIGKILL')
+    await until('both dead', () => (principiad!.exitCode !== null || principiad!.signalCode !== null) && (daemon!.exitCode !== null || daemon!.signalCode !== null))
+    // and comes back: a new daemon (it reaps what the dead one left), then principiad
+    daemon = startDaemon(runDir, 'daemon-after-reboot.log')
+    await until('daemon socket again', async () => {
+      try {
+        const c = await DaemonConn.connect(join(runDir, 'daemon-v2.sock'), { client: 'e2e probe', role: 'probe', timeoutMs: 500 })
+        c.close()
+        return true
+      } catch {
+        return false
+      }
+    })
+    principiad = await startPrincipiad()
+    const after = await until('resumed', () => {
+      const a = cli('agent', 'get', '--args', JSON.stringify({ agentId }))
+      return a.procId && a.procId !== before.procId ? a : null
+    })
+    expect(after.procId).toBe(`${agentId}-g2`)
+    stream = new Stream()
+    await stream.helloP
+    stream.send({ t: 'term.attach', agentId, from: 0 })
+    await until('resumed output', () => stream.term.includes('FAKE-CLAUDE RESUMED') && stream.term.includes('reboot'))
+    expect(stream.term).toContain(`FAKE-CLAUDE RESUMED ${before.sessionId}`)
+    await until('idle after resume', () => cli('agent', 'get', '--args', JSON.stringify({ agentId })).state === 'idle')
+  }, 60_000)
+
   // needs `pnpm build` (packages/web/dist); principiad serves it from there by default
   it.skipIf(!existsSync(join(PKGS, 'web', 'dist', 'index.html')))('serves the web client from the same origin', async () => {
     const res = await fetch(`http://127.0.0.1:${port}/`)

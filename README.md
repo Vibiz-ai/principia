@@ -20,9 +20,10 @@ This branch (`v2`) is a rewrite. Principia v1 (the Electron app) lives on `main`
 | `packages/web` | Web client served by principiad |
 | `packages/app` | Expo phone app (iOS and Android) |
 | `packages/relay` | Relay: tunnel, push, peer mailboxes |
-| `packages/importer` | Reads v1's `hive.db` read-only and plans the migration |
+| `packages/importer` | Reads v1's `hive.db` read-only and plans the migration; `principia-import move` moves one routine |
+| `packages/e2e` | Tests that span packages (phone tunnel through the relay, the Mac-side import move) |
 
-Each package appears here once it exists. Section 8 of [docs/V2.md](docs/V2.md) says which package owns which module.
+Section 8 of [docs/V2.md](docs/V2.md) says which package owns which module.
 
 ## Develop
 
@@ -31,8 +32,20 @@ pnpm 10.
 
 ```sh
 pnpm install
+pnpm build       # the web client (packages/web/dist), which principiad serves
 pnpm typecheck   # tsc --noEmit in every package
-pnpm test        # vitest run in every package
+pnpm test        # vitest run in every package, including the end-to-end tests
 ```
+
+`node packages/server/scripts/smoke-real-claude.ts` runs the real `claude -p "reply with OK"` through the daemon and
+principiad (it spends a little Claude usage, so it is not part of `pnpm test`).
+
+## Run on a server
+
+`principia service install` writes two systemd user units (`principia-daemon.service`, `principiad.service`) that
+share `%t/principia`; run `loginctl enable-linger <user>` so they start at boot. Settings go in
+`~/.config/principia/principiad.env`: `PRINCIPIA_RELAY_URL`, `PRINCIPIA_TAILNET_HOST`/`PRINCIPIA_TAILNET_URL`,
+`PRINCIPIA_PRICES`, and for peer requests `bubblewrap` plus `PRINCIPIA_SANDBOX_MODEL_KEYS` (a dedicated, spend-capped
+key).
 
 To check one package, run `pnpm --filter @principia/protocol test`.

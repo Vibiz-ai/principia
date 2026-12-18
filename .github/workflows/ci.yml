@@ -16,6 +16,9 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # node-pty has no Linux prebuild: it compiles (python3, make and g++ come with the runner image)
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      # the web client principiad serves (the end-to-end test checks it)
+      - run: pnpm build
       - run: pnpm test

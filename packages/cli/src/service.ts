@@ -94,7 +94,7 @@ export interface UnitFile {
 const systemdQuote = (s: string): string => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 const xml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-function systemdUnit(description: string, exec: string, path: string, extraUnit: string[]): string {
+function systemdUnit(description: string, exec: string, path: string, extraUnit: string[], service: string[]): string {
   return [
     '[Unit]',
     `Description=${description}`,
@@ -109,7 +109,8 @@ function systemdUnit(description: string, exec: string, path: string, extraUnit:
     'RuntimeDirectory=principia',
     'RuntimeDirectoryMode=0700',
     'RuntimeDirectoryPreserve=yes',
-    'Restart=always',
+    'UMask=0077',
+    ...service,
     'RestartSec=2',
     '',
     '[Install]',
@@ -152,7 +153,13 @@ export function serviceFiles(spec: ServiceSpec): { files: UnitFile[]; dirs: stri
       files: [
         {
           path: join(dir, SYSTEMD_UNITS.daemon),
-          content: systemdUnit('Principia session daemon (agent terminals)', spec.daemonBin, spec.path, []),
+          // SIGTERM to the daemon only (it ends its agents itself); exit 3 = another daemon already owns the socket
+          content: systemdUnit('Principia session daemon (agent terminals)', spec.daemonBin, spec.path, [], [
+            'KillMode=mixed',
+            'TimeoutStopSec=10',
+            'Restart=on-failure',
+            'RestartPreventExitStatus=3',
+          ]),
           mode: 0o644,
         },
         {
@@ -160,6 +167,12 @@ export function serviceFiles(spec: ServiceSpec): { files: UnitFile[]; dirs: stri
           content: systemdUnit('Principia server (principiad)', spec.serverBin, spec.path, [
             `Wants=${SYSTEMD_UNITS.daemon}`,
             `After=${SYSTEMD_UNITS.daemon}`,
+          ], [
+            // settings and secrets (relay URL, tailnet, prices, sandbox model key): 0600, never in the unit itself
+            'EnvironmentFile=-%h/.config/principia/principiad.env',
+            // agents live in the session daemon: stopping or restarting principiad never touches them
+            'KillMode=process',
+            'Restart=always',
           ]),
           mode: 0o644,
         },

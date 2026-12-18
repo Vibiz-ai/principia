@@ -32,9 +32,15 @@ describe('service install', () => {
     for (const u of [d, s]) {
       expect(u).toContain('Environment="PRINCIPIA_RUN_DIR=%t/principia"')
       expect(u).toContain('RuntimeDirectoryPreserve=yes')
-      expect(u).toContain('Restart=always')
       expect(u).toContain('WantedBy=default.target')
     }
+    // the daemon stops only itself (it ends its agents) and never loops when another daemon owns the socket
+    expect(d).toContain('KillMode=mixed')
+    expect(d).toContain('RestartPreventExitStatus=3')
+    // principiad restarts alone: its agents stay in the daemon
+    expect(s).toContain('KillMode=process')
+    expect(s).toContain('EnvironmentFile=-%h/.config/principia/principiad.env')
+    expect(s).toContain('Restart=always')
     // principiad wants the daemon but does not bind to it: either restarts alone
     expect(s).toContain('After=principia-daemon.service')
     expect(s).not.toContain('BindsTo')
