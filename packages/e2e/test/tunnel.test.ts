@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { generateDeviceKeys } from '@principia/app/src/lib/crypto.ts'
 import { fromB64u, toB64u } from '@principia/app/src/lib/b64u.ts'
 import { TunnelTransport } from '@principia/app/src/lib/tunnel.ts'
+import { EventStream } from '@principia/app/src/lib/stream.ts'
 import type { WsLike } from '@principia/app/src/lib/transport.ts'
 import { RelayStore, sqliteAdapter, startRelay, type RunningRelay } from '@principia/relay'
 import { createPrincipiad, loadConfig, type Principiad } from '@principia/server'
@@ -117,4 +118,29 @@ describe('phone -> relay -> principiad tunnel (app client, real relay, real prin
     await expect(tunnel.call({ cmd: 'status', args: {}, wait: 0 })).rejects.toThrow()
     tunnel.close()
   })
+
+  it('both ends reconnect on their own when the relay drops every connection (Cloud Run request timeout, redeploy)', async () => {
+    const { tunnel } = await setup()
+    const port = relay!.port
+    let connected = false
+    const events = new EventStream({ transport: tunnel, backoffMs: () => 200, onStatus: (c) => (connected = c) })
+    events.start()
+    await until('phone stream up', () => connected)
+    expect((await tunnel.call({ cmd: 'status', args: {}, wait: 0 })).status).toBe('ok')
+
+    // the relay goes away (every socket cut) and comes back on the same address with an empty store
+    await relay!.close()
+    await until('phone stream down', () => !connected)
+    await until('principiad notices', () => !srv!.tunnel!.connected())
+    const store = new RelayStore(await sqliteAdapter(':memory:'))
+    await store.migrate()
+    relay = await startRelay({ store, push: async () => ({ ok: true }), port })
+
+    // principiad redials (and re-sends its device tickets); the phone's stream and calls come back without help
+    await until('principiad redialed', () => srv!.tunnel?.connected(), 15_000)
+    await until('phone stream back', () => connected, 15_000)
+    expect((await tunnel.call({ cmd: 'status', args: {}, wait: 0 })).status).toBe('ok')
+    events.stop()
+    tunnel.close()
+  }, 30_000)
 })

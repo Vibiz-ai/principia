@@ -99,12 +99,9 @@ export function createRelayApp(opts: RelayAppOptions): Hono<Env> {
     return r.data
   }
 
-  /** The caller must hold the key bound to this serverId (bound on first use). */
+  /** A serverId IS the hash of its sign key: the request must be signed by that key (no registry, no first use). */
   const requireServer = async (serverId: string, key: string) => {
-    // a serverId is the hash of its key (no squatting another server's id)
     if (serverIdOfKey(key) !== serverId) fail('forbidden', 'this serverId does not belong to this key')
-    const bound = await store.bindServer(serverId, key, now())
-    if (bound !== key) fail('forbidden', 'this serverId is bound to another key')
   }
 
   // ---- push ----

@@ -14,7 +14,7 @@ import {
   type StreamClientMsg,
 } from '@principia/protocol'
 import { fromB64u, fromUtf8, toB64u, utf8 } from './b64u.ts'
-import { clientTunnelKeys, FrameCipher, generateBoxKeyPair } from './crypto.ts'
+import { clientTunnelKeys, FrameCipher, generateBoxKeyPair, relayTicket } from './crypto.ts'
 import { messageText, TransportError, type StreamConn, type StreamHandlers, type Transport, type WsFactory, type WsLike } from './transport.ts'
 
 export interface TunnelOptions {
@@ -75,6 +75,9 @@ export class TunnelTransport implements Transport {
         } catch {}
       }
       ws.onopen = () => {
+        // the relay gives us a slot on the server only once our ticket checks out; hs1 follows in order
+        const ticket = relayTicket({ serverId: o.serverId, deviceId: o.deviceId, boxSecret: o.boxSecret, serverBoxPublic: o.serverBoxPublic })
+        ws.send(JSON.stringify({ t: 'auth', ticket } satisfies RelayPhoneMsg))
         const hs1: TunnelHandshake = { t: 'hs1', v: 1, deviceId: o.deviceId, e: toB64u(eph.publicKey) }
         ws.send(JSON.stringify({ t: 'frame', data: toB64u(utf8(JSON.stringify(hs1))) }))
       }
@@ -92,7 +95,8 @@ export class TunnelTransport implements Transport {
           return fail('bad relay message')
         }
         if (msg.t === 'ping') return ws.send(JSON.stringify({ t: 'pong' }))
-        if (msg.t === 'pong') return
+        if (msg.t === 'pong' || msg.t === 'ready') return
+        if (msg.t === 'auth') return fail('bad relay message')
         if (msg.t === 'offline') return fail('server is offline')
         if (!session) {
           let hs: TunnelHandshake

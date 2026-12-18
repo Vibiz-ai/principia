@@ -58,3 +58,29 @@ describe('login', () => {
     }
   })
 })
+
+describe('the unix socket and the owner token', () => {
+  it('reads the owner token next to the socket on its own; an agent token or --auth-token wins', async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { resolveEndpoint, readOwnerToken } = await import('../src/transport.ts')
+    const run = mkdtempSync(join(tmpdir(), 'pcli-run-'))
+    try {
+      const sock = join(run, 'principiad-v2.sock')
+      const env = { PRINCIPIA_RUN_DIR: run, HOME: '/nonexistent' }
+      const exists = (p: string) => p === sock
+      // no token file yet: the socket with no token (principiad then treats the caller as public)
+      expect(resolveEndpoint({}, env, exists)).toEqual({ kind: 'socket', path: sock })
+      writeFileSync(join(run, 'owner.token'), 'own_abc\n', { mode: 0o600 })
+      expect(readOwnerToken(sock)).toBe('own_abc')
+      expect(resolveEndpoint({}, env, exists)).toEqual({ kind: 'socket', path: sock, token: 'own_abc' })
+      expect(resolveEndpoint({ socket: sock }, { HOME: '/nonexistent' }, exists)).toEqual({ kind: 'socket', path: sock, token: 'own_abc' })
+      // an agent's own token (AGENT_ENV) is never swapped for the owner's
+      expect(resolveEndpoint({ socket: sock }, { ...env, PRINCIPIA_TOKEN: 'agt-token' }, exists)).toEqual({ kind: 'socket', path: sock, token: 'agt-token' })
+      expect(resolveEndpoint({ authToken: 'dev' }, env, exists)).toEqual({ kind: 'socket', path: sock, token: 'dev' })
+    } finally {
+      rmSync(run, { recursive: true, force: true })
+    }
+  })
+})

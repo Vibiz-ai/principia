@@ -11,7 +11,8 @@ import type { Agents } from './agents.ts'
 import type { Caller } from './auth.ts'
 import type { Core } from './core.ts'
 import type { DaemonClient } from './daemon/types.ts'
-import { bearerOf, type Transport } from './http.ts'
+import { guestEventBody } from './guest.ts'
+import { bearerOf, resolveCaller, type Transport } from './http.ts'
 import type { Terminals } from './terminals.ts'
 import { randomToken } from './util.ts'
 
@@ -36,6 +37,8 @@ interface Conn {
   caller: Caller | null
   /** the bearer token it authenticated with (re-checked: a revoked device or share loses its open streams) */
   token: string | null
+  /** how it connected (the owner token counts on the unix socket only) */
+  transport: Transport
   /** virtual connections (the relay tunnel): is the caller still allowed? */
   valid: (() => boolean) | null
   topics: Set<string>
@@ -52,6 +55,8 @@ export interface StreamDeps {
   terminals: Terminals
   serverId: () => string
   resolveBearer: (token: string) => Caller
+  /** the unix socket's owner token check (local-auth.ts) */
+  isOwnerToken: (token: string | null) => boolean
 }
 
 export class Stream {
@@ -75,21 +80,18 @@ export class Stream {
     let caller: Caller | null = null
     let token: string | null = null
     try {
-      if (transport === 'unix') caller = { kind: 'owner', deviceId: null }
-      else {
-        token = bearerOf(req.headers.authorization)
-        if (token) caller = this.d.resolveBearer(token)
-      }
+      token = bearerOf(req.headers.authorization)
+      if (token) caller = resolveCaller(this.d, transport, token)
     } catch {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
       socket.destroy()
       return
     }
-    this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, caller, token))
+    this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, caller, token, transport))
   }
 
-  private accept(ws: WebSocket, caller: Caller | null, token: string | null): void {
-    const conn: Conn = { id: `c_${randomToken(9)}`, ws, caller, token, valid: null, topics: new Set(), terms: new Map(), attaching: new Map() }
+  private accept(ws: WebSocket, caller: Caller | null, token: string | null, transport: Transport): void {
+    const conn: Conn = { id: `c_${randomToken(9)}`, ws, caller, token, transport, valid: null, topics: new Set(), terms: new Map(), attaching: new Map() }
     this.conns.add(conn)
     this.registerOwner(conn)
     ws.on('message', (raw) => {
@@ -123,6 +125,7 @@ export class Stream {
       },
       caller,
       token: null,
+      transport: 'tcp',
       valid,
       topics: new Set(),
       terms: new Map(),
@@ -184,7 +187,7 @@ export class Stream {
         return
       }
       if (msg.token && !conn.caller) {
-        conn.caller = this.d.resolveBearer(msg.token)
+        conn.caller = resolveCaller(this.d, conn.transport, msg.token)
         conn.token = msg.token
         this.registerOwner(conn)
       }
@@ -203,7 +206,7 @@ export class Stream {
         if (msg.since !== undefined) {
           const missed = this.d.core.bus.since(msg.since)
           if (missed === 'resync') this.send(conn, { t: 'resync', seq: this.d.core.bus.lastSeq() })
-          else for (const ev of missed) if (this.wants(conn, ev)) this.send(conn, { t: 'event', event: ev })
+          else for (const ev of missed) if (this.wants(conn, ev)) this.sendEvent(conn, ev)
         }
         return
       }
@@ -294,7 +297,12 @@ export class Stream {
   }
 
   private onEvent(ev: PrincipiaEvent): void {
-    for (const conn of this.conns) if (this.wants(conn, ev)) this.send(conn, { t: 'event', event: ev })
+    for (const conn of this.conns) if (this.wants(conn, ev)) this.sendEvent(conn, ev)
+  }
+
+  /** guests get their agent's events with the agent trimmed to what a guest may see (guest.ts) */
+  private sendEvent(conn: Conn, ev: PrincipiaEvent): void {
+    this.send(conn, { t: 'event', event: conn.caller?.kind === 'guest' ? { ...ev, body: guestEventBody(ev.body) } : ev })
   }
 
   /**
@@ -316,7 +324,7 @@ export class Stream {
       if (conn.valid) ok = conn.valid()
       else if (conn.token) {
         try {
-          conn.caller = this.d.resolveBearer(conn.token)
+          conn.caller = resolveCaller(this.d, conn.transport, conn.token)
         } catch {
           ok = false
         }

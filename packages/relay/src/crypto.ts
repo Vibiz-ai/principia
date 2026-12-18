@@ -22,7 +22,14 @@ import {
   verify as edVerify,
   type KeyObject,
 } from 'node:crypto'
-import { envelopeSigningString, helloSigningString as protocolHelloSigningString, relayAuthString, type PeerEnvelope } from '@principia/protocol'
+import {
+  envelopeSigningString,
+  helloSigningString as protocolHelloSigningString,
+  relayAuthString,
+  relayTicketInfo,
+  RELAY_TICKET_SALT,
+  type PeerEnvelope,
+} from '@principia/protocol'
 
 // ---- base64url -------------------------------------------------------------------------------------------------
 
@@ -113,6 +120,14 @@ export function signRelayRequest(signer: KeyPair, method: string, path: string, 
 /** A server's id is base64url(sha256(its Ed25519 sign key))[0..22]: a key can only ever claim its own id. */
 export function serverIdOfKey(signPublicKey: string): string {
   return createHash('sha256').update(fromB64u(signPublicKey)).digest('base64url').slice(0, 22)
+}
+
+/**
+ * A device's relay ticket (protocol relay.ts): HKDF over X25519(device box, server box). Either end computes it from
+ * its own box secret and the other's public key; the relay only ever sees sha256hex(ticket) and the ticket itself.
+ */
+export function relayTicket(myBox: KeyPair, theirBoxPublic: string, serverId: string, deviceId: string): string {
+  return b64u(Buffer.from(hkdfSync('sha256', x25519(myBox, theirBoxPublic), Buffer.from(RELAY_TICKET_SALT), relayTicketInfo(serverId, deviceId), 32)))
 }
 
 /** The server's tunnel `hello` signature string (protocol relay.ts helloSigningString over sha256(serverId)). */

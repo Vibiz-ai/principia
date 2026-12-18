@@ -320,6 +320,8 @@ export class Dispatcher {
     const a = (args ?? {}) as Record<string, unknown>
     const str = (k: string): string | null => (typeof a[k] === 'string' ? (a[k] as string) : null)
     if (caller.kind === 'guest') {
+      // share.self takes no target: it answers about the caller's own share
+      if (spec.name === 'share.self') return
       const target = str('agentId')
       if (target !== caller.share.agentId) throw new PrincipiaError('forbidden', 'a share gives access to its own agent only')
       if (spec.name === 'agent.send' && caller.share.mode !== 'work') throw new PrincipiaError('forbidden', 'a Watch share is read-only')

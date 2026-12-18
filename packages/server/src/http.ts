@@ -1,7 +1,7 @@
 /**
  * principiad's HTTP API (Hono): POST /v1/cmd, POST /v1/hook, GET /v1/health, the web client at /. One app per
- * transport: the unix socket (0600, the owner's CLI on the server) is the owner without a token; TCP callers
- * authenticate with a bearer token (device, agent or share).
+ * transport. Every caller presents a bearer token (device, agent or share); on the unix socket (0600, in a 0700 run
+ * dir) the owner presents the owner token principiad wrote next to it (local-auth.ts). No token = public.
  */
 import { existsSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -21,12 +21,20 @@ export interface HttpDeps {
   log: Logger
   /** bearer token -> caller (throws unauthorized / revoked) */
   resolveBearer: (token: string) => Caller
+  /** the unix socket's owner token check (local-auth.ts); never consulted for TCP */
+  isOwnerToken: (token: string | null) => boolean
   webDir: string | null
 }
 
 export function bearerOf(header: string | undefined | null): string | null {
   const m = /^Bearer\s+(\S+)$/i.exec(header ?? '')
   return m ? m[1]! : null
+}
+
+/** The caller behind a token on a transport: the owner token counts on the unix socket only. */
+export function resolveCaller(d: Pick<HttpDeps, 'resolveBearer' | 'isOwnerToken'>, transport: Transport, token: string | null): Caller {
+  if (transport === 'unix' && d.isOwnerToken(token)) return { kind: 'owner', deviceId: null }
+  return token ? d.resolveBearer(token) : { kind: 'public' }
 }
 
 const MIME: Record<string, string> = {
@@ -44,11 +52,7 @@ const MIME: Record<string, string> = {
 export function buildApp(d: HttpDeps, transport: Transport): Hono {
   const app = new Hono()
 
-  const callerFor = (auth: string | undefined): Caller => {
-    if (transport === 'unix') return { kind: 'owner', deviceId: null }
-    const token = bearerOf(auth)
-    return token ? d.resolveBearer(token) : { kind: 'public' }
-  }
+  const callerFor = (auth: string | undefined): Caller => resolveCaller(d, transport, bearerOf(auth))
 
   async function readBody(req: Request): Promise<string> {
     const len = Number(req.headers.get('content-length') ?? 0)

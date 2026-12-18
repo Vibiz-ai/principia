@@ -1,0 +1,14 @@
+# What Cloud Build uploads for the relay image: the workspace root files, protocol and relay only.
+.git
+**/node_modules
+**/dist
+**/.deploy
+**/.container
+packages/app
+packages/web
+packages/server
+packages/daemon
+packages/cli
+packages/importer
+packages/e2e
+docs

@@ -12,7 +12,8 @@
     "start": "node src/main.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "bundle:function": "node scripts/bundle-function.ts"
+    "bundle:function": "node scripts/bundle-function.ts",
+    "bundle:server": "node scripts/bundle-server.ts"
   },
   "dependencies": {
     "@principia/protocol": "workspace:*",

@@ -1,27 +1,27 @@
 /**
  * Tunnel splicing. principiad keeps one outbound WS to /v1/tunnel/server and says a signed `hello`; phones connect to
- * /v1/tunnel/phone?serverId=…&deviceId=… and get spliced to that server by a fresh `conn` id. The relay moves opaque
+ * /v1/tunnel/phone?serverId=…&deviceId=…, prove their relay ticket ({t:'auth'}, checked against the hashes the server
+ * sent in {t:'devices'}) and only then get a slot and are spliced to that server by a fresh `conn` id. The relay moves opaque
  * base64url `data` both ways and never holds a tunnel key: the hs1/hs2 handshake and the ChaCha20-Poly1305 frames are
  * between the phone and the server (crypto.ts), so the relay sees only serverId, deviceId and conn ids.
  */
 import type { IncomingMessage, Server as HttpServer } from 'node:http'
 import type { Duplex } from 'node:stream'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
 import {
   DeviceId,
   RELAY_PATHS,
   RELAY_PROTOCOL,
+  RELAY_PHONE_AUTH_MS,
   RelayPhoneMsg,
   RelayServerMsg,
   TUNNEL_MAX_FRAME_BYTES,
   type RelayToServerMsg,
 } from '@principia/protocol'
-import { helloSigningString, serverIdOfKey, verifyDetached } from './crypto.ts'
-import type { RelayStore } from './store.ts'
+import { helloSigningString, serverIdOfKey, sha256Hex, verifyDetached } from './crypto.ts'
 
 export interface TunnelHubOptions {
-  store: RelayStore
   now?: () => number
   helloTimeoutMs?: number
   maxPhonesPerServer?: number
@@ -29,6 +29,12 @@ export interface TunnelHubOptions {
   maxPhonesPerIp?: number
   /** a phone connection the server has not answered (hs2) within this long is closed */
   phoneHandshakeMs?: number
+  /** a phone that has not proven its relay ticket within this long is closed (it holds no server slot meanwhile) */
+  phoneAuthMs?: number
+  /** phone connections still proving their ticket, per client address (they hold a socket only) */
+  maxPendingPerIp?: number
+  /** connections per device on one server */
+  maxPhonesPerDevice?: number
   /** the client address of an upgrade request (behind a proxy: from its forwarding header) */
   clientIp?: (req: IncomingMessage) => string
   heartbeatMs?: number
@@ -46,6 +52,8 @@ export const CLOSE = {
   offline: 4004,
   /** the server closed this phone's conn */
   closedByServer: 4001,
+  /** no valid relay ticket for this device */
+  unauthorized: 4003,
 } as const
 
 interface ServerSession {
@@ -56,6 +64,10 @@ interface ServerSession {
   ips: Map<string, string>
   /** conns the server has sent a frame to (the handshake answered) */
   answered: Set<string>
+  /** conn -> deviceId */
+  devices: Map<string, string>
+  /** deviceId -> sha256 hex of its relay ticket (from the server's `devices`) */
+  tickets: Map<string, string>
 }
 
 const AUTH_SKEW_MS = 60_000
@@ -76,6 +88,8 @@ export class TunnelHub {
   private readonly wss: WebSocketServer
   private readonly servers = new Map<string, ServerSession>()
   private readonly alive = new WeakMap<WebSocket, boolean>()
+  /** client address -> phone connections still proving their ticket */
+  private readonly pending = new Map<string, number>()
   private readonly heartbeat: NodeJS.Timeout
   private readonly now: () => number
   private readonly log: (msg: string) => void
@@ -151,7 +165,7 @@ export class TunnelHub {
         if (ws.readyState !== WebSocket.OPEN) return
         const old = this.servers.get(msg.serverId)
         if (old) this.dropServer(old, CLOSE.replaced, 'replaced')
-        session = { serverId: msg.serverId, ws, phones: new Map(), ips: new Map(), answered: new Set() }
+        session = { serverId: msg.serverId, ws, phones: new Map(), ips: new Map(), answered: new Set(), devices: new Map(), tickets: new Map() }
         this.servers.set(msg.serverId, session)
         send(ws, { t: 'welcome', v: RELAY_PROTOCOL } satisfies RelayToServerMsg)
         this.log(`server up ${msg.serverId}`)
@@ -171,15 +185,26 @@ export class TunnelHub {
         case 'close': {
           const phone = session.phones.get(msg.conn)
           if (phone) {
-            session.phones.delete(msg.conn)
-            session.ips.delete(msg.conn)
-            session.answered.delete(msg.conn)
+            this.forget(session, msg.conn)
             phone.close(CLOSE.closedByServer, (msg.reason ?? 'closed').slice(0, 100))
           }
           return
         }
         case 'ping':
           return send(ws, { t: 'pong' } satisfies RelayToServerMsg)
+        case 'devices': {
+          const s = session
+          s.tickets = new Map(msg.tickets.map((x) => [x.deviceId, x.hash]))
+          // a device that left the list (revoked) or whose ticket changed loses its open conns at once
+          for (const [conn, deviceId] of s.devices) {
+            if (s.tickets.has(deviceId)) continue
+            const phone = s.phones.get(conn)
+            this.forget(s, conn)
+            send(s.ws, { t: 'close', conn, reason: 'device no longer allowed' } satisfies RelayToServerMsg)
+            phone?.close(CLOSE.unauthorized, 'device no longer allowed')
+          }
+          return
+        }
       }
     })
 
@@ -197,15 +222,16 @@ export class TunnelHub {
   private async verifyHello(msg: Extract<RelayServerMsg, { t: 'hello' }>): Promise<boolean> {
     const at = Date.parse(msg.at)
     if (!Number.isFinite(at) || Math.abs(this.now() - at) > AUTH_SKEW_MS) return false
-    // the serverId is the hash of the key: nobody can bind (squat) another server's id
+    // the serverId IS the hash of the key: nobody can claim another server's id, and nothing is bound on first use
     if (serverIdOfKey(msg.key) !== msg.serverId) return false
-    if (!verifyDetached(helloSigningString(msg.serverId, msg.at), msg.sig, msg.key)) return false
-    try {
-      return (await this.opts.store.bindServer(msg.serverId, msg.key, this.now())) === msg.key
-    } catch (e) {
-      this.log(`hello store error: ${(e as Error).message}`)
-      return false
-    }
+    return verifyDetached(helloSigningString(msg.serverId, msg.at), msg.sig, msg.key)
+  }
+
+  private forget(s: ServerSession, conn: string): void {
+    s.phones.delete(conn)
+    s.ips.delete(conn)
+    s.answered.delete(conn)
+    s.devices.delete(conn)
   }
 
   /** Close a server session's phones (they learn it is offline) and, if still open, its socket. */
@@ -223,39 +249,83 @@ export class TunnelHub {
   private onPhone(ws: WebSocket, serverId: string, deviceId: string, ip: string): void {
     this.track(ws)
     if (!serverId || !DeviceId.safeParse(deviceId).success) return ws.close(CLOSE.policy, 'serverId and deviceId required')
-    const session = this.servers.get(serverId)
-    if (!session) {
+    if (!this.servers.get(serverId)) {
       send(ws, { t: 'offline' } satisfies RelayPhoneMsg)
       return ws.close(CLOSE.offline, 'server offline')
     }
-    if (session.phones.size >= (this.opts.maxPhonesPerServer ?? 64)) return ws.close(CLOSE.tryLater, 'too many connections')
-    let fromIp = 0
-    for (const x of session.ips.values()) if (x === ip) fromIp++
-    if (fromIp >= (this.opts.maxPhonesPerIp ?? 8)) return ws.close(CLOSE.tryLater, 'too many connections from this address')
-    const conn = randomBytes(9).toString('base64url')
-    session.phones.set(conn, ws)
-    session.ips.set(conn, ip)
-    send(session.ws, { t: 'open', conn, deviceId } satisfies RelayToServerMsg)
-    // the server answers a real phone's handshake at once; an idle or unknown one does not keep a slot
-    const hsTimer = setTimeout(() => {
-      if (session.phones.get(conn) === ws && !session.answered.has(conn)) ws.close(CLOSE.policy, 'handshake timeout')
-    }, this.opts.phoneHandshakeMs ?? 15_000)
-    hsTimer.unref()
+    // until its ticket checks out, a phone holds a socket only: no server slot, nothing sent to the server
+    const pendingHere = this.pending.get(ip) ?? 0
+    if (pendingHere >= (this.opts.maxPendingPerIp ?? 16)) return ws.close(CLOSE.tryLater, 'too many connections from this address')
+    this.pending.set(ip, pendingHere + 1)
+    let unpend = () => {
+      unpend = () => {}
+      const n = (this.pending.get(ip) ?? 1) - 1
+      if (n <= 0) this.pending.delete(ip)
+      else this.pending.set(ip, n)
+    }
+    const authTimer = setTimeout(() => ws.close(CLOSE.unauthorized, 'auth timeout'), this.opts.phoneAuthMs ?? RELAY_PHONE_AUTH_MS)
+    authTimer.unref()
+    let conn: string | null = null
+    let session: ServerSession | null = null
+    let hsTimer: NodeJS.Timeout | null = null
+
+    const admit = (ticket: string): void => {
+      clearTimeout(authTimer)
+      unpend()
+      const s = this.servers.get(serverId)
+      if (!s) {
+        send(ws, { t: 'offline' } satisfies RelayPhoneMsg)
+        return ws.close(CLOSE.offline, 'server offline')
+      }
+      const want = s.tickets.get(deviceId)
+      const got = Buffer.from(sha256Hex(ticket), 'hex')
+      if (!want || !timingSafeEqual(Buffer.from(want, 'hex'), got)) return ws.close(CLOSE.unauthorized, 'no valid relay ticket for this device')
+      if (s.phones.size >= (this.opts.maxPhonesPerServer ?? 64)) return ws.close(CLOSE.tryLater, 'too many connections')
+      let fromIp = 0
+      for (const x of s.ips.values()) if (x === ip) fromIp++
+      if (fromIp >= (this.opts.maxPhonesPerIp ?? 8)) return ws.close(CLOSE.tryLater, 'too many connections from this address')
+      let fromDevice = 0
+      for (const x of s.devices.values()) if (x === deviceId) fromDevice++
+      if (fromDevice >= (this.opts.maxPhonesPerDevice ?? 4)) return ws.close(CLOSE.tryLater, 'too many connections for this device')
+      const c = randomBytes(9).toString('base64url')
+      conn = c
+      session = s
+      s.phones.set(c, ws)
+      s.ips.set(c, ip)
+      s.devices.set(c, deviceId)
+      send(s.ws, { t: 'open', conn: c, deviceId } satisfies RelayToServerMsg)
+      send(ws, { t: 'ready' } satisfies RelayPhoneMsg)
+      // the server answers a real phone's handshake at once; an idle one does not keep a slot
+      hsTimer = setTimeout(() => {
+        if (s.phones.get(c) === ws && !s.answered.has(c)) ws.close(CLOSE.policy, 'handshake timeout')
+      }, this.opts.phoneHandshakeMs ?? 15_000)
+      hsTimer.unref()
+    }
 
     ws.on('message', (data) => {
       const parsed = RelayPhoneMsg.safeParse(parseJson(data))
       if (!parsed.success) return ws.close(CLOSE.policy, 'bad message')
       const msg = parsed.data
+      if (msg.t === 'ping') return send(ws, { t: 'pong' } satisfies RelayPhoneMsg)
+      if (!conn || !session) {
+        if (msg.t !== 'auth') return ws.close(CLOSE.unauthorized, 'auth first')
+        if (session === null && conn === null && ws.readyState === WebSocket.OPEN) return admit(msg.ticket)
+        return
+      }
       if (msg.t === 'frame') send(session.ws, { t: 'frame', conn, data: msg.data } satisfies RelayToServerMsg)
-      else if (msg.t === 'ping') send(ws, { t: 'pong' } satisfies RelayPhoneMsg)
     })
     ws.on('close', () => {
-      clearTimeout(hsTimer)
-      session.ips.delete(conn)
-      session.answered.delete(conn)
-      if (session.phones.get(conn) === ws) {
-        session.phones.delete(conn)
-        send(session.ws, { t: 'close', conn } satisfies RelayToServerMsg)
+      clearTimeout(authTimer)
+      if (hsTimer) clearTimeout(hsTimer)
+      unpend()
+      if (!conn || !session) return
+      const s = session
+      if (s.phones.get(conn) === ws) {
+        this.forget(s, conn)
+        send(s.ws, { t: 'close', conn } satisfies RelayToServerMsg)
+      } else {
+        s.ips.delete(conn)
+        s.answered.delete(conn)
       }
     })
     ws.on('error', () => ws.terminate())

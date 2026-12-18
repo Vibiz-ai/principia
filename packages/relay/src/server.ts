@@ -22,6 +22,9 @@ export interface RelayServerOptions {
   maxPhonesPerServer?: number
   maxPhonesPerIp?: number
   phoneHandshakeMs?: number
+  phoneAuthMs?: number
+  maxPendingPerIp?: number
+  maxPhonesPerDevice?: number
   clientIp?: (req: import('node:http').IncomingMessage) => string
 }
 

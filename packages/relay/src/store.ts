@@ -3,7 +3,6 @@
  * Queries use `$1…` placeholders; the SQLite adapter rewrites them to `?1…`. Times are epoch milliseconds.
  *
  * Tables
- *  - servers      serverId -> its Ed25519 key, bound on first use (later callers must sign with the same key)
  *  - push_tokens  one token per (serverId, deviceId) + the last collapse key, for burst collapsing
  *  - mailbox      peer envelopes; ack clears the envelope body at once, the row (for rate counting) goes at expiry
  */
@@ -17,7 +16,6 @@ export interface SqlAdapter {
 
 const SCHEMA = {
   postgres: [
-    `CREATE TABLE IF NOT EXISTS relay_servers (server_id TEXT PRIMARY KEY, sign_key TEXT NOT NULL, created_at BIGINT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS relay_push_tokens (server_id TEXT NOT NULL, device_id TEXT NOT NULL, provider TEXT NOT NULL,
       token TEXT NOT NULL, updated_at BIGINT NOT NULL, last_collapse TEXT, last_sent_at BIGINT, PRIMARY KEY (server_id, device_id))`,
     `CREATE TABLE IF NOT EXISTS relay_mailbox (seq BIGSERIAL PRIMARY KEY, recipient TEXT NOT NULL, sender TEXT NOT NULL,
@@ -25,7 +23,6 @@ const SCHEMA = {
       UNIQUE (recipient, env_id))`,
   ],
   sqlite: [
-    `CREATE TABLE IF NOT EXISTS relay_servers (server_id TEXT PRIMARY KEY, sign_key TEXT NOT NULL, created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS relay_push_tokens (server_id TEXT NOT NULL, device_id TEXT NOT NULL, provider TEXT NOT NULL,
       token TEXT NOT NULL, updated_at INTEGER NOT NULL, last_collapse TEXT, last_sent_at INTEGER, PRIMARY KEY (server_id, device_id))`,
     `CREATE TABLE IF NOT EXISTS relay_mailbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL, sender TEXT NOT NULL,
@@ -58,19 +55,6 @@ export class RelayStore {
 
   async migrate(): Promise<void> {
     for (const s of [...SCHEMA[this.db.dialect], ...INDEXES]) await this.db.query(s)
-  }
-
-  // ---- server identity binding ----
-
-  /** The key bound to this serverId, binding `key` if the id is new. Returns the bound key. */
-  async bindServer(serverId: string, key: string, now: number): Promise<string> {
-    await this.db.query(`INSERT INTO relay_servers (server_id, sign_key, created_at) VALUES ($1, $2, $3) ON CONFLICT (server_id) DO NOTHING`, [
-      serverId,
-      key,
-      now,
-    ])
-    const rows = await this.db.query<{ sign_key: string }>(`SELECT sign_key FROM relay_servers WHERE server_id = $1`, [serverId])
-    return rows[0]!.sign_key
   }
 
   // ---- push ----

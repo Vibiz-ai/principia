@@ -8,6 +8,7 @@ import type { Core } from './core.ts'
 import { fireTimes } from './cron.ts'
 import type { DaemonClient } from './daemon/types.ts'
 import type { Devices } from './devices.ts'
+import { guestAgentView } from './guest.ts'
 import type { Ctx, HandlerTable } from './dispatch.ts'
 import type { Inbox } from './inbox.ts'
 import { type ImportMovePorts, type ImporterApi, PEOPLE_COMMANDS, type PeopleApi } from './plugins.ts'
@@ -130,16 +131,21 @@ export function buildHandlers(s: Services): HandlerTable {
     async 'agent.list'(a, ctx) {
       return s.agents.list({ ...a, projectId: a.projectId ?? ownProject(ctx.caller) })
     },
-    async 'agent.get'(a) {
-      return s.agents.get(a.agentId)
+    async 'agent.get'(a, ctx) {
+      const agent = s.agents.get(a.agentId)
+      return ctx.caller.kind === 'guest' ? guestAgentView(agent) : agent
     },
     async 'agent.send'(a, ctx) {
       const c = ctx.caller
       const from = c.kind === 'agent' ? `agent ${c.agent.name} (${c.agent.id})` : c.kind === 'guest' ? 'a guest (shared chat)' : null
-      return s.agents.send(a.agentId, a.text, from)
+      const r = await s.agents.send(a.agentId, a.text, from)
+      return c.kind === 'guest' ? { ...r, agent: guestAgentView(r.agent) } : r
     },
-    async 'agent.read'(a) {
-      return s.agents.read(a.agentId, a.after, a.limit)
+    async 'agent.read'(a, ctx) {
+      const r = s.agents.read(a.agentId, a.after, a.limit)
+      // a guest sees the conversation with project secrets masked, as it sees the terminal
+      if (ctx.caller.kind !== 'guest') return r
+      return { ...r, items: r.items.map((i) => ({ ...i, text: s.core.redactor.mask(i.text) })) }
     },
     async 'agent.wait'(a) {
       return s.agents.wait(a.agentId, a.until, a.timeoutS)
@@ -161,7 +167,7 @@ export function buildHandlers(s: Services): HandlerTable {
       if (c.kind !== 'owner') throw new PrincipiaError('forbidden', 'only the owner writes into a terminal')
       return { agentId: a.agentId, writer: s.terminals.takeFor(a.agentId, c.deviceId, a.connId) }
     },
-    async 'terminal.get'(a) {
+    async 'terminal.get'(a, ctx) {
       s.agents.get(a.agentId)
       const procId = s.agents.procOf(a.agentId)
       let size: { cols: number; rows: number } | null = null
@@ -169,7 +175,8 @@ export function buildHandlers(s: Services): HandlerTable {
         const p = (await s.daemon.request('list', {})).procs.find((x) => x.procId === procId)
         if (p) size = { cols: p.cols, rows: p.rows }
       }
-      return { agentId: a.agentId, writer: s.terminals.writerOf(a.agentId), size }
+      // a guest never learns which of the owner's devices writes
+      return { agentId: a.agentId, writer: ctx.caller.kind === 'guest' ? null : s.terminals.writerOf(a.agentId), size }
     },
 
     // ---- runs and queue
@@ -267,6 +274,11 @@ export function buildHandlers(s: Services): HandlerTable {
     'share.create': people('share.create'),
     'share.list': people('share.list'),
     'share.revoke': people('share.revoke'),
+    async 'share.self'(_a, ctx) {
+      const c = ctx.caller
+      if (c.kind !== 'guest') throw new PrincipiaError('bad_request', 'share.self is for a guest link (call it with the share token)')
+      return { shareId: c.share.id, mode: c.share.mode, expiresAt: c.share.expiresAt, agent: guestAgentView(s.agents.get(c.share.agentId)) }
+    },
 
     // ---- ops
     async 'audit.list'(a) {

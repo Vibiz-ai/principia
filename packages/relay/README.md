@@ -8,30 +8,57 @@ sees serverId / deviceId / conn ids only), content-free Expo pushes, and peer ma
 
 - `node src/main.ts` — everything on one port (HTTP + WebSocket tunnel + hourly purge). Env: `PORT` (8080), `HOST`
   (0.0.0.0), `DATABASE_URL` (Postgres) or `RELAY_SQLITE_PATH` (SQLite; in-memory when neither is set),
-  `EXPO_ACCESS_TOKEN` (optional), `CRON_SECRET` (optional, enables `GET /v1/cron/purge`).
+  `EXPO_ACCESS_TOKEN` (optional), `CRON_SECRET` (optional, enables `GET /v1/cron/purge`), `RELAY_TRUST_PROXY=1`
+  (per-address caps use the last `X-Forwarded-For` entry; set in the image for Cloud Run).
 - `pnpm test` — SQLite and a real in-process Postgres (PGlite) for the store; a real relay on a random port for the
   tunnel.
 
-## Deploy (thelastapi) — not done yet
+## Deploy (Google Cloud Run) — live
 
-thelastapi hosting runs server code as request functions: **WebSocket servers do not run there**. So:
+thelastapi hosting runs request functions and cannot hold WebSockets, so the whole relay (`src/main.ts`) runs as a
+container on Cloud Run:
 
-- **Push + mailbox + purge cron** deploy to thelastapi as a Hono function: `pnpm --filter @principia/relay
-  bundle:function` writes `.deploy/` (bundled `src/index.js`, `package.json`, `vibiz.json` with
-  `"framework": "hono"` and the hourly purge cron). Then, with a project created for it (`vibiz init principia-relay
-  --resources hosting,database`, which adds `project_id` to the vibiz.json) run `vibiz deploy` in `.deploy/`. Postgres
-  comes from the project's `DATABASE_URL`; tables are created on first request.
-- **The tunnel** needs the long-running `src/main.ts` on a host that runs servers, pointed at the same `DATABASE_URL`
-  (so serverId key bindings are shared). Until then phones use the Tailscale fallback.
+- **Service** `principia-relay`, project `vibiz-468100`, region `europe-west8`:
+  https://principia-relay-549042264640.europe-west8.run.app — `--min-instances=1 --max-instances=2 --timeout=3600
+  --concurrency=1000 --session-affinity --cpu=1 --memory=512Mi --no-cpu-throttling`, service account
+  `principia-relay@vibiz-468100.iam.gserviceaccount.com`, public through `--no-invoker-iam-check` (the org policy
+  forbids `allUsers`; the relay authenticates every caller itself).
+- **Image** `europe-west8-docker.pkg.dev/vibiz-468100/principia/relay:<tag>`, built by Cloud Build from
+  `deploy/Dockerfile` (a one-file esbuild bundle, `pnpm --filter @principia/relay bundle:server`):
+  `gcloud builds submit --project vibiz-468100 --region europe-west8 --config packages/relay/deploy/cloudbuild.yaml
+  --ignore-file packages/relay/deploy/.gcloudignore --substitutions _TAG=<tag> .` (from the repo root), then
+  `gcloud run deploy principia-relay --image …:<tag>` (same flags as above).
+- **Postgres** is the dedicated thelastapi project `principia-relay` (`prj_01ma3ws3g2j3zap1h1tj11`, its own database,
+  nothing else in it). Its `DATABASE_URL` lives only in Secret Manager (`principia-relay-database-url`, readable by the
+  relay's service account) and reaches the container as an env var at run time; it is not in the image.
+- **WebSockets on Cloud Run** live at most `--timeout` (1 h), and a redeploy or instance restart drops them: both ends
+  redial on their own (principiad's `RelayTunnel` with backoff, re-sending its device tickets; the phone's tunnel
+  transport reconnects on the next call and its event stream with backoff). `packages/e2e` tests this.
+- **Two instances**: tunnel splicing is in memory, so a phone must land on the instance that holds its server's socket.
+  With concurrency 1000 Cloud Run keeps one instance for this load; if it ever runs two, a phone that lands on the
+  other one is told `offline` and falls back to Tailscale until it retries. Use `--max-instances=1` to rule that out.
+- **Live tests**: `RELAY_LIVE_URL=<url> pnpm --filter @principia/relay exec vitest run test/live.test.ts` (fresh random
+  identities, no real push).
+
+The function bundle (`bundle:function`, `.deploy/`, `vibiz.json`) is kept for hosting push + mailbox as thelastapi
+request functions, but it is not deployed: the Cloud Run service serves everything.
 
 ## Auth
 
-Every HTTP request carries `X-Principia-Key/At/Sig`: Ed25519 over
-`relayAuthString(method, relayAuthTarget(url), at, sha256hex(raw body))` — the target is the pathname **plus** its
-`?query` (a paged mailbox GET signs its `?cursor=`) — with `at` within 60 s. A serverId must be
-`base64url(sha256(key))[0..22]` of the key that presents it (push register/send, tunnel hello), so nobody can claim
-another server's id; it is also bound to that key in the store. The tunnel `hello` signs `helloSigningString(at,
-sha256hex(serverId))` (protocol relay.ts). Phones are not authenticated by the relay: the hs1/hs2 handshake proves the
-device to principiad, which closes any conn that fails it or sends no frame that decrypts within 30 s. The relay
-closes a phone conn the server has not answered within 15 s and allows at most 8 phone conns per client address per
-server (64 in all).
+- **Server HTTP requests** (push, mailbox) carry `X-Principia-Key/At/Sig`: Ed25519 over
+  `relayAuthString(method, relayAuthTarget(url), at, sha256hex(raw body))` — the target is the pathname **plus** its
+  `?query` (a paged mailbox GET signs its `?cursor=`) — with `at` within 60 s of the relay's clock.
+- **serverId = its key.** A serverId must equal `base64url(sha256(key))[0..22]` of the key that signs the request or
+  the tunnel `hello`. Nothing is bound on first use and there is no server table: the id is derived from the key, so
+  nobody can claim another server's id.
+- **Tunnel hello** signs `helloSigningString(at, sha256hex(serverId))` (protocol relay.ts).
+- **Phones** prove a relay ticket before they get a slot: their first message is `{t:'auth', ticket}`, where the
+  ticket is HKDF over X25519(device box key, server box key) (protocol relay.ts). principiad sends the relay the
+  SHA-256 of every paired, unrevoked device's ticket (`{t:'devices'}`, on welcome and on every device change); a phone
+  with no matching ticket is closed (4003) and the server never hears of it, and a device that leaves the list loses
+  its open conns. Until it proves its ticket a phone holds only a socket (at most 16 such per address, 5 s to prove).
+  After that: at most 64 phones per server, 8 per address and 4 per device, and a conn the server has not answered
+  within 15 s is closed. The hs1/hs2 handshake still proves the device to principiad, which closes any conn that
+  fails it or sends no frame that decrypts within 30 s.
+- **Mailbox**: the envelope's Ed25519 signature is checked, only `from` may put it, only the recipient may read or ack,
+  120 envelopes per hour per sender-recipient pair, 256 KB each, 7-day retention.

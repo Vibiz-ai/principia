@@ -1,5 +1,6 @@
 /** Wires principiad together: database, services, dispatcher, HTTP/WS on TCP and the unix socket, and the tickers. */
 import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { createServer, type Server } from 'node:http'
 import { join } from 'node:path'
 import { getRequestListener } from '@hono/node-server'
@@ -19,6 +20,7 @@ import { EventBus } from './events.ts'
 import { buildHandlers, type Services } from './handlers.ts'
 import { buildApp, type Transport } from './http.ts'
 import { Inbox } from './inbox.ts'
+import { ensurePrivateDir, isOwnerToken, removeOwnerToken, writeOwnerToken } from './local-auth.ts'
 import { createLogger, type Level } from './log.ts'
 import type { ImporterApi, PeopleApi } from './plugins.ts'
 import { Projects } from './projects.ts'
@@ -61,6 +63,8 @@ export interface Principiad {
   dispatcher: Dispatcher
   stream: Stream
   app(transport: Transport): ReturnType<typeof buildApp>
+  /** the unix socket's current owner token (null before listen()) */
+  ownerToken(): string | null
   resolveBearer(token: string): Caller
   /** one pass of every periodic job (tests call it with a fake clock) */
   tick(now?: number): Promise<void>
@@ -154,9 +158,12 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     }
   }
 
+  // the unix socket's owner token: issued at listen(), checked on the socket only (local-auth.ts)
+  let ownerToken: string | null = null
+  const ownerCheck = (t: string | null): boolean => isOwnerToken(ownerToken, t)
   const dispatcher = new Dispatcher(core, { handlers: buildHandlers(services), approvals, agents, queue, resolveRef })
-  const stream = new Stream({ core, agents, daemon: o.daemon, terminals, serverId: () => devices.identity().serverId, resolveBearer })
-  const httpDeps = { dispatcher, agents, log, resolveBearer, webDir: config.webDir }
+  const stream = new Stream({ core, agents, daemon: o.daemon, terminals, serverId: () => devices.identity().serverId, resolveBearer, isOwnerToken: ownerCheck })
+  const httpDeps = { dispatcher, agents, log, resolveBearer, isOwnerToken: ownerCheck, webDir: config.webDir }
   // a revoked device / share / contact loses its open streams at once, not only its next command
   dispatcher.onOk((cmd) => {
     if (/^(device|share|contact)\./.test(cmd)) stream.revalidate()
@@ -232,13 +239,18 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     dispatcher,
     stream,
     app: (t) => buildApp(httpDeps, t),
+    ownerToken: () => ownerToken,
     resolveBearer,
     tick,
     tunnel,
     async listen() {
       const tcp = await serve('tcp', (s) => new Promise((res, rej) => s.once('error', rej).listen(config.port, config.host, () => res())))
       if (config.tailnetHost) await serve('tcp', (s) => new Promise((res, rej) => s.once('error', rej).listen(config.port, config.tailnetHost!, () => res())))
+      // the socket's dir must be ours alone (0700): refuse to start otherwise; then the socket 0600 and the owner token
+      ensurePrivateDir(config.runDir)
+      ensurePrivateDir(dirname(config.socketPath))
       if (existsSync(config.socketPath)) unlinkSync(config.socketPath)
+      ownerToken = writeOwnerToken(config.socketPath)
       await serve('unix', (s) => new Promise((res, rej) => s.once('error', rej).listen(config.socketPath, () => res())))
       chmodSync(config.socketPath, 0o600)
       timer = setInterval(() => void tick(), TICK_MS)
@@ -251,6 +263,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     },
     async close() {
       if (timer) clearInterval(timer)
+      if (ownerToken) removeOwnerToken(config.socketPath, ownerToken)
       tunnel?.close()
       stream.close()
       agents.stop()

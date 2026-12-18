@@ -1,5 +1,5 @@
 /**
- * The relay (packages/relay), a small Node service hosted on thelastapi. It does three things and sees routing ids
+ * The relay (packages/relay), a small Node service (on Google Cloud Run). It does three things and sees routing ids
  * only, never content:
  *
  *  1. Tunnel   phone <-> server. The server dials OUT (no inbound ports) and keeps one WebSocket open; phones connect
@@ -32,7 +32,7 @@ export const RELAY_PROTOCOL = 1
 export const RELAY_PATHS = {
   /** WS: the server's outbound connection */
   server: '/v1/tunnel/server',
-  /** WS: a phone's connection, ?serverId=…&deviceId=… */
+  /** WS: a phone's connection, ?serverId=…&deviceId=…; first message {t:'auth', ticket} */
   phone: '/v1/tunnel/phone',
   pushRegister: '/v1/push/register',
   pushUnregister: '/v1/push/unregister',
@@ -53,12 +53,26 @@ export const TUNNEL_MAX_FRAME_BYTES = 1024 * 1024
  * `principia-relay-v1\n<method>\n<target>\n<at>\n<sha256 hex of body>`; `at` must be within 60s of the relay's clock.
  * <target> is the request target as sent: the URL pathname plus `?query` when there is one (no scheme, host or
  * fragment), so query parameters are signed too. Headers: X-Principia-Key (public key), X-Principia-At, X-Principia-Sig.
- * A serverId is bound to the first sign key that uses it (no rebind; a lost key needs the relay operator).
+ * A serverId is not registered anywhere: it IS the hash of its sign key (`serverIdOfKey`, base64url(sha256(key))
+ * cut to 22 chars), so whoever signs with that key owns that id and nobody can claim another server's id.
  *
- * Phones do NOT authenticate to the relay (their sign key is behind Face ID): the relay splices any phone to the
- * server it names, capped per server; the tunnel handshake proves the device to principiad, which sends
- * {t:'close', conn} when it fails. Peer invite codes have no relay directory yet: only link invites work.
+ * Phones prove a RELAY TICKET before the relay gives them a slot on a server (their sign key is behind Face ID, so
+ * they do not sign to the relay). The ticket is a static secret both ends derive from the pairing keys:
+ *   ticket = base64url(HKDF-SHA256(ikm = X25519(deviceBox, serverBox), salt = utf8(RELAY_TICKET_SALT),
+ *                                  info = utf8(serverId + "\n" + deviceId), 32))
+ * principiad sends the relay {t:'devices'} with sha256hex(utf8(ticket)) for every paired, unrevoked device (on
+ * welcome and whenever a device changes); a phone's first message is {t:'auth', ticket}. A phone with no valid
+ * ticket never reaches the server, and a revoked device's open conns are closed when the list changes. The tunnel
+ * handshake still proves the device to principiad (the ticket only gates relay slots).
+ * Peer invite codes have no relay directory yet: only link invites work.
  */
+export const RELAY_TICKET_SALT = 'principia-relay-ticket-v1'
+/** how long the relay waits for a phone's `auth` before closing it */
+export const RELAY_PHONE_AUTH_MS = 5_000
+/** HKDF info for a device's relay ticket */
+export function relayTicketInfo(serverId: string, deviceId: string): string {
+  return `${serverId}\n${deviceId}`
+}
 export const RELAY_AUTH_HEADERS = { key: 'x-principia-key', at: 'x-principia-at', sig: 'x-principia-sig' } as const
 export function relayAuthString(method: string, path: string, at: string, bodySha256Hex: string): string {
   return `principia-relay-v1\n${method.toUpperCase()}\n${path}\n${at}\n${bodySha256Hex}`
@@ -88,6 +102,11 @@ export const RelayServerMsg = z.discriminatedUnion('t', [
   z.object({ t: z.literal('frame'), conn: z.string(), data: B64u }),
   z.object({ t: z.literal('close'), conn: z.string(), reason: z.string().optional() }),
   z.object({ t: z.literal('ping') }),
+  /** the full list of phones allowed a slot (replaces the previous list): sha256 hex of each device's relay ticket */
+  z.object({
+    t: z.literal('devices'),
+    tickets: z.array(z.object({ deviceId: DeviceId, hash: z.string().regex(/^[0-9a-f]{64}$/) })).max(1000),
+  }),
 ])
 export type RelayServerMsg = z.infer<typeof RelayServerMsg>
 
@@ -102,8 +121,13 @@ export const RelayToServerMsg = z.discriminatedUnion('t', [
 ])
 export type RelayToServerMsg = z.infer<typeof RelayToServerMsg>
 
-/** Phone <-> relay: only opaque frames once connected (the relay closes the socket when the server is offline). */
+/**
+ * Phone <-> relay: the phone's first message is `auth` (its relay ticket); then only opaque frames (the relay closes
+ * the socket when the server is offline). The relay answers a good `auth` with `ready`.
+ */
 export const RelayPhoneMsg = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('auth'), ticket: B64u }),
+  z.object({ t: z.literal('ready') }),
   z.object({ t: z.literal('frame'), data: B64u }),
   z.object({ t: z.literal('offline') }),
   z.object({ t: z.literal('ping') }),

@@ -2,7 +2,8 @@
  * How the CLI reaches principiad, in this order:
  *   1. --url / --socket flags
  *   2. $PRINCIPIA_URL + $PRINCIPIA_TOKEN (agents get these at spawn, protocol AGENT_ENV)
- *   3. principiad's unix socket on this machine (the owner's CLI on the server; no token: the 0600 socket is the auth)
+ *   3. principiad's unix socket on this machine (the owner's CLI on the server), with the owner token principiad
+ *      writes next to it (OWNER_TOKEN_NAME, 0600), read here on its own; an explicit or agent token wins
  *   4. the saved login ($XDG_CONFIG_HOME/principia/cli.json: {url, token}, a device token) — `principia login`
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs'
@@ -18,6 +19,7 @@ import {
   MAX_RESPONSE_BYTES,
   PROTOCOL_VERSION,
   PrincipiaError,
+  OWNER_TOKEN_NAME,
   SERVER_SOCKET_NAME,
   type CmdRequest,
 } from '@principia/protocol'
@@ -73,14 +75,35 @@ export function socketCandidates(env: Env): string[] {
   return dirs.map((d) => join(d, SERVER_SOCKET_NAME))
 }
 
-export function resolveEndpoint(opts: ConnectOpts, env: Env, exists: (p: string) => boolean = existsSync): Endpoint {
+/** The owner token next to a socket (principiad rewrites it on every start), or null when it is not readable. */
+export function readOwnerToken(socketPath: string): string | null {
+  try {
+    const t = readFileSync(join(dirname(socketPath), OWNER_TOKEN_NAME), 'utf8').trim()
+    return t || null
+  } catch {
+    return null
+  }
+}
+
+/** On the socket, a caller with no token of its own (not an agent, no --auth-token) uses the owner token. */
+function socketEndpoint(path: string, token: string | undefined, ownerToken: (p: string) => string | null): Endpoint {
+  const t = token ?? ownerToken(path) ?? undefined
+  return { kind: 'socket', path, ...(t ? { token: t } : {}) }
+}
+
+export function resolveEndpoint(
+  opts: ConnectOpts,
+  env: Env,
+  exists: (p: string) => boolean = existsSync,
+  ownerToken: (socketPath: string) => string | null = readOwnerToken,
+): Endpoint {
   const token = opts.authToken ?? env[AGENT_ENV.token]
-  if (opts.socket) return { kind: 'socket', path: opts.socket, ...(token ? { token } : {}) }
+  if (opts.socket) return socketEndpoint(opts.socket, token, ownerToken)
   if (opts.url) return { kind: 'http', url: opts.url, ...(token ? { token } : {}) }
   const envUrl = env[AGENT_ENV.url]
   if (envUrl) return { kind: 'http', url: envUrl, ...(token ? { token } : {}) }
   const sock = socketCandidates(env).find(exists)
-  if (sock) return { kind: 'socket', path: sock, ...(token ? { token } : {}) }
+  if (sock) return socketEndpoint(sock, token, ownerToken)
   const login = readLogin(env)
   if (login) {
     const t = opts.authToken ?? login.token

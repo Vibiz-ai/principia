@@ -4,6 +4,7 @@ import { App, Connect } from './App.tsx'
 import { createHttpClient } from './lib/client.ts'
 import { ClientProvider } from './lib/hooks.tsx'
 import { clearToken, loadToken, saveToken } from './lib/pairing.ts'
+import { GuestView, parseGuestLink } from './screens/Guest.tsx'
 import './styles.css'
 
 function Root() {
@@ -34,8 +35,16 @@ function Root() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Root />
-  </StrictMode>,
-)
+/** A share link (/guest/s/<id>#<token>): only that share's token, never the owner's saved one, and never stored. */
+function Guest({ token }: { token: string }) {
+  const client = useMemo(() => createHttpClient({ token, live: true }), [token])
+  useEffect(() => () => client.stream.close(), [client])
+  return (
+    <ClientProvider client={client}>
+      <GuestView />
+    </ClientProvider>
+  )
+}
+
+const guest = parseGuestLink(globalThis.location)
+createRoot(document.getElementById('root')!).render(<StrictMode>{guest ? <Guest token={guest.token} /> : <Root />}</StrictMode>)

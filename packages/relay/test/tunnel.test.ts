@@ -9,6 +9,8 @@ import {
   generateBoxKeyPair,
   generateSignKeyPair,
   helloSigningString,
+  relayTicket,
+  sha256Hex,
   signDetached,
   type KeyPair,
   serverIdOfKey,
@@ -98,28 +100,51 @@ describe('tunnel splicing through a running relay', () => {
     return s
   }
   const phonePath = (dev: string, id = serverId) => `/v1/tunnel/phone?serverId=${id}&deviceId=${dev}`
+  /** each test device's relay ticket (random here: the relay only checks its hash) */
+  const tickets = new Map<string, string>()
+  const ticketOf = (dev: string) => {
+    if (!tickets.has(dev)) tickets.set(dev, b64u(Buffer.from(dev.padEnd(32, 'x'))))
+    return tickets.get(dev)!
+  }
+  /** the server tells the relay which devices may have a slot */
+  const allow = (server: Client, devs: string[]) => server.send({ t: 'devices', tickets: devs.map((d) => ({ deviceId: d, hash: sha256Hex(ticketOf(d)) })) })
+  /** a phone that proves its ticket (the server must have allowed it) */
+  async function phone(dev: string, ticket = ticketOf(dev)) {
+    const p = client(phonePath(dev))
+    await p.opened()
+    p.send({ t: 'auth', ticket })
+    return p
+  }
+  async function ready(p: Client) {
+    expect(await p.next()).toEqual({ t: 'ready' })
+    return p
+  }
 
   it('splices an end-to-end encrypted session; the relay only ever carries ciphertext', async () => {
     const srvStatic = generateBoxKeyPair()
     const devStatic = generateBoxKeyPair()
     const dev = deviceId()
     const server = await connectServer()
+    // the ticket both ends derive from the pairing keys (protocol relay.ts); the relay sees only its hash
+    const ticket = relayTicket(devStatic, srvStatic.publicKey, serverId, dev)
+    expect(relayTicket(srvStatic, devStatic.publicKey, serverId, dev)).toBe(ticket)
+    tickets.set(dev, ticket)
+    allow(server, [dev])
 
-    const phone = client(phonePath(dev))
-    await phone.opened()
+    const phoneC = await ready(await phone(dev))
     const open = await server.next<Extract<RelayToServerMsg, { t: 'open' }>>()
     expect(open).toMatchObject({ t: 'open', deviceId: dev })
 
     // handshake: plaintext hs1/hs2 carrying only ephemeral public keys
     const ephC = generateBoxKeyPair()
-    phone.send({ t: 'frame', data: b64u(Buffer.from(JSON.stringify({ t: 'hs1', v: 1, deviceId: dev, e: ephC.publicKey }))) })
+    phoneC.send({ t: 'frame', data: b64u(Buffer.from(JSON.stringify({ t: 'hs1', v: 1, deviceId: dev, e: ephC.publicKey }))) })
     const hs1Frame = await server.next()
     expect(hs1Frame).toMatchObject({ t: 'frame', conn: open.conn })
     const hs1 = TunnelHandshake.parse(JSON.parse(fromB64u(hs1Frame.data).toString()))
     if (hs1.t !== 'hs1') throw new Error('expected hs1')
     const ephS = generateBoxKeyPair()
     server.send({ t: 'frame', conn: open.conn, data: b64u(Buffer.from(JSON.stringify({ t: 'hs2', v: 1, e: ephS.publicKey }))) })
-    const hs2 = TunnelHandshake.parse(JSON.parse(fromB64u((await phone.next()).data).toString()))
+    const hs2 = TunnelHandshake.parse(JSON.parse(fromB64u((await phoneC.next()).data).toString()))
     if (hs2.t !== 'hs2') throw new Error('expected hs2')
 
     const common = { deviceId: dev, serverId, ephC: hs1.e, ephS: hs2.e }
@@ -129,7 +154,7 @@ describe('tunnel splicing through a running relay', () => {
     // a command inside the tunnel
     const secret = 'deploy-the-thing-with-token-SUPERSECRET'
     const cmd: TunnelInner = { t: 'cmd', id: 1, req: { cmd: 'status', args: { note: secret }, idempotencyKey: 'idem-key-0001', wait: false } as never }
-    phone.send({ t: 'frame', data: phoneCipher.encrypt(JSON.stringify(cmd)) })
+    phoneC.send({ t: 'frame', data: phoneCipher.encrypt(JSON.stringify(cmd)) })
     const atServer = await server.next()
     // what crossed the relay: opaque, no plaintext, no recognisable JSON
     expect(atServer.t).toBe('frame')
@@ -141,7 +166,7 @@ describe('tunnel splicing through a running relay', () => {
     // and the answer back
     const res = { t: 'cmd.res', id: 1, res: { status: 'ok', result: { up: true } } }
     server.send({ t: 'frame', conn: open.conn, data: serverCipher.encrypt(JSON.stringify(res)) })
-    const back = await phone.next()
+    const back = await phoneC.next()
     expect(JSON.parse(phoneCipher.decrypt(back.data).toString())).toEqual(res)
 
     // a frame the relay dropped (or reordered) is detected: the next one fails the counter check
@@ -151,11 +176,12 @@ describe('tunnel splicing through a running relay', () => {
 
   it('routes several phones to the right conn and tells the server when one leaves', async () => {
     const server = await connectServer()
-    const a = client(phonePath(deviceId()))
+    const [da, db] = [deviceId(), deviceId()]
+    allow(server, [da, db])
+    const a = await ready(await phone(da))
     const oa = await server.next()
-    const b = client(phonePath(deviceId()))
+    const b = await ready(await phone(db))
     const ob = await server.next()
-    await Promise.all([a.opened(), b.opened()])
     expect(oa.conn).not.toBe(ob.conn)
 
     server.send({ t: 'frame', conn: ob.conn, data: 'Zm9y' })
@@ -182,7 +208,9 @@ describe('tunnel splicing through a running relay', () => {
 
   it('phones learn when their server goes away', async () => {
     const server = await connectServer()
-    const p = client(phonePath(deviceId()))
+    const dev = deviceId()
+    allow(server, [dev])
+    const p = await ready(await phone(dev))
     await server.next()
     server.close()
     expect(await p.next()).toEqual({ t: 'offline' })
@@ -217,9 +245,10 @@ describe('tunnel splicing through a running relay', () => {
     const first = await connectServer()
     const second = await connectServer()
     expect((await first.closed).code).toBe(CLOSE.replaced)
-    const p = client(phonePath(deviceId()))
+    const dev = deviceId()
+    allow(second, [dev])
+    await ready(await phone(dev))
     expect(await second.next()).toMatchObject({ t: 'open' })
-    await p.opened()
     expect(relay.hub.stats()).toEqual([{ serverId, phones: 1 }])
   })
 
@@ -227,21 +256,65 @@ describe('tunnel splicing through a running relay', () => {
     await relay.close()
     relay = await startRelay({ store, push: async () => ({ ok: true }), maxPhonesPerIp: 2, phoneHandshakeMs: 300 })
     const server = await connectServer()
-    const a = client(phonePath(deviceId()))
-    const b = client(phonePath(deviceId()))
-    await a.opened()
+    const devs = [deviceId(), deviceId(), deviceId()]
+    allow(server, devs)
+    const a = await ready(await phone(devs[0]!))
     const openA = await server.next<Extract<RelayToServerMsg, { t: 'open' }>>()
-    await b.opened()
+    await ready(await phone(devs[1]!))
     await server.next()
     // a third from the same address is refused at once
-    const c = client(phonePath(deviceId()))
+    const c = await phone(devs[2]!)
     expect((await c.closed).code).toBe(CLOSE.tryLater)
     expect(relay.hub.stats()[0]!.phones).toBe(2)
     // the server answers a's handshake; b never gets an answer and loses its slot
     server.send({ t: 'frame', conn: openA.conn, data: 'YQ' })
     expect(await a.next()).toEqual({ t: 'frame', data: 'YQ' })
-    expect((await b.closed).code).toBe(CLOSE.policy)
+    await new Promise((r) => setTimeout(r, 500))
     expect(relay.hub.stats()[0]!.phones).toBe(1)
+  })
+
+  it('phones must prove a relay ticket before they get a slot; the server never hears of the others', async () => {
+    await relay.close()
+    relay = await startRelay({ store, push: async () => ({ ok: true }), phoneAuthMs: 300 })
+    const server = await connectServer()
+    const good = deviceId()
+    allow(server, [good])
+
+    // an unknown device, a wrong ticket, frames before auth, and silence: all closed, none reach the server
+    const unknown = await phone(deviceId())
+    expect((await unknown.closed).code).toBe(CLOSE.unauthorized)
+    const wrong = await phone(good, b64u(Buffer.from('not-the-ticket-not-the-ticket-xx')))
+    expect((await wrong.closed).code).toBe(CLOSE.unauthorized)
+    const eager = client(phonePath(good))
+    await eager.opened()
+    eager.send({ t: 'frame', data: 'YQ' })
+    expect((await eager.closed).code).toBe(CLOSE.unauthorized)
+    const silent = client(phonePath(good))
+    await silent.opened()
+    expect((await silent.closed).code).toBe(CLOSE.unauthorized)
+    expect(relay.hub.stats()).toEqual([{ serverId, phones: 0 }])
+
+    // the real device gets in; the first message the server sees is its open
+    const p = await ready(await phone(good))
+    const opened = await server.next()
+    expect(opened).toMatchObject({ t: 'open', deviceId: good })
+    // revoked (gone from the list): its open conn is closed at once and the server is told
+    allow(server, [])
+    expect((await p.closed).code).toBe(CLOSE.unauthorized)
+    expect(await server.next()).toEqual({ t: 'close', conn: opened.conn, reason: 'device no longer allowed' })
+    expect(relay.hub.stats()).toEqual([{ serverId, phones: 0 }])
+  })
+
+  it('caps phones still proving their ticket per address, without touching server slots', async () => {
+    await relay.close()
+    relay = await startRelay({ store, push: async () => ({ ok: true }), maxPendingPerIp: 2, phoneAuthMs: 2000 })
+    await connectServer()
+    const a = client(phonePath(deviceId()))
+    const b = client(phonePath(deviceId()))
+    await Promise.all([a.opened(), b.opened()])
+    const c = client(phonePath(deviceId()))
+    expect((await c.closed).code).toBe(CLOSE.tryLater)
+    expect(relay.hub.stats()).toEqual([{ serverId, phones: 0 }])
   })
 
   it('rejects phones without a valid deviceId and unknown paths', async () => {

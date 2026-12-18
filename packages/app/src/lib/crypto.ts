@@ -8,6 +8,7 @@ import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { hkdf } from '@noble/hashes/hkdf.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { concatBytes } from '@noble/hashes/utils.js'
+import { RELAY_TICKET_SALT, relayTicketInfo } from '@principia/protocol'
 import { fromB64u, toB64u, utf8 } from './b64u.ts'
 
 export interface KeyPair {
@@ -56,6 +57,15 @@ export function verifyText(message: string, signatureB64u: string, signPublicB64
 }
 
 // ---- tunnel ---------------------------------------------------------------------------------------------------
+
+/**
+ * This device's relay ticket (protocol relay.ts): HKDF-SHA256(X25519(deviceBox, serverBox), salt RELAY_TICKET_SALT,
+ * info "serverId\ndeviceId"), base64url. The phone's first relay message proves it; principiad derives the same.
+ */
+export function relayTicket(p: { serverId: string; deviceId: string; boxSecret: Uint8Array; serverBoxPublic: Uint8Array }): string {
+  const ikm = x25519.getSharedSecret(p.boxSecret, p.serverBoxPublic)
+  return toB64u(hkdf(sha256, ikm, utf8(RELAY_TICKET_SALT), utf8(relayTicketInfo(p.serverId, p.deviceId)), 32))
+}
 
 export interface TunnelKeys {
   c2s: Uint8Array

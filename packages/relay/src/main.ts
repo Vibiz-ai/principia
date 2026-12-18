@@ -1,11 +1,20 @@
 /**
  * Entry for a host that runs servers: `node src/main.ts` (Node 22.18+, TypeScript from source).
  * Env: PORT (default 8080), HOST (default 0.0.0.0), DATABASE_URL (Postgres; else RELAY_SQLITE_PATH or in-memory
- * SQLite), EXPO_ACCESS_TOKEN (optional), CRON_SECRET (optional, enables GET /v1/cron/purge).
+ * SQLite), EXPO_ACCESS_TOKEN (optional), CRON_SECRET (optional, enables GET /v1/cron/purge), RELAY_TRUST_PROXY=1
+ * behind a proxy that appends the client address to X-Forwarded-For (Cloud Run): per-address caps use that address.
  */
+import type { IncomingMessage } from 'node:http'
 import { expoPushSender } from './push.ts'
 import { startRelay } from './server.ts'
 import { storeFromEnv } from './store.ts'
+
+/** The address the proxy saw: the LAST X-Forwarded-For entry (earlier ones are whatever the client sent). */
+function forwardedFor(req: IncomingMessage): string {
+  const h = req.headers['x-forwarded-for']
+  const v = (Array.isArray(h) ? h.join(',') : (h ?? '')).split(',').map((x) => x.trim()).filter(Boolean)
+  return v[v.length - 1] ?? req.socket.remoteAddress ?? ''
+}
 
 const store = await storeFromEnv()
 const relay = await startRelay({
@@ -14,6 +23,7 @@ const relay = await startRelay({
   port: Number(process.env.PORT ?? 8080),
   hostname: process.env.HOST ?? '0.0.0.0',
   ...(process.env.CRON_SECRET ? { cronSecret: process.env.CRON_SECRET } : {}),
+  ...(process.env.RELAY_TRUST_PROXY === '1' ? { clientIp: forwardedFor } : {}),
   log: (m) => console.log(`[relay] ${m}`),
 })
 console.log(`[relay] listening on :${relay.port} (${store.db.dialect})`)

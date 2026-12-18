@@ -8,7 +8,7 @@ const TerminalView = lazy(() => import('./Terminal.tsx').then((m) => ({ default:
 const PAGE = 500
 const MAX_PAGES = 20
 
-function Transcript({ items }: { items: TranscriptItem[] }) {
+export function Transcript({ items }: { items: TranscriptItem[] }) {
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'end' })

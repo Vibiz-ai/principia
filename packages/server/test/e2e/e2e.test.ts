@@ -136,7 +136,9 @@ class Stream {
         } else if (m.t === 'term.size') this.sizes.push({ cols: m.cols, rows: m.rows })
       })
     })
-    this.ws.on('open', () => this.ws.send(JSON.stringify({ t: 'hello', protocol: '2.0' })))
+    // the owner on the socket presents the owner token principiad wrote next to it (as the CLI does on its own)
+    const token = readFileSync(join(runDir, 'owner.token'), 'utf8').trim()
+    this.ws.on('open', () => this.ws.send(JSON.stringify({ t: 'hello', protocol: '2.0', token })))
   }
   send(m: unknown) {
     this.ws.send(JSON.stringify(m))

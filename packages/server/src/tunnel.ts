@@ -12,7 +12,18 @@
  * handshake problem, closes that phone's connection. The relay sees routing ids and ciphertext only.
  */
 import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, type KeyObject } from 'node:crypto'
-import { CmdRequest, helloSigningString, PrincipiaError, RELAY_PATHS, RelayToServerMsg, TunnelHandshake, TunnelInner, type RelayServerMsg } from '@principia/protocol'
+import {
+  CmdRequest,
+  helloSigningString,
+  PrincipiaError,
+  RELAY_PATHS,
+  RELAY_TICKET_SALT,
+  relayTicketInfo,
+  RelayToServerMsg,
+  TunnelHandshake,
+  TunnelInner,
+  type RelayServerMsg,
+} from '@principia/protocol'
 import WebSocket from 'ws'
 import type { Caller } from './auth.ts'
 import type { Core } from './core.ts'
@@ -54,6 +65,15 @@ export class FrameCipher {
     d.setAuthTag(sealed.subarray(sealed.length - 16))
     return Buffer.concat([d.update(sealed.subarray(0, sealed.length - 16)), d.final()])
   }
+}
+
+/**
+ * A device's relay ticket (protocol relay.ts): HKDF-SHA256(X25519(serverBox, deviceBox), salt RELAY_TICKET_SALT,
+ * info "serverId\ndeviceId"), base64url. The phone derives the same from its side; the relay gets only its hash.
+ */
+export function relayTicketFor(p: { serverId: string; deviceId: string; staticSPriv: Buffer; deviceBoxPublic: Buffer }): string {
+  const ikm = dh(xPriv(p.staticSPriv), xPub(p.deviceBoxPublic))
+  return Buffer.from(hkdfSync('sha256', ikm, Buffer.from(RELAY_TICKET_SALT), relayTicketInfo(p.serverId, p.deviceId), 32)).toString('base64url')
 }
 
 /** The server side of the handshake: our ephemeral public key and both directions' ciphers. */
@@ -104,8 +124,28 @@ export class RelayTunnel {
   /** when the relay last sent anything (a half-open link sends nothing: it is cut and redialed) */
   private lastHeard = 0
 
+  private unsub: (() => void) | null = null
+
   constructor(d: TunnelDeps) {
     this.d = d
+  }
+
+  /** The relay's allow list: sha256(ticket) of every paired, unrevoked device (sent on welcome and on any change). */
+  private sendDevices(): void {
+    if (!this.welcomed) return
+    const serverId = this.d.devices.identity().serverId
+    const staticSPriv = Buffer.from(this.d.keys.box.privateKey, 'base64url')
+    const tickets = this.d.devices
+      .list(false)
+      .filter((dev) => !dev.revokedAt && dev.boxPublicKey)
+      .slice(0, 1000)
+      .map((dev) => ({
+        deviceId: dev.id,
+        hash: createHash('sha256')
+          .update(relayTicketFor({ serverId, deviceId: dev.id, staticSPriv, deviceBoxPublic: Buffer.from(dev.boxPublicKey, 'base64url') }))
+          .digest('hex'),
+      }))
+    this.raw({ t: 'devices', tickets })
   }
 
   /** true once the relay said welcome on the current connection */
@@ -115,6 +155,9 @@ export class RelayTunnel {
 
   start(): void {
     if (this.closed || this.ws) return
+    this.unsub ??= this.d.core.bus.subscribe((ev) => {
+      if (ev.body.type === 'device.updated') this.sendDevices()
+    })
     const url = this.d.relayUrl.replace(/\/+$/, '').replace(/^http(s?):/, 'ws$1:') + RELAY_PATHS.server
     const WS = this.d.WebSocketImpl ?? WebSocket
     const ws = new WS(url, { maxPayload: 2 * 1024 * 1024 })
@@ -160,6 +203,8 @@ export class RelayTunnel {
 
   close(): void {
     this.closed = true
+    this.unsub?.()
+    this.unsub = null
     if (this.ping) clearInterval(this.ping)
     for (const p of this.phones.values()) p.stream?.close()
     this.phones.clear()
@@ -186,6 +231,7 @@ export class RelayTunnel {
       case 'welcome':
         this.welcomed = true
         this.backoff = 500
+        this.sendDevices()
         this.d.core.log.info('relay tunnel up', { relay: this.d.relayUrl })
         return
       case 'pong':

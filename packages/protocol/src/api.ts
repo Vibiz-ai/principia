@@ -38,10 +38,17 @@ export const DEFAULT_PORT = 7433
 /**
  * Where things live on the server. principiad and the session daemon share one run dir: $PRINCIPIA_RUN_DIR, else
  * /run/principia (system units) or %t/principia = /run/user/<uid>/principia (the shipped user units, needed for
- * systemd-run --user memory caps). principiad's own 0600 unix socket (owner CLI, no token) is SERVER_SOCKET_NAME in
- * that dir; the daemon's is daemon.daemonSocketName(proto).
+ * systemd-run --user memory caps). The run dir must be 0700 and owned by the service user (principiad refuses to start
+ * otherwise). principiad's own 0600 unix socket is SERVER_SOCKET_NAME in that dir; the daemon's is
+ * daemon.daemonSocketName(proto).
+ *
+ * Over the socket, the owner is whoever presents the OWNER TOKEN: a random bearer principiad writes (0600) to
+ * OWNER_TOKEN_NAME next to its socket on every start. The CLI reads it on its own; agents are given only their own
+ * agent token (AGENT_ENV) and so act as agents. A socket caller with no token is `public`. The owner token is
+ * accepted on the socket only, never over TCP.
  */
 export const SERVER_SOCKET_NAME = 'principiad-v2.sock'
+export const OWNER_TOKEN_NAME = 'owner.token'
 /** Binary names on PATH (systemd units, `principia service install`, the CLI's "start the server"). */
 export const BINARIES = { server: 'principiad', daemon: 'principia-daemon', cli: 'principia' } as const
 /**

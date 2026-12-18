@@ -642,6 +642,15 @@ export const COMMANDS = [
     scope: 'owner',
     ...read,
   }),
+  cmd({
+    name: 'share.self',
+    summary: 'A guest link: which agent it shares, Watch or Work here, until when (guests only)',
+    args: z.object({}),
+    /** agent: the shared agent as a guest sees it (no project, worktree, session, cost or limits) */
+    result: z.object({ shareId: ShareId, mode: z.enum(['watch', 'work']), expiresAt: Timestamp, agent: Agent }),
+    scope: 'guest',
+    ...read,
+  }),
   cmd({ name: 'share.revoke', summary: 'Revoke a share', args: z.object({ shareId: ShareId }), result: Share, scope: 'owner', approval: 'none', mutates: true, idempotent: true }),
 
   // ---- audit, backups, runtimes ------------------------------------------------------------------------------

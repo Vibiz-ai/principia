@@ -130,3 +130,4 @@ details.msg pre { white-space: pre-wrap; word-break: break-word; max-height: 40v
 
 .connect { max-width: 420px; margin: 12vh auto 0; padding: 0 20px; }
 .connect h1 { font-size: 30px; margin-bottom: 8px; }
+.badge-mode { margin-left: auto; padding: 2px 8px; border-radius: 10px; background: var(--accent, #0081C0); color: #fff; font-size: 12px; }
