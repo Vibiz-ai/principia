@@ -358,9 +358,11 @@ describe('end to end: daemon + principiad + CLI + stand-in agent', () => {
       await srv.tick(clock.now())
       expect((await call('agent.list', {})).items).toHaveLength(0)
       clock.set('2026-12-18T08:00:20.000Z')
-      await srv.tick(clock.now())
-      await srv.tick(clock.now())
+      // a tick that finds another tick still running (the one listen() starts) returns at once without work, so
+      // keep ticking until the slot fires (on a slower box the first tick is still in its hourly chores here)
       const agents = await until('routine agent', async () => {
+        await srv!.tick(clock.now())
+        await sleep(100)
         const items = (await call('agent.list', {})).items
         return items.length ? items : null
       })
