@@ -1,4 +1,0 @@
-[project]
-name = "ledgerly"
-description = "Bookkeeping for freelancers"
-dependencies = ["fastapi>=0.110", "asyncpg", "stripe"]
