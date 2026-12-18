@@ -1,0 +1,4 @@
+{
+  "framework": "hono",
+  "crons": [{ "path": "/v1/cron/purge", "schedule": "17 * * * *" }]
+}
