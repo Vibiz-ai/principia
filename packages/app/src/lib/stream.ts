@@ -1,6 +1,7 @@
 /**
- * The live connection: events (numbered by `seq`, replayed with `since` after a reconnect) and read-only terminal
- * views (re-attached from the last ring offset after a reconnect). Reconnects on its own with backoff.
+ * The live connection: events (numbered by `seq`, replayed with `since` after a reconnect) and terminal views
+ * (re-attached from the last ring offset after a reconnect). Views are read-only; `termInput` sends keys only after
+ * the caller made this connection the terminal's writer (terminal.take with `connId`). Reconnects with backoff.
  */
 import { topicMatches, type EventBody, type StreamClientMsg, type StreamServerMsg } from '@principia/protocol'
 import type { StreamConn, Transport } from './transport.ts'
@@ -32,6 +33,8 @@ export class EventStream {
   private timer: unknown = null
   /** last event seq seen; 0 before the first hello */
   lastSeq = 0
+  /** this connection's id from the server's hello (for terminal.take); null while disconnected */
+  connId: string | null = null
   private readonly subs = new Set<Sub>()
   private readonly terms = new Map<string, { offset: number; fns: Set<TermListener> }>()
 
@@ -85,6 +88,13 @@ export class EventStream {
     }
   }
 
+  /** Keys for an agent's terminal; false when offline. The server refuses them unless this connection is the writer. */
+  termInput(agentId: string, data: string): boolean {
+    if (!this.connected || !this.conn) return false
+    this.send({ t: 'term.input', agentId, data })
+    return true
+  }
+
   private send(msg: StreamClientMsg): void {
     this.conn?.send(msg)
   }
@@ -101,6 +111,7 @@ export class EventStream {
       onMessage: (m) => this.handle(m),
       onClose: () => {
         this.conn = null
+        this.connId = null
         this.setConnected(false)
         if (this.stopped) return
         const delay = (this.o.backoffMs ?? ((a) => Math.min(30_000, 1000 * 2 ** a)))(this.attempt++)
@@ -116,6 +127,7 @@ export class EventStream {
     switch (m.t) {
       case 'hello': {
         this.attempt = 0
+        this.connId = m.connId
         const first = this.lastSeq === 0
         this.setConnected(true)
         // the app reacts to everything it shows; replay what was missed since the last seq

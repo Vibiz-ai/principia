@@ -9,14 +9,18 @@ export function useDecide(onDone: () => void) {
   const { client, presence } = useReady()
   const [busy, setBusy] = useState<string | null>(null)
   const decide = useCallback(
-    async (a: Approval, decision: Decision) => {
+    /** note: goes to the agent with the decision ("Deny and send") */
+    async (a: Approval, decision: Decision, note?: string): Promise<boolean> => {
       setBusy(a.id)
       try {
         const proof = needsPresence(a) ? await presence(a.id, decision) : undefined
-        await client.cmd('approval.decide', { approvalId: a.id, decision, ...(proof ? { presence: proof } : {}) })
+        const n = note?.trim()
+        await client.cmd('approval.decide', { approvalId: a.id, decision, ...(n ? { note: n } : {}), ...(proof ? { presence: proof } : {}) })
         onDone()
+        return true
       } catch (e) {
         Alert.alert(decision === 'approve' ? 'Not approved' : 'Not denied', e instanceof Error ? e.message : String(e))
+        return false
       } finally {
         setBusy(null)
       }

@@ -87,3 +87,18 @@ describe('event stream', () => {
     s.stop()
   })
 })
+
+describe('terminal input', () => {
+  it('keeps the connection id from hello and sends keys only while connected', () => {
+    const d = driven()
+    const s = new EventStream({ transport: d.t, setTimer: () => 0, clearTimer: () => {} })
+    expect(s.termInput('agt_x', '1')).toBe(false)
+    s.start()
+    d.last().h.onMessage({ t: 'hello', protocol: '2.0', serverId: 'srv', seq: 1, connId: 'c9' })
+    expect(s.connId).toBe('c9')
+    expect(s.termInput('agt_x', '\r')).toBe(true)
+    expect(d.last().sent).toContainEqual({ t: 'term.input', agentId: 'agt_x', data: '\r' })
+    d.last().h.onClose('test')
+    expect(s.connId).toBeNull()
+  })
+})

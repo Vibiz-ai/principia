@@ -1,28 +1,113 @@
 import type { AgentState } from '@principia/protocol'
-import type { ReactNode } from 'react'
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
-import { colors, STATE_COLOR, STATE_LABEL } from './theme.ts'
+import { useEffect, useRef, type ReactNode } from 'react'
+import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native'
+import { colors, fonts, STATE_COLOR, STATE_LABEL, STATE_RUNNING } from './theme.ts'
 
-export function Button(p: { title: string; onPress: () => void; kind?: 'primary' | 'secondary' | 'danger'; busy?: boolean; disabled?: boolean; style?: StyleProp<ViewStyle> }) {
+/** primary: white pill with black text; secondary: glass; danger: rose text on glass. */
+export function Button(p: { title: string; onPress: () => void; kind?: 'primary' | 'secondary' | 'danger'; busy?: boolean; disabled?: boolean; style?: StyleProp<ViewStyle>; small?: boolean }) {
   const kind = p.kind ?? 'primary'
-  const bg = kind === 'primary' ? colors.brand : kind === 'danger' ? colors.danger : colors.card
-  const fg = kind === 'secondary' ? colors.text : '#FFFFFF'
+  const primary = kind === 'primary'
+  const fg = primary ? colors.bg : kind === 'danger' ? colors.fail : colors.ink
   const off = p.disabled || p.busy
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={{ disabled: !!off, busy: !!p.busy }}
       onPress={off ? undefined : p.onPress}
-      style={({ pressed }) => [s.button, { backgroundColor: bg, opacity: off ? 0.5 : pressed ? 0.8 : 1 }, kind === 'secondary' && s.buttonBorder, p.style]}
+      style={({ pressed }) => [
+        s.button,
+        p.small && s.buttonSmall,
+        primary ? { backgroundColor: colors.ink } : { backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.glassLine },
+        { opacity: off && !p.busy ? 0.45 : pressed ? 0.75 : 1 },
+        p.style,
+      ]}
     >
-      {p.busy ? <ActivityIndicator color={fg} /> : <Text style={[s.buttonText, { color: fg }]}>{p.title}</Text>}
+      {p.busy ? <ActivityIndicator color={fg} /> : <Text style={[s.buttonText, p.small && { fontSize: 14 }, { color: fg }]}>{p.title}</Text>}
     </Pressable>
+  )
+}
+
+/** Round glass button for icons (44pt target). */
+export function IconButton(p: { label: string; onPress: () => void; children: ReactNode; filled?: boolean; size?: number }) {
+  const size = p.size ?? 44
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={p.label}
+      hitSlop={4}
+      onPress={p.onPress}
+      style={({ pressed }) => [
+        { width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1 },
+        p.filled ? { backgroundColor: colors.ink } : { backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.glassLine },
+      ]}
+    >
+      {p.children}
+    </Pressable>
+  )
+}
+
+/** v1's square status tile; running ones pulse. */
+export function Tile({ color, running, size = 8 }: { color: string; running?: boolean; size?: number }) {
+  const o = useRef(new Animated.Value(1)).current
+  useEffect(() => {
+    if (!running) {
+      o.setValue(1)
+      return
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(o, { toValue: 0.3, duration: 800, useNativeDriver: true }),
+        Animated.timing(o, { toValue: 1, duration: 800, useNativeDriver: true }),
+      ]),
+    )
+    loop.start()
+    return () => loop.stop()
+  }, [running, o])
+  return <Animated.View style={{ width: size, height: size, backgroundColor: color, opacity: o }} />
+}
+
+export function StateTile({ state, size }: { state: AgentState; size?: number }) {
+  return <Tile color={STATE_COLOR[state]} running={STATE_RUNNING[state]} size={size} />
+}
+
+/** Round monogram with the status tile in its corner: an agent as a contact. */
+export function Avatar({ name, state, size = 44 }: { name: string; state?: AgentState; size?: number }) {
+  const letter = (name.trim()[0] ?? '?').toUpperCase()
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ fontFamily: fonts.display, fontSize: Math.round(size * 0.38), color: colors.soft }}>{letter}</Text>
+      {state ? (
+        <View style={{ position: 'absolute', right: -2, bottom: -2, padding: 3, backgroundColor: colors.bg }}>
+          <StateTile state={state} />
+        </View>
+      ) : null}
+    </View>
+  )
+}
+
+/** Cinzel small-caps label with a rule that fades out. */
+export function Kicker({ text, style }: { text: string; style?: StyleProp<ViewStyle> }) {
+  return (
+    <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 14, paddingBottom: 4 }, style]}>
+      <Text style={s.kicker}>{text.toUpperCase()}</Text>
+      <View style={{ flex: 1, height: 1, backgroundColor: 'rgba(255,255,255,0.10)' }} />
+    </View>
+  )
+}
+
+export function Title({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
+  return (
+    <Text accessibilityRole="header" style={[s.display, style]}>
+      {children}
+    </Text>
   )
 }
 
 export function StateBadge({ state }: { state: AgentState }) {
   return (
-    <View style={[s.badge, { backgroundColor: STATE_COLOR[state] }]}>
-      <Text style={s.badgeText}>{STATE_LABEL[state]}</Text>
+    <View style={[s.row, { gap: 6 }]}>
+      <StateTile state={state} />
+      <Text style={[s.muted, { color: STATE_COLOR[state] }]}>{STATE_LABEL[state]}</Text>
     </View>
   )
 }
@@ -41,17 +126,18 @@ export function ErrorLine({ text }: { text: string | null }) {
 
 export const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
-  button: { paddingVertical: 12, paddingHorizontal: 16, borderRadius: 10, alignItems: 'center', justifyContent: 'center', minHeight: 44 },
-  buttonBorder: { borderWidth: 1, borderColor: colors.border },
+  button: { paddingVertical: 12, paddingHorizontal: 20, borderRadius: 999, alignItems: 'center', justifyContent: 'center', minHeight: 50 },
+  buttonSmall: { minHeight: 36, paddingVertical: 6, paddingHorizontal: 14 },
   buttonText: { fontSize: 16, fontWeight: '600' },
-  badge: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, alignSelf: 'flex-start' },
-  badgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
-  card: { backgroundColor: colors.card, borderRadius: 12, padding: 14, marginHorizontal: 12, marginTop: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  title: { fontSize: 16, fontWeight: '600', color: colors.text },
-  body: { fontSize: 14, color: colors.text, marginTop: 4 },
+  card: { backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: 22, padding: 16, marginHorizontal: 16, marginTop: 12, borderWidth: 1, borderColor: colors.glassLine },
+  display: { fontFamily: fonts.display, fontSize: 28, color: colors.ink },
+  kicker: { fontFamily: fonts.display, fontSize: 11, letterSpacing: 2.6, color: colors.muted },
+  title: { fontSize: 16, fontWeight: '600', color: colors.ink },
+  body: { fontSize: 15, lineHeight: 22, color: colors.ink, marginTop: 4 },
   muted: { fontSize: 13, color: colors.muted },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   empty: { textAlign: 'center', color: colors.muted, marginTop: 48, fontSize: 15 },
-  error: { color: colors.danger, margin: 12 },
-  mono: { fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }), fontSize: 12 },
+  error: { color: colors.fail, marginHorizontal: 16, marginVertical: 8 },
+  mono: { fontFamily: fonts.mono, fontSize: 12, color: colors.soft },
+  input: { minHeight: 44, paddingHorizontal: 14, borderRadius: 22, borderWidth: 1, borderColor: colors.glassLine, backgroundColor: 'rgba(0,0,0,0.25)', color: colors.ink, fontSize: 16 },
 })

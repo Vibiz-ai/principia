@@ -5,8 +5,8 @@
     "scheme": "principia",
     "version": "2.0.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "automatic",
-    "primaryColor": "#0081C0",
+    "userInterfaceStyle": "dark",
+    "primaryColor": "#EDF1F2",
     "ios": {
       "bundleIdentifier": "ai.vibiz.principia.v2dev",
       "supportsTablet": true,
@@ -17,15 +17,52 @@
     },
     "android": {
       "package": "ai.vibiz.principia.v2dev",
-      "permissions": ["CAMERA", "USE_BIOMETRIC", "USE_FINGERPRINT"]
+      "permissions": [
+        "CAMERA",
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT"
+      ]
     },
     "plugins": [
       "expo-router",
-      ["expo-secure-store", { "faceIDPermission": "Principia uses Face ID to confirm risky approvals." }],
-      ["expo-local-authentication", { "faceIDPermission": "Principia uses Face ID to confirm risky approvals." }],
-      ["expo-camera", { "cameraPermission": "Principia uses the camera to scan the pairing code.", "recordAudioAndroid": false }],
-      ["expo-notifications", { "color": "#0081C0" }]
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "Principia uses Face ID to confirm risky approvals."
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Principia uses Face ID to confirm risky approvals."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Principia uses the camera to scan the pairing code.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#0A0C0D"
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/Cinzel-Medium.ttf",
+            "./assets/fonts/Cinzel-SemiBold.ttf"
+          ]
+        }
+      ]
     ],
-    "experiments": { "typedRoutes": false }
+    "experiments": {
+      "typedRoutes": false
+    },
+    "backgroundColor": "#0A0C0D"
   }
 }
