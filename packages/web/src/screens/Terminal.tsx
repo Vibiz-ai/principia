@@ -30,6 +30,10 @@ export function TerminalView({ agentId, isWriter }: { agentId: string; isWriter:
     term.open(host)
     const handle = client.stream.attachTerminal(agentId, {
       onData: (_start, data) => term.write(data),
+      // a viewer shows the PTY at its real size (the writer's own size drives the PTY)
+      onSize: (cols, rows) => {
+        if (!writer.current) term.resize(cols, rows)
+      },
       onExit: (code, signal) => term.write(`\r\n\x1b[2m[process ended${code !== null ? `, code ${code}` : ''}${signal !== null ? `, signal ${signal}` : ''}]\x1b[0m\r\n`),
     })
     const input = term.onData((d) => {

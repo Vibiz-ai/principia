@@ -72,11 +72,28 @@ export class Stream {
   private accept(ws: WebSocket, caller: Caller | null): void {
     const conn: Conn = { id: `c_${randomToken(9)}`, ws, caller, topics: new Set(), terms: new Map() }
     this.conns.add(conn)
+    this.registerOwner(conn)
     ws.on('message', (raw) => {
       void this.onMessage(conn, String(raw)).catch((e) => this.send(conn, { t: 'error', error: PrincipiaError.from(e).toJSON() }))
     })
-    ws.on('close', () => this.conns.delete(conn))
-    ws.on('error', () => this.conns.delete(conn))
+    const drop = () => {
+      this.conns.delete(conn)
+      this.d.terminals.dropConn(conn.id)
+    }
+    ws.on('close', drop)
+    ws.on('error', drop)
+  }
+
+  /** owner connections can become a terminal's writer by their conn id (terminal.take {connId}) */
+  private registerOwner(conn: Conn): void {
+    if (conn.caller?.kind === 'owner') this.d.terminals.registerConn(conn.id, conn.caller.deviceId)
+  }
+
+  /** the PTY's size, from the daemon (null when it does not know the process) */
+  private async sizeOf(procId: string): Promise<{ cols: number; rows: number } | null> {
+    const { procs } = await this.d.daemon.request('list', {})
+    const p = procs.find((x) => x.procId === procId)
+    return p ? { cols: p.cols, rows: p.rows } : null
   }
 
   private send(conn: Conn, msg: StreamServerMsg): void {
@@ -104,7 +121,10 @@ export class Stream {
         conn.ws.close()
         return
       }
-      if (msg.token && !conn.caller) conn.caller = this.d.resolveBearer(msg.token)
+      if (msg.token && !conn.caller) {
+        conn.caller = this.d.resolveBearer(msg.token)
+        this.registerOwner(conn)
+      }
       this.send(conn, { t: 'hello', protocol: PROTOCOL_VERSION, serverId: this.d.serverId(), seq: this.d.core.bus.lastSeq(), connId: conn.id })
       return
     }
@@ -132,6 +152,8 @@ export class Stream {
         const procId = this.d.agents.procOf(msg.agentId)
         if (!procId) throw new PrincipiaError('conflict', 'the agent has no running process', { hint: 'read its transcript instead' })
         conn.terms.set(msg.agentId, procId)
+        const size = await this.sizeOf(procId).catch(() => null)
+        if (size) this.send(conn, { t: 'term.size', agentId: msg.agentId, ...size })
         let from = msg.from ?? 0
         for (;;) {
           const c = await this.d.daemon.request('read', { procId, from, max: daemon.ATTACH_CHUNK })
@@ -146,16 +168,15 @@ export class Stream {
         return
       case 'term.input': {
         if (caller.kind !== 'owner') throw new PrincipiaError('forbidden', 'only the owner types into a terminal')
-        const writer = caller.deviceId ? `device:${caller.deviceId}` : 'socket'
-        if (!this.d.terminals.mayWrite(msg.agentId, writer, caller.deviceId)) throw new PrincipiaError('forbidden', 'another client is the writer of this terminal', { hint: 'terminal.take' })
+        if (!this.d.terminals.mayWrite(msg.agentId, conn.id, caller.deviceId)) throw new PrincipiaError('forbidden', 'another client is the writer of this terminal', { hint: 'terminal.take' })
         this.d.agents.write(msg.agentId, msg.data)
         return
       }
       case 'term.resize': {
         if (caller.kind !== 'owner') throw new PrincipiaError('forbidden', 'only the owner resizes a terminal')
-        const writer = caller.deviceId ? `device:${caller.deviceId}` : 'socket'
-        if (this.d.terminals.writerOf(msg.agentId) !== writer) return
+        if (!this.d.terminals.isWriter(msg.agentId, conn.id, caller.deviceId)) return
         await this.d.agents.resize(msg.agentId, msg.cols, msg.rows)
+        for (const c of this.conns) if (c.terms.has(msg.agentId)) this.send(c, { t: 'term.size', agentId: msg.agentId, cols: msg.cols, rows: msg.rows })
         return
       }
     }

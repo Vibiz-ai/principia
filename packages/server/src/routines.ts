@@ -31,7 +31,9 @@ export interface RoutineInput {
   worktree: boolean
   limits?: Partial<AgentLimits> | undefined
   enabled: boolean
-  importedFrom?: Routine['importedFrom']
+  importedFrom?: Routine['importedFrom'] | undefined
+  /** v1 importer: the last time v1 fired it */
+  lastRunAt?: string | null | undefined
 }
 
 /** how many past slots one tick walks at most (an every-minute job after a month offline) */
@@ -82,14 +84,18 @@ export class Routines {
   create(i: RoutineInput): Routine {
     const { db, clock } = this.core
     this.projects.assertActive(i.projectId)
+    if (i.importedFrom) {
+      const dup = db.get<{ id: string }>(`SELECT id FROM routines WHERE deleted_at IS NULL AND json_extract(imported_from, '$.v1ScheduleId') = :v1`, { v1: i.importedFrom.v1ScheduleId })
+      if (dup) throw new PrincipiaError('conflict', `v1 schedule ${i.importedFrom.v1ScheduleId} was already imported as ${dup.id}`)
+    }
     const now = clock.now()
     const next = this.next(i.trigger, now)
     const id = newId('routine', now)
     db.run(
       `INSERT INTO routines(id, project_id, name, prompt, cli, model, trigger, missed_policy, overlap_policy, worktree, limits,
-         enabled, imported_from, next_run_at, created_at, updated_at)
+         enabled, imported_from, next_run_at, last_run_at, created_at, updated_at)
        VALUES (:id, :projectId, :name, :prompt, :cli, :model, :trigger, :missed, :overlap, :worktree, :limits, :enabled,
-         :importedFrom, :next, :now, :now)`,
+         :importedFrom, :next, :lastRunAt, :now, :now)`,
       {
         id,
         projectId: i.projectId,
@@ -105,6 +111,7 @@ export class Routines {
         enabled: i.enabled ? 1 : 0,
         importedFrom: i.importedFrom ? json(i.importedFrom) : null,
         next: i.enabled ? iso(next) : null,
+        lastRunAt: i.lastRunAt ?? null,
         now: iso(now),
       },
     )

@@ -314,7 +314,8 @@ export class People {
   async contactUpdate(args: ArgsOf<'contact.update'>): Promise<ResultOf<'contact.update'>> {
     const c = this.mustContact(args.contactId)
     if (c.revokedAt) throw new PrincipiaError('revoked', 'this contact is revoked')
-    if (args.policy?.requireApproval === false) {
+    // the contract only allows true; this guards callers that bypass the schema
+    if ((args.policy as { requireApproval?: boolean } | undefined)?.requireApproval === false) {
       throw new PrincipiaError('forbidden', 'peer requests always wait for your approval', { hint: 'requests from coworkers are untrusted text' })
     }
     const policy = ContactPolicy.parse({ ...c.policy, ...stripUndefined(args.policy ?? {}), requireApproval: true })

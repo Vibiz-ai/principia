@@ -63,7 +63,8 @@ describe('Agent detail', () => {
         transcript = [...transcript, tr(transcript.length, 'user', a.text)]
         return { agent: agent({ state: 'busy' }), delivery: 'delivered' }
       },
-      'terminal.take': () => ({ agentId: ids.agent, writer: 'conn_me' }),
+      'terminal.take': (a) => ({ agentId: ids.agent, writer: `conn:${a.connId}` }),
+      'terminal.get': () => ({ agentId: ids.agent, writer: null, size: { cols: 120, rows: 40 } }),
       'agent.stop': () => agent({ state: 'done', stateReason: 'stopped', endedAt: T }),
     })
     return { m, push: (t: TranscriptItem) => (transcript = [...transcript, t]) }
@@ -128,11 +129,12 @@ describe('Agent detail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
     await waitFor(() => expect(term.getAttribute('data-writer')).toBe('yes'))
     expect(m.callsOf('terminal.take')[0]!.key).toMatch(/^web:/)
+    expect(m.callsOf('terminal.take')[0]!.args).toEqual({ agentId: ids.agent, connId: 'conn_me' })
     act(() => onDataFn!('y'))
     expect(m.termSent).toContainEqual({ agentId: ids.agent, kind: 'input', data: 'y' })
     expect(m.termSent.some((s) => s.kind === 'resize')).toBe(true)
 
-    act(() => m.emit({ type: 'terminal.writer', agentId: ids.agent, writer: 'conn_phone', deviceId: ids.device }))
+    act(() => m.emit({ type: 'terminal.writer', agentId: ids.agent, writer: 'conn:c_phone', deviceId: ids.device }))
     await waitFor(() => expect(term.getAttribute('data-writer')).toBe('no'))
     expect(screen.getByText(/Someone else is the writer/)).toBeTruthy()
     act(() => onDataFn!('z'))

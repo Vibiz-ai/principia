@@ -47,8 +47,36 @@ describe('launch', () => {
     h = await harness()
     const p = await project(h)
     await h.ok('project.env.set', { projectId: p.id, key: 'API_TOKEN', value: 'tok_abcdef' })
-    await h.srv.services.agents.launch({ projectId: p.id, prompt: 'x', cli: 'claude', worktree: 'main', origin: { kind: 'owner', deviceId: null }, trigger: 'peer', sandboxed: true })
-    expect(h.daemon.last().env.API_TOKEN).toBeUndefined()
+    const seen: Record<string, string>[] = []
+    await h.srv.services.agents.launch({
+      projectId: p.id,
+      prompt: 'x',
+      cli: 'claude',
+      worktree: 'main',
+      origin: { kind: 'owner', deviceId: null },
+      trigger: 'peer',
+      sandboxed: true,
+      sandboxSpawn: (env) => {
+        seen.push(env)
+        return { file: '/usr/bin/bwrap', args: ['--bind', '/wt', '/work', '--', 'claude'], cwd: '/wt', env: { HOME: '/home/peer' } }
+      },
+    })
+    expect(seen[0]!.API_TOKEN).toBeUndefined()
+    const spec = h.daemon.last()
+    expect(spec.file).toBe('/usr/bin/bwrap')
+    expect(spec.env.API_TOKEN).toBeUndefined()
+    // the CLI args follow the sandbox's own; settings go inline (nothing of the host is visible inside)
+    expect(spec.args.slice(0, 5)).toEqual(['--bind', '/wt', '/work', '--', 'claude'])
+    expect(spec.args).toContain('--session-id')
+    expect(JSON.parse(spec.args[spec.args.indexOf('--settings') + 1]!).hooks.Stop).toBeDefined()
+  })
+
+  it('a sandboxed agent without its sandbox never starts', async () => {
+    h = await harness()
+    const p = await project(h)
+    await expect(
+      h.srv.services.agents.launch({ projectId: p.id, prompt: 'x', cli: 'claude', worktree: 'main', origin: { kind: 'owner', deviceId: null }, trigger: 'peer', sandboxed: true }),
+    ).rejects.toMatchObject({ code: 'sandbox_violation' })
   })
 
   it('codex agents get notify wired to principia', async () => {

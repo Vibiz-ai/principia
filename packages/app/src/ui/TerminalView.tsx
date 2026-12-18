@@ -26,6 +26,11 @@ export function TerminalView({ agentId }: { agentId: string }) {
     }
     const off = stream.watchTerminal(agentId, (c) => {
       if ('exit' in c) return setExited(c.code)
+      if ('size' in c) {
+        // the PTY's real size (sent before the replay, and on every resize): the CLI redraws for it
+        if (c.size.cols !== screen.current.cols || c.size.rows !== screen.current.rows) screen.current = new Screen({ cols: c.size.cols, rows: c.size.rows })
+        return
+      }
       screen.current.write(c.data)
       // repaint at most ~10 times a second, however chatty the PTY is
       if (!frame) frame = setTimeout(flush, 100)

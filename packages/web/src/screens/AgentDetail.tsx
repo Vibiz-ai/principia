@@ -1,4 +1,4 @@
-import { TERMINAL_AGENT_STATES, type Agent, type TranscriptItem } from '@principia/protocol'
+import { TERMINAL_AGENT_STATES, writerId, type Agent, type TranscriptItem } from '@principia/protocol'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { errorText, useAction, useClient, useEvents } from '../lib/hooks.tsx'
 import { ErrorBar, StatePill, ago } from '../lib/ui.tsx'
@@ -83,7 +83,12 @@ export function AgentDetail({ agentId }: { agentId: string }) {
     setWriter(null)
     loadAgent()
     void loadMore()
-  }, [loadAgent, loadMore])
+    // who writes the terminal right now (later changes come as terminal.writer events)
+    client.cmd('terminal.get', { agentId }).then(
+      (r) => r.status === 'ok' && setWriter(r.result.writer),
+      () => undefined,
+    )
+  }, [client, agentId, loadAgent, loadMore])
 
   useEvents((e) => {
     if (!e) {
@@ -108,8 +113,12 @@ export function AgentDetail({ agentId }: { agentId: string }) {
     }
   }
 
+  const takeNo = useRef(0)
   const take = async () => {
-    const r = await action.run(`take:${agentId}`, 'terminal.take', { agentId })
+    const connId = client.stream.connId()
+    if (!connId) return
+    // each click is its own action (a later take must not replay an earlier one)
+    const r = await action.run(`take:${agentId}:${connId}:${takeNo.current++}`, 'terminal.take', { agentId, connId })
     if (r && r.status === 'ok') setWriter(r.result.writer)
   }
 
@@ -123,7 +132,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   }
 
   const myConn = client.stream.connId()
-  const isWriter = writer !== null && myConn !== null && writer === myConn
+  const isWriter = writer !== null && myConn !== null && writer === writerId.conn(myConn)
   const ended = agent ? TERMINAL_AGENT_STATES.includes(agent.state) : false
 
   return (

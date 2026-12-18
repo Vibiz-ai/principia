@@ -12,10 +12,11 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants, mkdirSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
+import { BINARIES } from '@principia/protocol'
 import type { Env } from './transport.ts'
 
-export const DEFAULT_SERVER_BIN = 'principiad'
-export const DEFAULT_DAEMON_BIN = 'principia-daemon'
+export const DEFAULT_SERVER_BIN = BINARIES.server
+export const DEFAULT_DAEMON_BIN = BINARIES.daemon
 
 /** The absolute path of an executable: as given when it has a slash, else the first match on PATH. */
 export function which(name: string, env: Env): string | null {

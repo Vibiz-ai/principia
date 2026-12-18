@@ -49,7 +49,7 @@ export async function harness(o: Omit<Partial<PrincipiadOptions>, 'config' | 'da
   const logs: string[] = []
   const disk = { pct: 10 }
   const { config: overrides, daemon: _d, clock: _c, dir: _dir, ...rest } = o
-  const config = loadConfig({}, { dataDir: dir, port: 0, socketPath: join(dir, 'p.sock'), jitterMaxS: 0, hookBin: 'principia', ...overrides })
+  const config = loadConfig({}, { dataDir: dir, port: 0, socketPath: join(dir, 'p.sock'), runDir: dir, webDir: null, jitterMaxS: 0, hookBin: 'principia', ...overrides })
   const make = () =>
     createPrincipiad({
       config,

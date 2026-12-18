@@ -17,6 +17,8 @@
   },
   "dependencies": {
     "@hono/node-server": "^1.19.0",
+    "@principia/daemon": "workspace:*",
+    "@principia/importer": "workspace:*",
     "@principia/protocol": "workspace:*",
     "hono": "^4.9.0",
     "ws": "^8.18.0",

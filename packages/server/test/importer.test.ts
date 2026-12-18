@@ -1,61 +1,81 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import type { ImporterApi } from '../src/plugins.ts'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { readV1ScheduleState } from '@principia/importer'
+import { makeFixture, type Fixture } from '@principia/importer/test-fixture'
+import { createImporter } from '../src/importer.ts'
 import { type Harness, harness, project } from './helpers.ts'
 
 let h: Harness
-afterEach(async () => h?.close())
+let fx: Fixture
+beforeEach(() => {
+  fx = makeFixture()
+})
+afterEach(async () => {
+  await h?.close()
+  fx.cleanup()
+})
 
-function fakeImporter(state: { disabled: string[]; failDisable?: boolean }): ImporterApi {
-  return {
-    plan: () => ({
-      source: '/hive.db',
-      readAt: '2026-12-18T08:00:00.000Z',
-      counts: { schedules: 1, enabledSchedules: 1, workflows: 0, agents: 0, repos: 0, secrets: 0 },
-      items: [
-        {
-          kind: 'schedule',
-          v1Id: 'sch_1',
-          name: 'Morning digest',
-          action: 'routine',
-          enabledInV1: true,
-          routine: { name: 'Morning digest', trigger: { kind: 'cron', cron: '0 9 * * *', tz: 'Europe/Madrid' }, prompt: 'write the digest', projectSlug: null },
-          warnings: [],
-        },
-      ],
-    }),
-    disableV1Schedule: (_p, id) => {
-      if (state.failDisable) throw new Error('hive.db is locked')
-      state.disabled.push(id)
+/** the real importer on a v1 hive.db fixture; the runner plays v1's CLI (schedules:setEnabled) unless told to fail */
+function importer(state: { argv: string[][]; fail?: boolean }) {
+  return createImporter({
+    now: () => new Date('2026-03-01T12:00:00.000Z'),
+    v1Bin: '/v1/principia',
+    run: async (argv) => {
+      state.argv.push([...argv])
+      if (state.fail) return { code: 1, stdout: '', stderr: 'v1 is not running' }
+      fx.v1Write('UPDATE schedules SET enabled = 0 WHERE id = ?', argv[argv.indexOf('--id') + 1]!)
+      return { code: 0, stdout: '{"ok":true}', stderr: '' }
     },
-  }
+  })
 }
 
-describe('import.* (v1 migration)', () => {
+describe('import.* (v1 migration, real importer on a v1 fixture)', () => {
   it('moves one schedule: enabled here, disabled in v1, in one operation; repeating is harmless', async () => {
-    const st = { disabled: [] as string[] }
-    h = await harness({ importer: fakeImporter(st), defaultHiveDbPath: '/hive.db' })
+    const st = { argv: [] as string[][] }
+    h = await harness({ importer: importer(st), defaultHiveDbPath: fx.path })
     const p = await project(h)
-    expect((await h.ok('import.plan', {})).counts.enabledSchedules).toBe(1)
-    const res = await h.ok('import.routine', { v1ScheduleId: 'sch_1', projectId: p.id })
+    const plan = await h.ok('import.plan', {})
+    expect(plan.counts.enabledSchedules).toBeGreaterThan(0)
+    expect(plan.items.find((i: any) => i.v1Id === 'sc_prompt').status).toBe('clean')
+    expect(plan.items.some((i: any) => i.kind === 'company')).toBe(true)
+    const res = await h.ok('import.routine', { v1ScheduleId: 'sc_prompt', projectId: p.id })
     expect(res.v1Disabled).toBe(true)
-    expect(res.routine).toMatchObject({ enabled: true, name: 'Morning digest', importedFrom: { v1ScheduleId: 'sch_1' } })
-    expect(st.disabled).toEqual(['sch_1'])
-    const again = await h.ok('import.routine', { v1ScheduleId: 'sch_1', projectId: p.id })
+    expect(res.routine).toMatchObject({ enabled: true, name: 'Morning prompt', importedFrom: { v1ScheduleId: 'sc_prompt' }, lastRunAt: '2026-02-27T08:00:00.000Z' })
+    expect(st.argv[0]).toEqual(['/v1/principia', 'workflow', 'schedule', 'enable', '--id', 'sc_prompt', '--enabled', 'false', '--json'])
+    expect(readV1ScheduleState(fx.path, 'sc_prompt')!.enabled).toBe(false)
+    const again = await h.ok('import.routine', { v1ScheduleId: 'sc_prompt', projectId: p.id })
     expect(again.routine.id).toBe(res.routine.id)
     expect((await h.ok('routine.list', {})).items).toHaveLength(1)
   })
 
-  it('if v1 cannot be disabled, no routine is left in v2', async () => {
-    h = await harness({ importer: fakeImporter({ disabled: [], failDisable: true }), defaultHiveDbPath: '/hive.db' })
+  it('if v1 cannot be disabled, the v2 routine is left disabled (it never fires in two places)', async () => {
+    h = await harness({ importer: importer({ argv: [], fail: true }), defaultHiveDbPath: fx.path })
     const p = await project(h)
-    const r = (await h.call('import.routine', { v1ScheduleId: 'sch_1', projectId: p.id })) as any
+    const r = (await h.call('import.routine', { v1ScheduleId: 'sc_prompt', projectId: p.id })) as any
     expect(r.status).toBe('error')
-    expect((await h.ok('routine.list', {})).items).toHaveLength(0)
+    expect(r.error.code).toBe('unavailable')
+    const items = (await h.ok('routine.list', {})).items
+    expect(items.every((x: any) => !x.enabled)).toBe(true)
+    expect(readV1ScheduleState(fx.path, 'sc_prompt')!.enabled).toBe(true)
+  })
+
+  it('refuses a schedule that still needs a human decision', async () => {
+    h = await harness({ importer: importer({ argv: [] }), defaultHiveDbPath: fx.path })
+    const p = await project(h)
+    const r = (await h.call('import.routine', { v1ScheduleId: 'sc_room', projectId: p.id })) as any
+    expect(r.error.code).toBe('conflict')
+  })
+
+  it('routine.create with importedFrom keeps one routine per v1 schedule', async () => {
+    h = await harness()
+    const p = await project(h)
+    const base = { projectId: p.id, name: 'x', prompt: 'y', trigger: { kind: 'cron', cron: '0 9 * * *', tz: 'Europe/Rome' }, importedFrom: { v1ScheduleId: 'sc_1', importedAt: '2026-12-18T08:00:00.000Z' }, lastRunAt: '2026-12-17T08:00:00.000Z' }
+    const r = await h.ok('routine.create', base)
+    expect(r.lastRunAt).toBe('2026-12-17T08:00:00.000Z')
+    expect(((await h.call('routine.create', base)) as any).error.code).toBe('conflict')
   })
 
   it('without an importer the commands say so', async () => {
     h = await harness()
     expect(((await h.call('import.plan', {})) as any).error.code).toBe('unavailable')
-    expect(((await h.call('invite.create', {})) as any).error.code).toBe('unavailable')
   })
 })

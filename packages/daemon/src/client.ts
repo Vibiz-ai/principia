@@ -59,6 +59,7 @@ export class DaemonClient {
   private nextId = 0
   private pending = new Map<number, { resolve(v: unknown): void; reject(e: Error): void; timer: NodeJS.Timeout; m: P.DaemonMethod }>()
   private handlers = new Map<string, EventHandler>()
+  private anyHandlers = new Set<EventHandler>()
   private closeCbs: ((expected: boolean) => void)[] = []
   private ended = false
   private expectedClose = false
@@ -153,7 +154,16 @@ export class DaemonClient {
       }
       return
     }
-    if (m.t === 'ev') this.handlers.get(m.proc)?.(m)
+    if (m.t === 'ev') {
+      this.handlers.get(m.proc)?.(m)
+      for (const h of this.anyHandlers) h(m)
+    }
+  }
+
+  /** Every event of every process this connection is subscribed to (principiad's own routing); returns an unsubscribe. */
+  onAnyEvent(h: EventHandler): () => void {
+    this.anyHandlers.add(h)
+    return () => this.anyHandlers.delete(h)
   }
 
   get closed(): boolean {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Contact, Invite, newId, PeerMessage, PrincipiaError, Share } from '@principia/protocol'
+import { Contact, ContactPolicy, Invite, newId, PeerMessage, PrincipiaError, Share } from '@principia/protocol'
 import { publicIdentity, sealEnvelope } from './crypto.ts'
 import { INVITE_CREATE_PER_HOUR, INVITE_FAILS_PER_HOUR, normalizeCode } from './people.ts'
 import { connect, makeServer, MemoryRelay } from './test-harness.ts'
@@ -248,7 +248,10 @@ describe('requests: policy and untrusted text', () => {
 
   it('approval can never be switched off for a contact', async () => {
     const { a, bOnA } = await pair()
-    expect(await code(a.people.contactUpdate({ contactId: bOnA.id, policy: { requireApproval: false } }))).toBe('forbidden')
+    // the contract refuses it at the schema (requireApproval: literal true) ...
+    expect(ContactPolicy.partial().safeParse({ requireApproval: false }).success).toBe(false)
+    // ... and the module refuses it again for a caller that skips the schema
+    expect(await code(a.people.contactUpdate({ contactId: bOnA.id, policy: { requireApproval: false } } as never))).toBe('forbidden')
   })
 
   it('per-contact request rate limit', async () => {

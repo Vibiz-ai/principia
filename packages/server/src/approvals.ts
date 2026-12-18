@@ -24,6 +24,8 @@ export interface NewApproval {
   ttlMs: number
   /** internal: what to run when approved (caller + full args); never returned */
   call?: unknown
+  /** the caller adds its own inbox item for it (People: peer requests) */
+  skipInbox?: boolean
 }
 
 type Listener = (a: Approval, call: unknown) => void
@@ -68,7 +70,7 @@ export class Approvals {
         },
       )
       const a = this.get(id)
-      this.inbox.create({
+      if (!n.skipInbox) this.inbox.create({
         kind: n.kind === 'peer_request' ? 'peer_request' : 'approval',
         title: a.title,
         body: a.detail,

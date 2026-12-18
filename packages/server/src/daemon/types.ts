@@ -1,7 +1,7 @@
 /**
  * What principiad needs from the session daemon. Coded against the protocol (`daemon` namespace of
- * @principia/protocol, docs/V2.md §7.5). `SocketDaemonClient` speaks the socket protocol directly; when
- * @principia/daemon's own `client` lands it can be dropped in behind this same interface. Tests use `FakeDaemon`.
+ * @principia/protocol, docs/V2.md §7.5). Production uses `PackagedDaemonClient` (@principia/daemon's client);
+ * tests use `FakeDaemon`.
  */
 import type { daemon } from '@principia/protocol'
 import type { z } from 'zod'

@@ -160,6 +160,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
       approvals.expire(now)
       await routines.tick(now)
       await agents.tickLimits(now)
+      await services.people?.poll?.().catch((e) => log.warn('people poll failed', { error: e }))
       if (now - lastHourly >= 3_600_000) {
         lastHourly = now
         bus.prune()

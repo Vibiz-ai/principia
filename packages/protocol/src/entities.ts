@@ -404,7 +404,8 @@ export type ServerIdentity = z.infer<typeof ServerIdentity>
 export const ContactPolicy = z.object({
   /** agent names (stable across agent restarts) the contact may address; empty = none */
   agents: z.array(z.string()),
-  requireApproval: z.boolean().default(true),
+  /** always true: peer text never runs without the owner's approval (false is refused with `forbidden`) */
+  requireApproval: z.literal(true).default(true),
   maxRequestsPerHour: z.number().int().min(0).max(1000).default(10),
   /** may this contact Watch / Work on chats you share */
   allowShares: z.boolean().default(true),
@@ -462,7 +463,10 @@ export const PeerMessage = z.object({
   /** in: pending until approved/denied; out: sent until the relay accepts, then delivered on ack */
   status: z.enum(['pending', 'approved', 'denied', 'running', 'answered', 'sent', 'delivered', 'failed']),
   approvalId: ApprovalId.nullable(),
-  /** the sandboxed agent that runs an approved request */
+  /**
+   * in (a request): the sandboxed agent that runs it once approved. out (a request we sent): the agent that called
+   * peer.send (null for the owner), so the reply's inbox item points at it.
+   */
   agentId: AgentId.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -551,7 +555,7 @@ export type ServerStatus = z.infer<typeof ServerStatus>
 
 /** v1 migration: what the importer found in hive.db (read-only) and what it proposes. */
 export const ImportPlanItem = z.object({
-  kind: z.enum(['schedule', 'workflow', 'agent', 'repo', 'secret']),
+  kind: z.enum(['schedule', 'workflow', 'agent', 'repo', 'secret', 'company', 'profile']),
   v1Id: z.string(),
   name: z.string(),
   /** what v2 does with it: a routine, a project, an env key, or nothing (cut on purpose) */
@@ -563,6 +567,8 @@ export const ImportPlanItem = z.object({
     .object({ name: z.string(), trigger: RoutineTrigger, prompt: z.string(), projectSlug: z.string().nullable() })
     .nullable(),
   warnings: z.array(z.string()),
+  /** clean: moves as is; needs_human: a decision is open (see warnings); skip: cut on purpose */
+  status: z.enum(['clean', 'needs_human', 'skip']).default('clean'),
 })
 export type ImportPlanItem = z.infer<typeof ImportPlanItem>
 

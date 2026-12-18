@@ -29,6 +29,20 @@ describe.each(BACKENDS)('mailbox on $name', ({ make }) => {
   const get = (who: PeerIdentityKeys, q = '') => signedCall(app, who.sign, 'GET', `/v1/mailbox/${who.sign.publicKey}${q}`, undefined, { at: clk.iso() })
   const ack = (who: PeerIdentityKeys, seqs: number[]) => signedCall(app, who.sign, 'POST', `/v1/mailbox/${who.sign.publicKey}/ack`, { seqs }, { at: clk.iso() })
 
+  it('signs the query too: a request whose query differs from the signed one is refused', async () => {
+    const at = clk.iso()
+    const signed = signedCall(app, bob.sign, 'GET', `/v1/mailbox/${bob.sign.publicKey}?after=0`, undefined, { at })
+    expect((await signed).status).toBe(200)
+    // replay the same headers against another query: the relay must see a different target
+    const { signRelayRequest } = await import('../src/crypto.ts')
+    const auth = signRelayRequest(bob.sign, 'GET', `/v1/mailbox/${bob.sign.publicKey}?after=0`, '', at)
+    const res = await app.request(`http://relay/v1/mailbox/${bob.sign.publicKey}?after=5`, {
+      method: 'GET',
+      headers: { 'x-principia-key': auth.key, 'x-principia-at': auth.at, 'x-principia-sig': auth.sig },
+    })
+    expect(res.status).toBe(401)
+  })
+
   it('put -> get -> open -> ack, and acked envelopes are gone', async () => {
     const env = envTo(bob, alice, 'secret question')
     const r = await put(env)

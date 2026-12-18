@@ -77,6 +77,20 @@ export class Devices {
     return this.identityCache
   }
 
+  /**
+   * This server's key pairs as raw 32-byte keys (base64url), the form People's crypto uses. One identity per server:
+   * pairing, the relay tunnel and peer envelopes all use these keys.
+   */
+  keyPairs(): { sign: { publicKey: string; privateKey: string }; box: { publicKey: string; privateKey: string } } {
+    const id = this.identity()
+    const s = JSON.parse(this.core.db.meta('identity')!) as StoredIdentity
+    const d = (pkcs8: string): string => {
+      const jwk = createPrivateKey({ key: Buffer.from(pkcs8, 'base64url'), format: 'der', type: 'pkcs8' }).export({ format: 'jwk' }) as { d?: string }
+      return jwk.d!
+    }
+    return { sign: { publicKey: id.signPublicKey, privateKey: d(s.signPrivatePkcs8) }, box: { publicKey: id.boxPublicKey, privateKey: d(s.boxPrivatePkcs8) } }
+  }
+
   pairStart(name: string | undefined): { pairingId: string; qr: PairingQr; uri: string } {
     const { db, clock, config } = this.core
     const id = this.identity()

@@ -22,7 +22,7 @@ import {
   verify as edVerify,
   type KeyObject,
 } from 'node:crypto'
-import { envelopeSigningString, relayAuthString, type PeerEnvelope } from '@principia/protocol'
+import { envelopeSigningString, helloSigningString as protocolHelloSigningString, relayAuthString, type PeerEnvelope } from '@principia/protocol'
 
 // ---- base64url -------------------------------------------------------------------------------------------------
 
@@ -110,12 +110,9 @@ export function signRelayRequest(signer: KeyPair, method: string, path: string, 
   return { key: signer.publicKey, at, sig: signDetached(relayAuthString(method, path, at, sha256Hex(body)), signer) }
 }
 
-/**
- * The server's tunnel `hello` is signed like a request with method `WS`, the server path and the serverId as body.
- * (Contract gap: relay.ts says "every WS hello is signed" without naming the string; this is the reading used here.)
- */
+/** The server's tunnel `hello` signature string (protocol relay.ts helloSigningString over sha256(serverId)). */
 export function helloSigningString(serverId: string, at: string): string {
-  return relayAuthString('WS', '/v1/tunnel/server', at, sha256Hex(serverId))
+  return protocolHelloSigningString(at, sha256Hex(serverId))
 }
 
 // ---- tunnel (Noise-KK-like, see relay.ts) ---------------------------------------------------------------------------

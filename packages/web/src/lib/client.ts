@@ -30,6 +30,8 @@ export interface CmdOptions {
 export interface TerminalHandlers {
   onData(start: number, data: string): void
   onExit(code: number | null, signal: number | null): void
+  /** the PTY's size (on attach and when the writer resizes it) */
+  onSize?(cols: number, rows: number): void
 }
 
 export interface TerminalHandle {
@@ -62,9 +64,6 @@ export function newIdempotencyKey(): string {
   return `web:${globalThis.crypto.randomUUID()}`
 }
 
-/** The header that tells principiad which stream connection made a call (terminal.take). See open issues. */
-export const CONN_HEADER = 'x-principia-conn-id'
-
 export interface HttpClientOptions {
   /** '' = same origin (principiad serves this app) */
   baseUrl?: string
@@ -86,8 +85,6 @@ export function createHttpClient(opts: HttpClientOptions): PrincipiaClient {
     if (spec.mutates && !o.idempotencyKey) throw new PrincipiaError('bad_request', `${name} changes state and needs an idempotency key`)
     const headers: Record<string, string> = { 'content-type': 'application/json', [HEADERS.protocol]: PROTOCOL_VERSION }
     if (opts.token) headers[HEADERS.authorization] = `Bearer ${opts.token}`
-    const conn = stream.connId()
-    if (conn) headers[CONN_HEADER] = conn
     let res: Response
     try {
       res = await doFetch(`${baseUrl}${API_PATHS.cmd}`, {
@@ -205,6 +202,11 @@ export function createStream(opts: StreamOptions): StreamClient {
         case 'term.exit': {
           const t = terms.get(m.agentId)
           if (t) for (const h of t.handlers) h.onExit(m.code, m.signal)
+          break
+        }
+        case 'term.size': {
+          const t = terms.get(m.agentId)
+          if (t) for (const h of t.handlers) h.onSize?.(m.cols, m.rows)
           break
         }
         default:

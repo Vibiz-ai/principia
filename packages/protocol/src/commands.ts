@@ -308,12 +308,27 @@ export const COMMANDS = [
   cmd({
     name: 'terminal.take',
     summary: "Become the one writer of an agent's terminal (the previous writer becomes a viewer)",
-    args: z.object({ agentId: AgentId }),
+    /** connId: the caller's /v1/stream connection (its hello's connId); without it the whole device is the writer */
+    args: z.object({ agentId: AgentId, connId: z.string().min(1).max(64).optional() }),
+    /** writer: see writerId in api.ts */
     result: z.object({ agentId: AgentId, writer: z.string() }),
     scope: 'owner',
     approval: 'none',
     mutates: true,
     idempotent: true,
+  }),
+
+  cmd({
+    name: 'terminal.get',
+    summary: "Who writes an agent's terminal now, and the PTY's size (null when no process runs)",
+    args: z.object({ agentId: AgentId }),
+    result: z.object({
+      agentId: AgentId,
+      writer: z.string().nullable(),
+      size: z.object({ cols: z.number().int(), rows: z.number().int() }).nullable(),
+    }),
+    scope: 'guest',
+    ...read,
   }),
 
   // ---- runs --------------------------------------------------------------------------------------------------
@@ -416,6 +431,10 @@ export const COMMANDS = [
       worktree: z.boolean().default(true),
       limits: AgentLimits.partial().optional(),
       enabled: z.boolean().default(true),
+      /** set by the v1 importer (moveRoutine): which v1 schedule this replaces; one routine per v1 schedule */
+      importedFrom: z.object({ v1ScheduleId: z.string().min(1), importedAt: Timestamp }).optional(),
+      /** set by the v1 importer: v1's last fire, so the run_once catch-up never repeats a slot v1 already ran */
+      lastRunAt: Timestamp.nullable().optional(),
     }),
     result: Routine,
     scope: 'owner',

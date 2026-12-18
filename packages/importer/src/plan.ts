@@ -3,7 +3,8 @@
  * presets, env key names) plus a review list of what maps cleanly and what needs a human; `plan` returns the
  * protocol's ImportPlan for `import.plan`. Nothing here writes anywhere.
  */
-import { ImportPlan, RoutineTrigger, type ImportPlanItem, type AgentCli, type MissedPolicy, type OverlapPolicy } from '@principia/protocol'
+import type { z } from 'zod'
+import { ImportPlan, ImportPlanItem, RoutineTrigger, type AgentCli, type MissedPolicy, type OverlapPolicy } from '@principia/protocol'
 import { readV1, type V1CompanyAgent, type V1Repo, type V1Schedule, type V1Snapshot } from './v1.ts'
 import { convertWorkflow, type Blocker } from './workflow.ts'
 
@@ -137,7 +138,7 @@ export function buildFromSnapshot(v1: V1Snapshot, opts: PlanOptions = {}): Impor
   const workflows = new Map(v1.workflows.map((w) => [w.id, w]))
   const agentsById = new Map(v1.agents.map((a) => [a.id, a]))
   const review: ReviewItem[] = []
-  const items: ImportPlanItem[] = []
+  const items: z.input<typeof ImportPlanItem>[] = []
 
   // ---- projects: one per live company, plus one per company-less repo something still uses ----
   const projects: ProjectDraft[] = []
@@ -276,6 +277,13 @@ export function buildFromSnapshot(v1: V1Snapshot, opts: PlanOptions = {}): Impor
     }
   }
 
+  // every plan item carries its review status; companies (which become projects) are plan items too
+  const statusOf = new Map(review.map((r) => [`${r.kind}:${r.v1Id}`, r.status]))
+  for (const it of items) it.status = statusOf.get(`${it.kind}:${it.v1Id}`) ?? 'clean'
+  for (const r of review) {
+    if (r.kind !== 'company') continue
+    items.push({ kind: 'company', v1Id: r.v1Id, name: r.name, action: r.status === 'skip' ? 'skip' : 'project', enabledInV1: null, routine: null, warnings: [...r.reasons.map((m) => `needs human: ${m}`), ...r.warnings], status: r.status })
+  }
   const importPlan = ImportPlan.parse({
     source: v1.source,
     readAt: v1.readAt,

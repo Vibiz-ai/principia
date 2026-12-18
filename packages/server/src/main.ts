@@ -1,28 +1,36 @@
 #!/usr/bin/env node
-/** principiad: run under systemd (systemd/principiad.service). Config comes from PRINCIPIA_* env vars (config.ts). */
+/**
+ * principiad: run under systemd (systemd/principiad.service). Config comes from PRINCIPIA_* env vars (config.ts).
+ * Real parts only: the session daemon through @principia/daemon's client, People (identity, contacts, peer messages
+ * through the relay, sandboxed requests, shares, push), the v1 importer, and the web client from packages/web/dist.
+ */
 import { loadConfig } from './config.ts'
-import { SocketDaemonClient } from './daemon/socket.ts'
-import type { ImporterApi } from './plugins.ts'
+import { PackagedDaemonClient } from './daemon/packaged.ts'
+import { createImporter } from './importer.ts'
+import { wirePeople } from './people-wiring.ts'
 import { createPrincipiad } from './server.ts'
 
-async function loadImporter(): Promise<ImporterApi | null> {
-  // optional: @principia/importer, when installed next to principiad
-  const name = '@principia/importer'
-  try {
-    const m = (await import(name)) as Partial<ImporterApi>
-    return typeof m.plan === 'function' && typeof m.disableV1Schedule === 'function' ? (m as ImporterApi) : null
-  } catch {
-    return null
-  }
-}
-
+const env = process.env
 const config = loadConfig()
-const daemon = new SocketDaemonClient(config.daemonSocketPath)
+const daemon = new PackagedDaemonClient({ runDir: config.runDir, socketPath: config.daemonSocketPath })
+await daemon.ready
+const list = (v: string | undefined): string[] => (v ? v.split(',').map((x) => x.trim()).filter(Boolean) : [])
 const server = await createPrincipiad({
   config,
   daemon,
-  importer: await loadImporter(),
-  defaultHiveDbPath: process.env.PRINCIPIA_V1_HIVE_DB ?? null,
+  importer: createImporter(),
+  people: wirePeople({
+    sandbox: {
+      bwrapPath: env.PRINCIPIA_BWRAP ?? null,
+      cliFile: env.PRINCIPIA_SANDBOX_CLI ?? config.claudeBin,
+      cliArgs: [],
+      // the CLI's install dir and what `principia hook` needs (node, the CLI package), read-only inside the sandbox
+      roBinds: list(env.PRINCIPIA_SANDBOX_RO_BINDS),
+      modelEnvKeys: list(env.PRINCIPIA_SANDBOX_MODEL_KEYS ?? 'ANTHROPIC_API_KEY'),
+    },
+    shareBase: env.PRINCIPIA_SHARE_BASE ?? (config.tailnetUrl ? `${config.tailnetUrl.replace(/\/$/, '')}/guest` : null),
+  }),
+  defaultHiveDbPath: env.PRINCIPIA_V1_HIVE_DB ?? null,
 })
 await server.listen()
 

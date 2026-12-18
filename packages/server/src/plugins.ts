@@ -4,13 +4,24 @@
  *  - People (invites, contacts, peer messages through relay mailboxes, shares and guest tokens, push via the relay)
  * Each is injected at startup. Without one, its commands answer `unavailable` (never a fake success).
  */
-import type { ArgsOf, CommandName, ImportPlan, ResultOf, Share } from '@principia/protocol'
+import type { ArgsOf, CommandName, ImportPlan, ResultOf, Routine, Share } from '@principia/protocol'
 import type { Caller } from './auth.ts'
 
+/** What principiad's own routine store offers a move (the importer's MovePorts minus the v1 step). */
+export interface ImportMovePorts {
+  findImported(v1ScheduleId: string): Promise<Routine | null>
+  createRoutine(input: Omit<ArgsOf<'routine.create'>, 'importedFrom' | 'lastRunAt'> & { importedFrom: { v1ScheduleId: string; importedAt: string }; lastRunAt: string | null }): Promise<Routine>
+  setRoutineEnabled(routineId: string, enabled: boolean): Promise<Routine>
+}
+
+/**
+ * The v1 importer (@principia/importer, wired in importer.ts). `move` is the importer's moveRoutine with the v1 step
+ * (v1's own CLI on the machine where v1 and hive.db live) filled in; it creates + enables the routine here and
+ * disables it in v1 in one operation, undoing the v2 side when v1 cannot be disabled.
+ */
 export interface ImporterApi {
   plan(hiveDbPath: string): Promise<ImportPlan> | ImportPlan
-  /** the importer's only write to v1: disable one schedule */
-  disableV1Schedule(hiveDbPath: string, v1ScheduleId: string): Promise<void> | void
+  move(req: { hiveDbPath: string; v1ScheduleId: string; projectId: string }, ports: ImportMovePorts): Promise<{ routine: Routine; v1Disabled: true }>
 }
 
 export type PeopleCommand =
@@ -33,6 +44,10 @@ export interface PeopleApi {
   handlers: PeopleHandlers
   /** a guest's share by its token: the share, 'revoked', or null */
   shareByToken(token: string): Share | 'revoked' | null
+  /** read the relay mailbox (called on every tick) */
+  poll?(): Promise<void>
+  /** the module itself (tests, diagnostics) */
+  people?: unknown
 }
 
 export const PEOPLE_COMMANDS: readonly PeopleCommand[] = [

@@ -1,6 +1,14 @@
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { DEFAULT_PORT } from '@principia/protocol'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { daemon, DEFAULT_PORT, SERVER_SOCKET_NAME } from '@principia/protocol'
+
+/** packages/web's production build next to this package (pnpm --filter @principia/web build), if it exists */
+function bundledWebDir(): string | null {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist')
+  return existsSync(join(dir, 'index.html')) ? dir : null
+}
 
 /** Price per million tokens, for the daily budget (no built-in prices: set PRINCIPIA_PRICES to enable budgets). */
 export interface Price {
@@ -10,12 +18,14 @@ export interface Price {
 
 export interface Config {
   dataDir: string
+  /** shared with the session daemon: $PRINCIPIA_RUN_DIR or /run/principia */
+  runDir: string
   serverName: string
   /** TCP: bound to 127.0.0.1 (and the Tailscale address if given). Never 0.0.0.0. */
   host: string
   port: number
   tailnetHost: string | null
-  /** 0600 unix socket for the owner's CLI on the server */
+  /** 0600 unix socket for the owner's CLI on the server: <runDir>/principiad-v2.sock (protocol SERVER_SOCKET_NAME) */
   socketPath: string
   /** the session daemon's socket */
   daemonSocketPath: string
@@ -67,12 +77,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
   }
   return {
     dataDir,
+    runDir,
     serverName: env.PRINCIPIA_SERVER_NAME ?? 'principia',
     host: '127.0.0.1',
     port,
     tailnetHost: env.PRINCIPIA_TAILNET_HOST ?? null,
-    socketPath: env.PRINCIPIA_SOCKET ?? join(dataDir, 'principiad.sock'),
-    daemonSocketPath: env.PRINCIPIA_DAEMON_SOCKET ?? join(runDir, 'daemon-v2.sock'),
+    socketPath: env.PRINCIPIA_SOCKET ?? join(runDir, SERVER_SOCKET_NAME),
+    daemonSocketPath: env.PRINCIPIA_DAEMON_SOCKET ?? join(runDir, daemon.daemonSocketName()),
     agentUrl: env.PRINCIPIA_AGENT_URL ?? `http://127.0.0.1:${port}`,
     hookBin: env.PRINCIPIA_HOOK_BIN ?? 'principia',
     claudeBin: env.PRINCIPIA_CLAUDE_BIN ?? 'claude',
@@ -85,7 +96,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     worktreeRetentionDays: num(env.PRINCIPIA_WORKTREE_RETENTION_DAYS, 7),
     backupDir: env.PRINCIPIA_BACKUP_DIR ?? join(dataDir, 'backups'),
     backupKeepDaily: num(env.PRINCIPIA_BACKUP_KEEP, 14),
-    webDir: env.PRINCIPIA_WEB_DIR ?? null,
+    webDir: env.PRINCIPIA_WEB_DIR ?? bundledWebDir(),
     relayUrl: env.PRINCIPIA_RELAY_URL ?? null,
     tailnetUrl: env.PRINCIPIA_TAILNET_URL ?? null,
     prices,

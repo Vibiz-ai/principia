@@ -18,16 +18,14 @@ import {
   MAX_RESPONSE_BYTES,
   PROTOCOL_VERSION,
   PrincipiaError,
+  SERVER_SOCKET_NAME,
   type CmdRequest,
 } from '@principia/protocol'
 
 export type Env = Record<string, string | undefined>
 
-/**
- * principiad's own unix socket. The contract names only the daemon's socket (`<runDir>/daemon-v2.sock`); principiad's
- * is defined here until the protocol carries it: `<runDir>/principiad-v2.sock`, same runDir rule.
- */
-export const SERVER_SOCKET_NAME = 'principiad-v2.sock'
+/** principiad's own unix socket: `<runDir>/principiad-v2.sock` (protocol SERVER_SOCKET_NAME). */
+export { SERVER_SOCKET_NAME }
 
 export type Endpoint =
   | { kind: 'socket'; path: string; token?: string }

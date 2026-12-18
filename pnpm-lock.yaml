@@ -111,6 +111,9 @@ importers:
       '@principia/protocol':
         specifier: workspace:*
         version: link:../protocol
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/protocol:
     dependencies:
@@ -157,6 +160,12 @@ importers:
       '@hono/node-server':
         specifier: ^1.19.0
         version: 1.19.20(hono@4.13.27)
+      '@principia/daemon':
+        specifier: workspace:*
+        version: link:../daemon
+      '@principia/importer':
+        specifier: workspace:*
+        version: link:../importer
       '@principia/protocol':
         specifier: workspace:*
         version: link:../protocol

@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { daemon } from '@principia/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SocketDaemonClient } from '../src/daemon/socket.ts'
+import { PackagedDaemonClient } from '../src/daemon/packaged.ts'
 
 let server: Server | null = null
-let client: SocketDaemonClient | null = null
+let client: PackagedDaemonClient | null = null
 let dir = ''
 afterEach(async () => {
   client?.close()
@@ -41,13 +41,13 @@ const until = async (cond: () => boolean) => {
   for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 10))
 }
 
-describe('SocketDaemonClient', () => {
+describe('PackagedDaemonClient (@principia/daemon client behind principiad)', () => {
   it('says hello, matches replies, maps errors, delivers events and casts, and reconnects', async () => {
     dir = mkdtempSync(join(tmpdir(), 'dmn-'))
     const path = join(dir, 'daemon-v2.sock')
     const seen: any[] = []
     const { socks } = await fakeDaemonServer(path, seen)
-    client = new SocketDaemonClient(path, 'test')
+    client = new PackagedDaemonClient({ runDir: dir, socketPath: path, clientName: 'test' })
     let connects = 0
     client.onConnect(() => connects++)
     const evs: any[] = []

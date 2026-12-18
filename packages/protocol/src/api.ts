@@ -36,6 +36,26 @@ export const HEADERS = {
 export const DEFAULT_PORT = 7433
 
 /**
+ * Where things live on the server. principiad and the session daemon share one run dir: $PRINCIPIA_RUN_DIR, else
+ * /run/principia (system units) or %t/principia = /run/user/<uid>/principia (the shipped user units, needed for
+ * systemd-run --user memory caps). principiad's own 0600 unix socket (owner CLI, no token) is SERVER_SOCKET_NAME in
+ * that dir; the daemon's is daemon.daemonSocketName(proto).
+ */
+export const SERVER_SOCKET_NAME = 'principiad-v2.sock'
+/** Binary names on PATH (systemd units, `principia service install`, the CLI's "start the server"). */
+export const BINARIES = { server: 'principiad', daemon: 'principia-daemon', cli: 'principia' } as const
+/**
+ * Terminal writer ids (terminal.take result, terminal.writer events): `conn:<connId>` for one /v1/stream connection
+ * (terminal.take with connId), `device:<deviceId>` for every connection of a device, `socket` for the owner's unix
+ * socket. A connection may type when the writer is its own conn id, or its device/socket id.
+ */
+export const writerId = {
+  conn: (connId: string): string => `conn:${connId}`,
+  device: (deviceId: string): string => `device:${deviceId}`,
+  socket: 'socket',
+} as const
+
+/**
  * Env vars principiad puts in every agent's environment (besides the project's own .env, injected at spawn only):
  * the CLI inside an agent finds the server and authenticates with these.
  */
@@ -118,6 +138,8 @@ export const StreamServerMsg = z.discriminatedUnion('t', [
     data: z.string(),
   }),
   z.object({ t: z.literal('term.exit'), agentId: AgentId, code: z.number().int().nullable(), signal: z.number().int().nullable() }),
+  /** the PTY's size: sent on term.attach (before the replay) and whenever the writer resizes it */
+  z.object({ t: z.literal('term.size'), agentId: AgentId, cols: z.number().int().min(1), rows: z.number().int().min(1) }),
   z.object({ t: z.literal('error'), error: ErrorShape, ref: z.string().optional() }),
   z.object({ t: z.literal('pong'), id: z.number().int() }),
 ])

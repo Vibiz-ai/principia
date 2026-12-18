@@ -69,9 +69,11 @@ describe('event stream', () => {
     s.start()
     const agentId = newId('agent')
     const data: string[] = []
-    const stop = s.watchTerminal(agentId, (c) => data.push('exit' in c ? 'EXIT' : c.data))
+    const stop = s.watchTerminal(agentId, (c) => data.push('exit' in c ? 'EXIT' : 'size' in c ? `SIZE ${c.size.cols}x${c.size.rows}` : c.data))
     d.last().h.onMessage({ t: 'hello', protocol: '2.0', serverId: 'srv', seq: 1, connId: 'c' })
     expect(d.last().sent).toContainEqual({ t: 'term.attach', agentId })
+    d.last().h.onMessage({ t: 'term.size', agentId, cols: 120, rows: 40 })
+    expect(data.shift()).toBe('SIZE 120x40')
     d.last().h.onMessage({ t: 'term.data', agentId, start: 0, data: 'hello ' })
     d.last().h.onClose('x')
     timers[0]!()

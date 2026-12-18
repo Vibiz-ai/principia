@@ -6,7 +6,7 @@ import { topicMatches, type EventBody, type StreamClientMsg, type StreamServerMs
 import type { StreamConn, Transport } from './transport.ts'
 
 export type EventListener = (body: EventBody) => void
-export type TermListener = (chunk: { start: number; data: string } | { exit: true; code: number | null }) => void
+export type TermListener = (chunk: { start: number; data: string } | { exit: true; code: number | null } | { size: { cols: number; rows: number } }) => void
 
 interface Sub {
   topics: string[]
@@ -152,6 +152,11 @@ export class EventStream {
       case 'term.exit': {
         const t = this.terms.get(m.agentId)
         if (t) for (const fn of t.fns) fn({ exit: true, code: m.code })
+        return
+      }
+      case 'term.size': {
+        const t = this.terms.get(m.agentId)
+        if (t) for (const fn of t.fns) fn({ size: { cols: m.cols, rows: m.rows } })
         return
       }
       default:

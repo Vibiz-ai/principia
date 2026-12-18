@@ -10,7 +10,7 @@ import type { DaemonClient } from './daemon/types.ts'
 import type { Devices } from './devices.ts'
 import type { Ctx, HandlerTable } from './dispatch.ts'
 import type { Inbox } from './inbox.ts'
-import { type ImporterApi, PEOPLE_COMMANDS, type PeopleApi } from './plugins.ts'
+import { type ImportMovePorts, type ImporterApi, PEOPLE_COMMANDS, type PeopleApi } from './plugins.ts'
 import type { Projects } from './projects.ts'
 import type { Queue } from './queue.ts'
 import type { Routines } from './routines.ts'
@@ -158,9 +158,18 @@ export function buildHandlers(s: Services): HandlerTable {
     async 'terminal.take'(a, ctx) {
       s.agents.get(a.agentId)
       const c = ctx.caller
-      const writer = c.kind === 'owner' ? (c.deviceId ? `device:${c.deviceId}` : 'socket') : 'owner'
-      s.terminals.take(a.agentId, writer, c.kind === 'owner' ? c.deviceId : null)
-      return { agentId: a.agentId, writer }
+      if (c.kind !== 'owner') throw new PrincipiaError('forbidden', 'only the owner writes into a terminal')
+      return { agentId: a.agentId, writer: s.terminals.takeFor(a.agentId, c.deviceId, a.connId) }
+    },
+    async 'terminal.get'(a) {
+      s.agents.get(a.agentId)
+      const procId = s.agents.procOf(a.agentId)
+      let size: { cols: number; rows: number } | null = null
+      if (procId && s.daemon.connected()) {
+        const p = (await s.daemon.request('list', {})).procs.find((x) => x.procId === procId)
+        if (p) size = { cols: p.cols, rows: p.rows }
+      }
+      return { agentId: a.agentId, writer: s.terminals.writerOf(a.agentId), size }
     },
 
     // ---- runs and queue
@@ -312,39 +321,35 @@ export function buildHandlers(s: Services): HandlerTable {
 }
 
 /**
- * Moves one v1 schedule: the routine is created and enabled here and the schedule is disabled in v1 in the same
- * operation. If v1 cannot be disabled, the new routine is removed again, so a routine never fires in two places.
+ * Moves one v1 schedule through the importer: the routine is created and enabled here and the schedule is disabled in
+ * v1 in the same operation; if v1 cannot be disabled the routine is disabled again, so it never fires in two places.
  * Repeating it for a schedule already moved returns the existing routine.
  */
 async function importRoutine(s: Services, v1ScheduleId: string, projectId: string, hiveDbPath: string) {
   const { core } = s
-  const existing = core.db.get<{ id: string }>(`SELECT id FROM routines WHERE deleted_at IS NULL AND json_extract(imported_from, '$.v1ScheduleId') = :v1`, { v1: v1ScheduleId })
-  if (existing) {
-    await s.importer!.disableV1Schedule(hiveDbPath, v1ScheduleId)
-    return { routine: s.routines.get(existing.id), v1Disabled: true as const }
+  const ports: ImportMovePorts = {
+    async findImported(v1) {
+      const r = core.db.get<{ id: string }>(`SELECT id FROM routines WHERE deleted_at IS NULL AND json_extract(imported_from, '$.v1ScheduleId') = :v1`, { v1 })
+      return r ? s.routines.get(r.id) : null
+    },
+    async createRoutine(input) {
+      return s.routines.create(input)
+    },
+    async setRoutineEnabled(id, enabled) {
+      return s.routines.setEnabled(id, enabled)
+    },
   }
-  const plan = await s.importer!.plan(hiveDbPath)
-  const item = plan.items.find((i) => i.kind === 'schedule' && i.v1Id === v1ScheduleId)
-  if (!item?.routine) throw new PrincipiaError('not_found', `no v1 schedule ${v1ScheduleId} that maps to a routine`)
-  const created = s.routines.create({
-    projectId,
-    name: item.routine.name,
-    prompt: item.routine.prompt,
-    trigger: item.routine.trigger,
-    cli: 'claude',
-    missedPolicy: 'run_once',
-    overlapPolicy: 'skip',
-    worktree: true,
-    enabled: false,
-    importedFrom: { v1ScheduleId, importedAt: iso(core.clock.now()) },
-  })
   try {
-    await s.importer!.disableV1Schedule(hiveDbPath, v1ScheduleId)
+    return await s.importer!.move({ hiveDbPath, v1ScheduleId, projectId }, ports)
   } catch (e) {
-    core.db.run('DELETE FROM routines WHERE id = :id', { id: created.id })
-    core.bus.publish({ type: 'routine.deleted', routineId: created.id })
+    if (e instanceof PrincipiaError) throw e
+    const code = (e as { code?: string }).code
+    const msg = (e as Error).message
+    if (code === 'not_found') throw new PrincipiaError('not_found', msg)
+    if (code === 'needs_human' || code === 'disabled_in_v1') throw new PrincipiaError('conflict', msg, { hint: 'review it with import.plan' })
+    if (code === 'too_close_to_fire') throw new PrincipiaError('conflict', msg)
+    if (code === 'v1_disable_failed') throw new PrincipiaError('unavailable', msg)
     throw e
   }
-  return { routine: s.routines.setEnabled(created.id, true), v1Disabled: true as const }
 }
 

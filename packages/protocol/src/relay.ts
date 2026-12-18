@@ -15,11 +15,13 @@
  *  - tunnel handshake (Noise-KK-like, both static keys known from pairing):
  *      client -> {t:'hs1', e: ephC}            server -> {t:'hs2', e: ephS}
  *      ikm = X25519(ephC, ephS) || X25519(ephC, staticS) || X25519(staticC, ephS)
- *      salt = SHA-256("principia-tunnel-v1" || deviceId || serverId || ephC || ephS)
+ *      salt = SHA-256(utf8("principia-tunnel-v1") || utf8(deviceId) || utf8(serverId) || raw32(ephC) || raw32(ephS))
+ *        (the three strings as UTF-8 text with no separators; the ephemeral keys as their raw 32 bytes, not base64url)
  *      HKDF-SHA256(ikm, salt, info="c2s"|"s2c", 32) -> two ChaCha20-Poly1305 (IETF) keys
  *      nonce = 4 zero bytes || uint64 big-endian counter, per direction, starting at 0; a repeated/out-of-order
  *      counter closes the tunnel.
- *  - mailbox envelopes: ciphertext = ChaCha20-Poly1305 under HKDF(X25519(ephemeral, recipientBox), info="peer-v1"),
+ *  - mailbox envelopes: ciphertext = ChaCha20-Poly1305 under HKDF-SHA256(X25519(ephemeral, recipientBox),
+ *    salt = empty (zero-length), info = "peer-v1", 32 bytes),
  *    random 12-byte nonce; the whole envelope minus `sig` is signed (Ed25519) by the sender over canonicalJson().
  */
 import { z } from 'zod'
@@ -47,13 +49,34 @@ export const MAILBOX_RATE_PER_HOUR = 120
 export const TUNNEL_MAX_FRAME_BYTES = 1024 * 1024
 
 /**
- * Relay auth: every HTTP request and WS hello is signed by the caller's Ed25519 key over
- * `principia-relay-v1\n<method>\n<path>\n<at>\n<sha256 hex of body>`; `at` must be within 60s of the relay's clock.
- * Headers: X-Principia-Key (public key), X-Principia-At, X-Principia-Sig.
+ * Relay auth: every server HTTP request and the server's tunnel hello are signed by the server's Ed25519 key over
+ * `principia-relay-v1\n<method>\n<target>\n<at>\n<sha256 hex of body>`; `at` must be within 60s of the relay's clock.
+ * <target> is the request target as sent: the URL pathname plus `?query` when there is one (no scheme, host or
+ * fragment), so query parameters are signed too. Headers: X-Principia-Key (public key), X-Principia-At, X-Principia-Sig.
+ * A serverId is bound to the first sign key that uses it (no rebind; a lost key needs the relay operator).
+ *
+ * Phones do NOT authenticate to the relay (their sign key is behind Face ID): the relay splices any phone to the
+ * server it names, capped per server; the tunnel handshake proves the device to principiad, which sends
+ * {t:'close', conn} when it fails. Peer invite codes have no relay directory yet: only link invites work.
  */
 export const RELAY_AUTH_HEADERS = { key: 'x-principia-key', at: 'x-principia-at', sig: 'x-principia-sig' } as const
 export function relayAuthString(method: string, path: string, at: string, bodySha256Hex: string): string {
   return `principia-relay-v1\n${method.toUpperCase()}\n${path}\n${at}\n${bodySha256Hex}`
+}
+
+/** The request target relayAuthString signs: pathname plus `?query` when non-empty. */
+export function relayAuthTarget(url: URL | string): string {
+  const u = typeof url === 'string' ? new URL(url, 'http://relay.invalid') : url
+  return u.pathname + u.search
+}
+
+/**
+ * What the server's tunnel `hello` signature covers: relayAuthString('WS', RELAY_PATHS.server, at, <bodyHashHex>)
+ * where bodyHashHex is the SHA-256 hex of the serverId's UTF-8 bytes (the caller computes the hash; protocol stays
+ * free of crypto imports).
+ */
+export function helloSigningString(at: string, serverIdSha256Hex: string): string {
+  return relayAuthString('WS', RELAY_PATHS.server, at, serverIdSha256Hex)
 }
 
 // ---- tunnel framing (between relay and each end; JSON text frames) ------------------------------------------------
@@ -128,6 +151,13 @@ export const PushSend = z.object({
 })
 export type PushSend = z.infer<typeof PushSend>
 
+export const PushUnregister = z.object({ serverId: z.string(), deviceId: DeviceId })
+export type PushUnregister = z.infer<typeof PushUnregister>
+export const PushRegisterResult = z.object({ ok: z.literal(true) })
+export const PushUnregisterResult = z.object({ ok: z.literal(true), removed: z.boolean() })
+/** sent: false with reason 'collapsed' (same collapse key within 60 s) or 'unregistered' (the provider dropped the token) */
+export const PushSendResult = z.object({ ok: z.literal(true), sent: z.boolean(), reason: z.enum(['collapsed', 'unregistered']).optional() })
+
 // ---- peer mailbox --------------------------------------------------------------------------------------------------
 
 /** A signed, encrypted message between two servers' identities. Recipient = its sign public key. */
@@ -151,6 +181,7 @@ export type PeerEnvelope = z.infer<typeof PeerEnvelope>
 export const MailboxPutResult = z.object({ ok: z.literal(true), storedUntil: Timestamp })
 export const MailboxGetResult = z.object({ envelopes: z.array(z.object({ seq: z.number().int(), envelope: PeerEnvelope })), next: z.number().int().nullable() })
 export const MailboxAck = z.object({ seqs: z.array(z.number().int()).min(1).max(1000) })
+export const MailboxAckResult = z.object({ ok: z.literal(true), acked: z.number().int().min(0) })
 
 /** JSON with keys sorted recursively and no whitespace: the bytes that get signed. */
 export function canonicalJson(value: unknown): string {

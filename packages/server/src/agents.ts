@@ -58,6 +58,12 @@ export interface LaunchSpec {
   trigger: Run['trigger']
   /** a queued run this launch starts (routines); otherwise a new run is made */
   runId?: string
+  /**
+   * sandboxed agents (People): builds the exact process (bwrap around the CLI) from the agent's env; the CLI args
+   * (hooks settings, session id, prompt) are appended. Kept in memory only: a sandboxed agent is never resumed
+   * outside its sandbox.
+   */
+  sandboxSpawn?: (agentEnv: Record<string, string>) => { file: string; args: string[]; cwd: string; env: Record<string, string> }
 }
 
 export interface AgentDeps {
@@ -93,6 +99,7 @@ export class Agents {
   private endedListeners = new Set<(a: Agent) => void>()
   private termListeners = new Set<(ev: { agentId: string; procId: string } & ({ e: 'data'; start: number; data: string } | { e: 'exit'; exit: daemon.ExitInfo })) => void>()
   private unsubs: (() => void)[] = []
+  private sandboxSpawns = new Map<string, NonNullable<LaunchSpec['sandboxSpawn']>>()
 
   constructor(core: Core, deps: AgentDeps) {
     this.core = core
@@ -275,6 +282,10 @@ export class Agents {
       }
       db.run('UPDATE agents SET run_id = :runId WHERE id = :id', { id, runId })
     })
+    if (s.sandboxSpawn) {
+      if (!s.sandboxed) throw new PrincipiaError('invalid_args', 'a sandbox spawn is only for sandboxed agents')
+      this.sandboxSpawns.set(id, s.sandboxSpawn)
+    }
     const created = this.get(id)
     this.core.bus.publish({ type: 'agent.created', agent: created })
     this.publishRun(id)
@@ -288,17 +299,21 @@ export class Agents {
     return this.get(id)
   }
 
-  /** the settings file whose hooks report state: `principia hook` for every Claude Code hook */
-  private writeSettings(agentId: string): string {
-    const dir = this.agentDir(agentId)
+  /** Claude Code settings whose hooks report state: `principia hook` for every Claude Code hook */
+  private settingsJson(): string {
     const hooks: Record<string, unknown[]> = {}
     for (const name of CLAUDE_HOOK_NAMES) {
       const tool = name === 'PreToolUse' || name === 'PostToolUse' || name === 'PermissionRequest'
       const hook = { type: 'command', command: `${this.core.config.hookBin} hook`, ...(name === 'PermissionRequest' ? { timeout: PERMISSION_HOOK_WAIT_S + 30 } : {}) }
       hooks[name] = [{ ...(tool ? { matcher: '*' } : {}), hooks: [hook] }]
     }
-    const path = join(dir, 'settings.json')
-    writeFileSync(path, JSON.stringify({ hooks }, null, 2), { mode: 0o600 })
+    return JSON.stringify({ hooks }, null, 2)
+  }
+
+  /** the settings file (in the agent's own dir, 0600) */
+  private writeSettings(agentId: string): string {
+    const path = join(this.agentDir(agentId), 'settings.json')
+    writeFileSync(path, this.settingsJson(), { mode: 0o600 })
     return path
   }
 
@@ -345,21 +360,35 @@ export class Agents {
     const r = this.row(agentId)
     const generation = Number(r.generation) + 1
     const procId = `${agentId}-g${generation}`
-    const settingsPath = this.writeSettings(agentId)
-    const { file, args } = this.cliArgs(r, settingsPath, mode)
     const limits = toAgent(r).limits
+    let file: string
+    let args: string[]
+    let cwd = String(r.cwd)
+    let env = this.buildEnv(r, token)
+    if (Number(r.sandboxed) === 1) {
+      // only ever inside its sandbox: no sandbox builder (e.g. after a principiad restart) means it does not run
+      const build = this.sandboxSpawns.get(agentId)
+      if (!build) throw new PrincipiaError('sandbox_violation', 'a sandboxed agent runs only in the sandbox it was approved with; it is not restarted')
+      if (mode.kind !== 'new' || String(r.cli) !== 'claude') throw new PrincipiaError('sandbox_violation', 'sandboxed agents run claude once and are not resumed')
+      const sb = build(env)
+      // inside the sandbox nothing of the host is visible: settings go inline, no notes file
+      ;({ file, cwd, env } = sb)
+      args = [...sb.args, '--settings', this.settingsJson(), '--session-id', String(r.session_id), mode.prompt]
+    } else {
+      ;({ file, args } = this.cliArgs(r, this.writeSettings(agentId), mode))
+    }
     // the spec carries the env: it goes over the 0600 socket only and is never logged
     await this.d.daemon.request('spawn', {
       procId,
       file,
       args,
-      cwd: String(r.cwd),
-      env: this.buildEnv(r, token),
+      cwd,
+      env,
       memoryMaxMb: limits.memoryMaxMb,
       meta: { agentId, generation },
     })
     this.core.db.run('UPDATE agents SET proc_id = :procId, generation = :generation WHERE id = :id', { id: agentId, procId, generation })
-    this.core.log.info('agent spawned', { agentId, procId, cli: String(r.cli), cwd: String(r.cwd), memoryMaxMb: limits.memoryMaxMb })
+    this.core.log.info('agent spawned', { agentId, procId, cli: String(r.cli), cwd, sandboxed: Number(r.sandboxed) === 1, memoryMaxMb: limits.memoryMaxMb })
     await this.attachLog(agentId, procId, null)
   }
 

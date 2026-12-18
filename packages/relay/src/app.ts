@@ -3,10 +3,12 @@
  * so it runs as request functions (thelastapi hosting) as well as inside the long-running Node server (main.ts).
  *
  * Auth: every request carries X-Principia-Key/At/Sig, an Ed25519 signature over
- * relayAuthString(method, <URL pathname, no query>, at, sha256hex(raw body)), with `at` within 60 s of our clock.
+ * relayAuthString(method, <pathname + ?query>, at, sha256hex(raw body)), with `at` within 60 s of our clock.
  */
 import { Hono, type Context } from 'hono'
 import {
+  PushUnregister,
+  relayAuthTarget,
   ERROR_CODES,
   MAILBOX_MAX_ENVELOPE_BYTES,
   MAILBOX_RATE_PER_HOUR,
@@ -42,7 +44,7 @@ export interface RelayAppOptions {
 }
 
 /** Contract gap filler: the unregister body (relay.ts names the path but no schema). */
-export const PushUnregister = z.object({ serverId: z.string().min(1), deviceId: DeviceId })
+export { PushUnregister }
 
 function fail(code: ErrorCode, message: string, details?: unknown): never {
   throw new PrincipiaError(code, message, details === undefined ? {} : { details })
@@ -77,7 +79,8 @@ export function createRelayApp(opts: RelayAppOptions): Hono<Env> {
     if (len > MAILBOX_MAX_ENVELOPE_BYTES + 4096) fail('too_large', 'body over the size cap')
     const raw = c.req.method === 'GET' ? '' : await c.req.text()
     if (Buffer.byteLength(raw) > MAILBOX_MAX_ENVELOPE_BYTES + 4096) fail('too_large', 'body over the size cap')
-    const path = new URL(c.req.url).pathname
+    // the signed target is pathname + query (protocol relayAuthTarget), so query parameters are covered too
+    const path = relayAuthTarget(new URL(c.req.url))
     if (!verifyDetached(relayAuthString(c.req.method, path, at, sha256Hex(raw)), sig, key)) fail('bad_signature', 'request signature does not verify')
     c.set('key', key)
     c.set('raw', raw)

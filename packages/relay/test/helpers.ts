@@ -51,8 +51,8 @@ export async function signedCall(
   opts: { at?: string; tamper?: (h: Record<string, string>) => void } = {},
 ): Promise<{ status: number; json: any }> {
   const raw = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body)
-  const pathname = path.split('?')[0]!
-  const auth = signRelayRequest(signer, method, pathname, raw, opts.at)
+  // the signed target is pathname + query (protocol relayAuthTarget)
+  const auth = signRelayRequest(signer, method, path, raw, opts.at)
   const headers: Record<string, string> = {
     [RELAY_AUTH_HEADERS.key]: auth.key,
     [RELAY_AUTH_HEADERS.at]: auth.at,
