@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { agentCaller, FakeClock, flush, type Harness, harness, hook, project, transcriptFile } from './helpers.ts'
+import { agentCaller, FakeClock, flush, gitRepo, type Harness, harness, hook, project, transcriptFile } from './helpers.ts'
 
 let h: Harness
 afterEach(async () => h?.close())
@@ -340,5 +340,60 @@ describe('worktrees for agents', () => {
     h = await harness()
     const { a } = await launch(h)
     expect(existsSync(join(h.dir, 'agents', a.id, 'settings.json'))).toBe(true)
+  })
+})
+
+describe('claude trust and permission mode', () => {
+  it('marks the repo trusted once, keeps other keys, and skips an unreadable file', async () => {
+    const { mkdtempSync, writeFileSync, readFileSync, statSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { ensureClaudeTrust } = await import('../src/claude-trust.ts')
+    const dir = mkdtempSync(join(tmpdir(), 'trust-'))
+    const p = join(dir, '.claude.json')
+    writeFileSync(p, JSON.stringify({ oauthAccount: { x: 1 }, projects: { '/a': { allowedTools: ['x'] } } }), { mode: 0o600 })
+    expect(ensureClaudeTrust(p, '/a')).toBe('written')
+    expect(ensureClaudeTrust(p, '/a')).toBe('already')
+    const j = JSON.parse(readFileSync(p, 'utf8'))
+    expect(j.oauthAccount).toEqual({ x: 1 })
+    expect(j.projects['/a']).toEqual({ allowedTools: ['x'], hasTrustDialogAccepted: true })
+    expect(statSync(p).mode & 0o777).toBe(0o600)
+    writeFileSync(p, '{not json')
+    expect(ensureClaudeTrust(p, '/b')).toBe('skipped')
+    expect(readFileSync(p, 'utf8')).toBe('{not json')
+    expect(ensureClaudeTrust(null, '/b')).toBe('skipped')
+  })
+})
+
+describe('launch: trust and --permission-mode', () => {
+  it('trusts the repo in Claude Code, passes the mode (server default or per launch), and a worker inherits its parent', async () => {
+    const { mkdtempSync, writeFileSync, readFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const cj = join(mkdtempSync(join(tmpdir(), 'cj-')), '.claude.json')
+    writeFileSync(cj, '{}', { mode: 0o600 })
+    h = await harness({ config: { claudeJsonPath: cj, permissionMode: 'acceptEdits' } })
+    const p = await project(h)
+    const { a } = await launch(h, { project: p })
+    const mode = (args: string[]) => (args.includes('--permission-mode') ? args[args.indexOf('--permission-mode') + 1] : null)
+    expect(mode(h.daemon.last().args)).toBe('acceptEdits')
+    expect(a.permissionMode).toBe('acceptEdits')
+    expect(JSON.parse(readFileSync(cj, 'utf8')).projects[p.repoPath]).toEqual({ hasTrustDialogAccepted: true })
+    // the mode goes before '--': it is a flag, not part of the prompt
+    const args = h.daemon.last().args
+    expect(args.indexOf('--permission-mode')).toBeLessThan(args.indexOf('--'))
+
+    const p2 = await h.ok('project.add', { name: 'Git', path: gitRepo(h.dir) })
+    const { a: b } = await launch(h, { project: p2, permissionMode: 'default' })
+    expect(mode(h.daemon.last().args)).toBe('default')
+    // a worker asking for bypass still runs as its parent does
+    const w = await h.ok('agent.launch', { projectId: p2.id, prompt: 'sub task', worktree: 'new', permissionMode: 'bypassPermissions' }, { caller: agentCaller(h, b.id) })
+    expect(w.permissionMode).toBe('default')
+    expect(mode(h.daemon.last().args)).toBe('default')
+  })
+
+  it('no mode anywhere: no --permission-mode flag', async () => {
+    h = await harness()
+    await launch(h)
+    expect(h.daemon.last().args).not.toContain('--permission-mode')
   })
 })

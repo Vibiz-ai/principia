@@ -26,6 +26,7 @@ import {
   newId,
   type Origin,
   PERMISSION_HOOK_WAIT_S,
+  type PermissionMode,
   PrincipiaError,
   type Run,
   type StateReason,
@@ -40,6 +41,7 @@ import type { DaemonClient } from './daemon/types.ts'
 import type { Inbox } from './inbox.ts'
 import type { Projects } from './projects.ts'
 import type { Queue } from './queue.ts'
+import { ensureClaudeTrust } from './claude-trust.ts'
 import { toAgent, toRun } from './rows.ts'
 import { decodeCursor, encodeCursor, iso, json, KeyedMutex, randomToken, sha256Hex } from './util.ts'
 import type { Worktrees } from './worktrees.ts'
@@ -50,6 +52,8 @@ export interface LaunchSpec {
   name?: string | undefined
   cli: AgentCli
   model?: string | null | undefined
+  /** Claude Code --permission-mode; undefined: the server default (config.permissionMode) */
+  permissionMode?: PermissionMode | null | undefined
   worktree: 'new' | 'main' | string
   limits?: Partial<AgentLimits> | undefined
   parentId?: string | null
@@ -270,9 +274,9 @@ export class Agents {
     const sessionId = s.cli === 'claude' ? randomUUID() : null
     db.tx(() => {
       db.run(
-        `INSERT INTO agents(id, project_id, worktree_id, parent_id, name, cli, model, state, session_id, cwd, origin, sandboxed,
+        `INSERT INTO agents(id, project_id, worktree_id, parent_id, name, cli, model, permission_mode, state, session_id, cwd, origin, sandboxed,
            limits, token_hash, cost_day, created_at, updated_at, started_at, active_since)
-         VALUES (:id, :projectId, :worktreeId, :parentId, :name, :cli, :model, 'busy', :sessionId, :cwd, :origin, :sandboxed,
+         VALUES (:id, :projectId, :worktreeId, :parentId, :name, :cli, :model, :permissionMode, 'busy', :sessionId, :cwd, :origin, :sandboxed,
            :limits, :tokenHash, :day, :now, :now, :now, :now)`,
         {
           id,
@@ -282,6 +286,8 @@ export class Agents {
           name,
           cli: s.cli,
           model: s.model ?? null,
+          // a worker runs exactly as its parent does: an agent must not launch itself out of the owner's approvals
+          permissionMode: s.parentId ? this.get(s.parentId).permissionMode : s.permissionMode === undefined ? this.core.config.permissionMode : s.permissionMode,
           sessionId,
           cwd,
           origin: json(s.origin),
@@ -392,8 +398,23 @@ export class Agents {
       if (!r.session_id) throw new PrincipiaError('conflict', 'this codex agent never reported its session id; it cannot be resumed')
       return { file: config.codexBin, args: [...base, 'resume', String(r.session_id), '--', mode.note] }
     }
-    const notes = this.d.projects.get(String(r.project_id)).notesPath
-    const base = ['--settings', settingsPath, '--append-system-prompt', `Project notes live in ${notes}: read them first, and add what the next agent should know.`, ...(model ? ['--model', model] : [])]
+    const project = this.d.projects.get(String(r.project_id))
+    const notes = project.notesPath
+    // the owner added this project, which is trusting it: an agent's terminal must never sit at the trust prompt
+    try {
+      ensureClaudeTrust(config.claudeJsonPath, project.repoPath)
+    } catch (e) {
+      this.core.log.warn('could not mark the project trusted in Claude Code', { projectId: project.id, error: PrincipiaError.from(e).message })
+    }
+    const permissionMode = r.permission_mode ? String(r.permission_mode) : null
+    const base = [
+      '--settings',
+      settingsPath,
+      '--append-system-prompt',
+      `Project notes live in ${notes}: read them first, and add what the next agent should know.`,
+      ...(model ? ['--model', model] : []),
+      ...(permissionMode ? ['--permission-mode', permissionMode] : []),
+    ]
     if (mode.kind === 'new') return { file: config.claudeBin, args: [...base, '--session-id', String(r.session_id), '--', mode.prompt] }
     return { file: config.claudeBin, args: [...base, '--resume', String(r.session_id), '--', mode.note] }
   }

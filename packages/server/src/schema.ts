@@ -104,4 +104,8 @@ ALTER TABLE agents ADD COLUMN resume_pending INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE agents ADD COLUMN work_ms INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE agents ADD COLUMN active_since TEXT;
 `,
+  /* 3 */ `
+-- Claude Code --permission-mode the agent runs with (NULL: Claude Code's default)
+ALTER TABLE agents ADD COLUMN permission_mode TEXT;
+`,
 ]

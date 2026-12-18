@@ -121,6 +121,7 @@ export function buildHandlers(s: Services): HandlerTable {
         name: a.name,
         cli: a.cli,
         model: a.model,
+        permissionMode: a.permissionMode,
         worktree: a.worktree,
         limits: a.limits,
         parentId: c.kind === 'agent' ? c.agent.id : null,

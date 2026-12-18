@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { daemon, DEFAULT_PORT, SERVER_SOCKET_NAME } from '@principia/protocol'
+import { daemon, DEFAULT_PORT, PermissionMode, SERVER_SOCKET_NAME } from '@principia/protocol'
 
 /** packages/web's production build next to this package (pnpm --filter @principia/web build), if it exists */
 function bundledWebDir(): string | null {
@@ -87,6 +87,13 @@ export interface Config {
   approvalTtlS: number
   /** Claude Code's transcripts (<dir>/<project>/<session>.jsonl): the only files a hook's transcript_path may name */
   claudeProjectsDir: string
+  /**
+   * Claude Code's own config file (~/.claude.json). principiad marks each project's repo as trusted there, so a new
+   * worktree never stops at the folder-trust prompt. null: never written (tests).
+   */
+  claudeJsonPath: string | null
+  /** --permission-mode for agents launched without one (PRINCIPIA_PERMISSION_MODE); null: Claude Code's default */
+  permissionMode: PermissionMode | null
 }
 
 function num(v: string | undefined, d: number): number {
@@ -134,6 +141,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     defaultDailyBudgetUsd: env.PRINCIPIA_DAILY_BUDGET_USD ? num(env.PRINCIPIA_DAILY_BUDGET_USD, 0) : null,
     approvalTtlS: num(env.PRINCIPIA_APPROVAL_TTL_S, 24 * 3600),
     claudeProjectsDir: join(env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects'),
+    // under vitest it is never the real file: a test must not trust folders in the developer's own Claude config
+    claudeJsonPath: env.PRINCIPIA_CLAUDE_JSON ?? (process.env.VITEST ? null : join(env.CLAUDE_CONFIG_DIR ?? homedir(), '.claude.json')),
+    permissionMode: PermissionMode.safeParse(env.PRINCIPIA_PERMISSION_MODE).success ? (env.PRINCIPIA_PERMISSION_MODE as PermissionMode) : null,
     ...overrides,
   }
 }

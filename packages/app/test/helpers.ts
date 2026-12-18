@@ -17,6 +17,7 @@ export function agent(over: Partial<Agent> = {}): Agent {
     name: 'fix-bug',
     cli: 'claude',
     model: null,
+    permissionMode: null,
     state: 'busy',
     stateReason: null,
     stateDetail: null,

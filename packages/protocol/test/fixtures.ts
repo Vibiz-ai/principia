@@ -57,6 +57,7 @@ export const agent = {
   name: 'fix-bug',
   cli: 'claude',
   model: null,
+  permissionMode: null,
   state: 'needs_permission',
   stateReason: 'permission',
   stateDetail: 'Bash',

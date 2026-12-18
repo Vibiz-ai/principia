@@ -85,6 +85,13 @@ export const ATTENTION_AGENT_STATES: readonly AgentState[] = ['needs_input', 'ne
 export const AgentCli = z.enum(['claude', 'codex'])
 export type AgentCli = z.infer<typeof AgentCli>
 
+/**
+ * Claude Code's --permission-mode for an agent. null: Claude Code's own default, where each tool permission goes to
+ * the owner as an approval (PermissionRequest hook). Codex ignores it.
+ */
+export const PermissionMode = z.enum(['default', 'acceptEdits', 'auto', 'bypassPermissions', 'plan'])
+export type PermissionMode = z.infer<typeof PermissionMode>
+
 export const AgentLimits = z.object({
   /** the agent is stopped (failed, reason wall_time) after this many minutes of work (busy or compacting; idle time does not count) */
   wallTimeMin: z.number().int().min(1).max(7 * 24 * 60).default(240),
@@ -136,6 +143,8 @@ export const Agent = z.object({
   name: z.string().min(1).max(80),
   cli: AgentCli,
   model: z.string().nullable(),
+  /** Claude Code --permission-mode it runs with; null: Claude Code's default (permissions go to the owner) */
+  permissionMode: PermissionMode.nullable(),
   state: AgentState,
   stateReason: StateReason.nullable(),
   /** short human text for the current state (the question asked, the tool waiting for permission) */

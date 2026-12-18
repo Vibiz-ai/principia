@@ -10,6 +10,7 @@ import { z } from 'zod'
 import {
   Agent,
   AgentCli,
+  PermissionMode,
   AgentLimits,
   AgentState,
   Approval,
@@ -220,6 +221,8 @@ export const COMMANDS = [
       name: z.string().min(1).max(80).optional(),
       cli: AgentCli.default('claude'),
       model: z.string().min(1).optional(),
+      /** Claude Code --permission-mode; omitted: the server default (PRINCIPIA_PERMISSION_MODE) */
+      permissionMode: PermissionMode.optional(),
       worktree: WorktreeChoice.default('new'),
       limits: AgentLimits.partial().optional(),
     }),

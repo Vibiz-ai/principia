@@ -48,6 +48,7 @@ export function toAgent(r: Row): Agent {
     name: s(r.name),
     cli: s(r.cli) as Agent['cli'],
     model: ns(r.model),
+    permissionMode: ns(r.permission_mode) as Agent['permissionMode'],
     state: s(r.state) as Agent['state'],
     stateReason: ns(r.state_reason) as Agent['stateReason'],
     stateDetail: ns(r.state_detail),
