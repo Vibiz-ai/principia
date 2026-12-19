@@ -118,6 +118,18 @@ describe('state from hooks', () => {
     expect((await h.ok('inbox.list', {})).items.some((i: any) => i.kind === 'needs_input')).toBe(false)
   })
 
+  it('a question goes away when the agent ends or idles without an answer', async () => {
+    h = await harness()
+    const { a } = await launch(h)
+    await hook(h, a.id, { hook_event_name: 'Notification', message: 'Which database?', notification_type: 'idle_prompt' })
+    expect((await h.ok('inbox.list', {})).items.some((i: any) => i.kind === 'needs_input' && i.agentId === a.id)).toBe(true)
+    await hook(h, a.id, { hook_event_name: 'Stop' })
+    expect((await h.ok('inbox.list', {})).items.some((i: any) => i.kind === 'needs_input' && i.agentId === a.id)).toBe(false)
+    await hook(h, a.id, { hook_event_name: 'Notification', message: 'Again?', notification_type: 'idle_prompt' })
+    await h.ok('agent.stop', { agentId: a.id })
+    expect((await h.ok('inbox.list', {})).items.some((i: any) => i.kind === 'needs_input' && i.agentId === a.id)).toBe(false)
+  })
+
   it('a PermissionRequest waits for the owner and answers the hook', async () => {
     h = await harness()
     const { a } = await launch(h)

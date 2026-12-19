@@ -760,10 +760,9 @@ export class Agents {
 
   private sideEffects(before: Agent, a: Agent): void {
     const { inbox } = this.d
-    if (a.state === 'busy' || a.state === 'compacting') {
-      inbox.resolveWhere({ agentId: a.id, kind: 'needs_input' })
-      inbox.resolveWhere({ agentId: a.id, kind: 'stuck' })
-    }
+    // a question only stands while the agent is still waiting: once it works, idles or ends, the item is stale
+    if (a.state !== 'needs_input' && a.state !== 'needs_permission') inbox.resolveWhere({ agentId: a.id, kind: 'needs_input' })
+    if (a.state === 'busy' || a.state === 'compacting' || isTerminal(a.state)) inbox.resolveWhere({ agentId: a.id, kind: 'stuck' })
     if (a.state === 'needs_input' && !inbox.hasOpen('needs_input', { agentId: a.id })) {
       inbox.create({ kind: 'needs_input', title: `${a.name} needs your input`, body: a.stateDetail ?? '', agentId: a.id })
     }
