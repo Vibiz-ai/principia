@@ -11,6 +11,8 @@ import type { Devices } from './devices.ts'
 import { guestAgentView } from './guest.ts'
 import type { Ctx, HandlerTable } from './dispatch.ts'
 import type { Inbox } from './inbox.ts'
+import type { Laters } from './laters.ts'
+import type { Library } from './library.ts'
 import type { Logins } from './logins.ts'
 import { type ImportMovePorts, type ImporterApi, PEOPLE_COMMANDS, type PeopleApi } from './plugins.ts'
 import type { Projects } from './projects.ts'
@@ -32,6 +34,8 @@ export interface Services {
   inbox: Inbox
   queue: Queue
   routines: Routines
+  laters: Laters
+  library: Library
   devices: Devices
   backups: Backups
   runtimes: Runtimes
@@ -164,6 +168,21 @@ export function buildHandlers(s: Services): HandlerTable {
       // a routine run's picture is the routine's: its next runs show it too
       if (a.avatar !== undefined && agent.origin.kind === 'routine') s.routines.setAvatar(agent.origin.routineId, a.avatar)
       return agent
+    },
+    async 'agent.pin'(a) {
+      return s.agents.pin(a.agentId, a.pinned)
+    },
+    async 'agent.later'(a) {
+      return s.laters.create(a.agentId, a.at, a.text)
+    },
+    async 'agent.later.list'(a) {
+      return { items: s.laters.list(a) }
+    },
+    async 'agent.later.cancel'(a) {
+      return s.laters.cancel(a.laterId)
+    },
+    async 'library.list'(a) {
+      return s.library.list(a)
     },
     async 'agent.read'(a, ctx) {
       const r = s.agents.read(a.agentId, a.after, a.limit)

@@ -1,13 +1,15 @@
 /**
  * One agent as a chat: your messages, its text, tool steps folded into a line, approvals as cards right in the
  * thread (Allow / Deny, a typed note turns Deny into "Deny and send"), terminal keys when it asks something in its
- * terminal, and the live terminal behind the header button.
+ * terminal, and the live terminal behind the header button. Hold Send (or the clock) to send a message later; it
+ * shows as a "Later · Tomorrow 9:00" bubble with Cancel until it goes out.
  */
-import { TERMINAL_AGENT_STATES, type Agent, type Approval, type TranscriptItem } from '@principia/protocol'
+import { TERMINAL_AGENT_STATES, type Agent, type Approval, type Later, type TranscriptItem } from '@principia/protocol'
 import { router, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { Alert, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { laterLabel, pickedTime, pickerDays, quickPicks } from '../../src/lib/later.ts'
 import { pendingOutgoing, type Outgoing } from '../../src/lib/outbox.ts'
 import { needsPresence } from '../../src/lib/presence.ts'
 import { stepFailed, stepLine, toThread, type ThreadBlock } from '../../src/lib/thread.ts'
@@ -15,8 +17,8 @@ import { useChatMenu } from '../../src/state/chatMenu.ts'
 import { useDecide } from '../../src/state/decide.ts'
 import { useReady } from '../../src/state/session.tsx'
 import { useQuery } from '../../src/state/useQuery.ts'
-import { BackIcon, ChatIcon, ChevronIcon, DownIcon, ListIcon, SendIcon, TerminalIcon } from '../../src/ui/icons.tsx'
-import { Avatar, Button, ErrorLine, IconButton, s, StateTile, Tile } from '../../src/ui/kit.tsx'
+import { BackIcon, ChatIcon, ChevronIcon, ClockIcon, DownIcon, ListIcon, SendIcon, TerminalIcon } from '../../src/ui/icons.tsx'
+import { Avatar, Button, Chip, ErrorLine, IconButton, Kicker, s, StateTile, Tile } from '../../src/ui/kit.tsx'
 import { paired } from '../../src/ui/Paired.tsx'
 import { TerminalView } from '../../src/ui/TerminalView.tsx'
 import { ago, colors, fonts, STATE_COLOR, STATE_LABEL } from '../../src/ui/theme.ts'
@@ -172,6 +174,94 @@ const KEYS: Array<{ label: string; data: string }> = [
   { label: '↓', data: '\x1b[B' },
 ]
 
+const MINUTES = [0, 15, 30, 45]
+const HOURS = Array.from({ length: 24 }, (_, h) => h)
+
+/** When to send the message: In 1 hour, Tonight 21:00, Tomorrow 9:00, or a day and time picked by hand. */
+function LaterSheet({ text, onPick, onClose }: { text: string; onPick: (at: Date) => void; onClose: () => void }) {
+  const insets = useSafeAreaInsets()
+  const now = new Date()
+  const [custom, setCustom] = useState(false)
+  const days = pickerDays(now)
+  const [day, setDay] = useState(0)
+  const [hour, setHour] = useState(9)
+  const [minute, setMinute] = useState(0)
+  const picked = pickedTime(days[day]!.day, hour, minute, now)
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable accessibilityLabel="Close" style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' }} onPress={onClose} />
+      <View style={{ backgroundColor: colors.panel, borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, borderColor: colors.glassLine, paddingHorizontal: 18, paddingTop: 10, paddingBottom: Math.max(insets.bottom, 16), gap: 8 }}>
+        <View style={{ alignItems: 'center' }}>
+          <View style={{ width: 40, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.2)' }} />
+        </View>
+        <Text accessibilityRole="header" style={{ fontFamily: fonts.display, fontSize: 20, color: colors.ink, paddingTop: 4 }}>
+          Send later
+        </Text>
+        <Text style={s.muted} numberOfLines={2}>
+          {text}
+        </Text>
+        {!custom ? (
+          <View style={{ gap: 8, paddingTop: 6 }}>
+            {quickPicks(now).map((p) => (
+              <Button key={p.label} kind="secondary" title={p.label} onPress={() => onPick(p.at)} />
+            ))}
+            <Button kind="secondary" title="Pick…" onPress={() => setCustom(true)} />
+          </View>
+        ) : (
+          <View style={{ gap: 4 }}>
+            <Kicker text="Day" />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {days.map((d, i) => (
+                <Chip key={d.label} label={d.label} on={i === day} onPress={() => setDay(i)} />
+              ))}
+            </ScrollView>
+            <Kicker text="Hour" />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {HOURS.map((h) => (
+                <Chip key={h} label={String(h)} on={h === hour} onPress={() => setHour(h)} />
+              ))}
+            </ScrollView>
+            <Kicker text="Minute" />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {MINUTES.map((m) => (
+                <Chip key={m} label={`:${String(m).padStart(2, '0')}`} on={m === minute} onPress={() => setMinute(m)} />
+              ))}
+            </View>
+            <Button
+              title={picked ? `Send ${laterLabel(picked, now)}` : 'That time has passed'}
+              disabled={!picked}
+              onPress={() => picked && onPick(picked)}
+              style={{ marginTop: 14 }}
+            />
+          </View>
+        )}
+        <Button kind="secondary" small title="Cancel" onPress={onClose} style={{ alignSelf: 'center', marginTop: 4 }} />
+      </View>
+    </Modal>
+  )
+}
+
+function LaterBubble({ l, onCancel }: { l: Later; onCancel: () => void }) {
+  return (
+    <View style={{ alignSelf: 'flex-end', maxWidth: '84%', marginTop: 14, alignItems: 'flex-end', gap: 4 }}>
+      <View style={{ paddingVertical: 11, paddingHorizontal: 15, borderRadius: 20, borderWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(255,255,255,0.22)' }}>
+        <Text style={{ fontSize: 15, lineHeight: 21, color: colors.soft }}>{l.text}</Text>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <ClockIcon size={12} color={colors.muted} />
+        <Text style={[s.muted, { fontSize: 11 }]}>Later · {laterLabel(l.at)}</Text>
+        {l.status === 'pending' ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={`Cancel the message for ${laterLabel(l.at)}`} onPress={onCancel} hitSlop={8}>
+            <Text style={{ fontSize: 11, fontWeight: '600', color: colors.ink }}> · Cancel</Text>
+          </Pressable>
+        ) : (
+          <Text style={[s.muted, { fontSize: 11 }]}> · Sending…</Text>
+        )}
+      </View>
+    </View>
+  )
+}
+
 function AgentScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const { client, stream } = useReady()
@@ -183,6 +273,8 @@ function AgentScreen() {
     [id],
   )
   const project = useQuery(async () => (agent ? await client.cmd('project.get', { projectId: agent.projectId }) : null), ['project'], [agent?.projectId])
+  const laters = useQuery(async () => (await client.cmd('agent.later.list', { agentId: id })).items, ['later'], [id])
+  const [laterOpen, setLaterOpen] = useState(false)
   const [view, setView] = useState<'chat' | 'terminal'>('chat')
   const [text, setText] = useState('')
   const [outbox, setOutbox] = useState<Outgoing[]>([])
@@ -220,6 +312,28 @@ function AgentScreen() {
     setText('')
     void deliver(localId, body)
   }
+
+  const later = async (at: Date) => {
+    const body = text.trim()
+    setLaterOpen(false)
+    if (!body) return
+    try {
+      await client.cmd('agent.later', { agentId: id, at: at.toISOString(), text: body })
+      setText('')
+      void laters.reload()
+    } catch (e) {
+      Alert.alert('Not scheduled', e instanceof Error ? e.message : String(e))
+    }
+  }
+  const cancelLater = async (l: Later) => {
+    try {
+      await client.cmd('agent.later.cancel', { laterId: l.id })
+      void laters.reload()
+    } catch (e) {
+      Alert.alert('Not canceled', e instanceof Error ? e.message : String(e))
+    }
+  }
+  const openLater = () => (text.trim() ? setLaterOpen(true) : Alert.alert('Send later', 'Type the message first, then pick when it goes.'))
 
   const act = async (what: 'stop' | 'resume') => {
     try {
@@ -263,7 +377,7 @@ function AgentScreen() {
             <Avatar name={agent.name} image={agent.avatar} state={agent.state} size={38} />
           </Pressable>
         ) : null}
-        <Pressable onPress={more} onLongPress={more} style={{ flex: 1, minWidth: 0 }} accessibilityRole="button" accessibilityHint="Rename, picture, stop or resume">
+        <Pressable onPress={more} onLongPress={more} style={{ flex: 1, minWidth: 0 }} accessibilityRole="button" accessibilityHint="Pin, repeat, rename, picture, stop or resume">
           <Text style={s.title} numberOfLines={1}>
             {agent?.name ?? 'Agent'}
           </Text>
@@ -320,6 +434,9 @@ function AgentScreen() {
                   </Text>
                 </Pressable>
               ))}
+              {(laters.data ?? []).map((l) => (
+                <LaterBubble key={l.id} l={l} onCancel={() => void cancelLater(l)} />
+              ))}
               {agent?.report ? (
                 <View style={{ marginTop: 16, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.glassLine, backgroundColor: colors.glass, gap: 6 }}>
                   <Text style={s.kicker}>REPORT</Text>
@@ -371,10 +488,23 @@ function AgentScreen() {
             multiline
             style={{ flex: 1, maxHeight: 130, minHeight: 40, paddingTop: 10, paddingBottom: 10, color: colors.ink, fontSize: 16 }}
           />
-          {text.trim() || !working ? (
-            <IconButton label="Send" filled size={40} onPress={send}>
-              <SendIcon size={18} color={colors.bg} width={2.4} />
+          {text.trim() ? (
+            <IconButton label="Send later" size={40} onPress={openLater}>
+              <ClockIcon size={18} />
             </IconButton>
+          ) : null}
+          {text.trim() || !working ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send"
+              accessibilityHint="Hold to send it later"
+              hitSlop={4}
+              onPress={send}
+              onLongPress={openLater}
+              style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, opacity: pressed ? 0.7 : 1 })}
+            >
+              <SendIcon size={18} color={colors.bg} width={2.4} />
+            </Pressable>
           ) : (
             <IconButton label="Stop the agent" filled size={40} onPress={() => void act('stop')}>
               <View style={{ width: 12, height: 12, borderRadius: 2, backgroundColor: colors.bg }} />
@@ -382,6 +512,7 @@ function AgentScreen() {
           )}
         </View>
       </View>
+      {laterOpen ? <LaterSheet text={text.trim()} onPick={(at) => void later(at)} onClose={() => setLaterOpen(false)} /> : null}
     </KeyboardAvoidingView>
   )
 }

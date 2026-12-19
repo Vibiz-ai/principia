@@ -1,5 +1,5 @@
 /** SQLite rows -> wire entities (protocol shapes). */
-import type { Agent, AgentLimits, Approval, Backup, Device, InboxItem, Origin, Project, Routine, Run, Worktree } from '@principia/protocol'
+import type { Agent, AgentLimits, Approval, Backup, Device, InboxItem, Later, Origin, Project, Routine, Run, Worktree } from '@principia/protocol'
 import type { Db, Row } from './db.ts'
 import { parseJson } from './util.ts'
 
@@ -64,6 +64,21 @@ export function toAgent(r: Row): Agent {
     lastEventAt: ns(r.last_event_at),
     endedAt: ns(r.ended_at),
     avatar: ns(r.avatar),
+    pinnedAt: ns(r.pinned_at),
+  }
+}
+
+export function toLater(r: Row): Later {
+  return {
+    id: s(r.id),
+    agentId: s(r.agent_id),
+    text: s(r.text),
+    at: s(r.at),
+    status: s(r.status) as Later['status'],
+    delivery: ns(r.delivery) as Later['delivery'],
+    error: ns(r.error),
+    createdAt: s(r.created_at),
+    doneAt: ns(r.done_at),
   }
 }
 
@@ -101,6 +116,7 @@ export function toRoutine(r: Row): Routine {
     nextRunAt: ns(r.next_run_at),
     lastRunAt: ns(r.last_run_at),
     avatar: ns(r.avatar),
+    permissionMode: ns(r.permission_mode) as Routine['permissionMode'],
     createdAt: s(r.created_at),
     updatedAt: s(r.updated_at),
   }

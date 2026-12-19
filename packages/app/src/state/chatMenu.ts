@@ -1,4 +1,4 @@
-/** The long-press menu of a chat: rename, change or remove its picture, stop or resume. */
+/** The long-press menu of a chat: pin, repeat as a routine, rename, change or remove its picture, stop or resume. */
 import { TERMINAL_AGENT_STATES, type Agent } from '@principia/protocol'
 import { router } from 'expo-router'
 import { useCallback } from 'react'
@@ -30,8 +30,16 @@ export function useChatMenu(onChanged?: (a: Agent) => void) {
       const stopResume = () =>
         (ended ? client.cmd('agent.resume', { agentId: a.id }) : client.cmd('agent.stop', { agentId: a.id })).then((x) => onChanged?.(x)).catch(fail(ended ? 'Not resumed' : 'Not stopped'))
 
+      const pin = () =>
+        client
+          .cmd('agent.pin', { agentId: a.id, pinned: !a.pinnedAt })
+          .then((x) => onChanged?.(x))
+          .catch(fail(a.pinnedAt ? 'Not unpinned' : 'Not pinned'))
+
       const items: Array<{ label: string; run: () => void; destructive?: boolean }> = [
         ...(o.withOpen ? [{ label: 'Open', run: () => router.push(`/agent/${a.id}`) }] : []),
+        { label: a.pinnedAt ? 'Unpin' : 'Pin', run: () => void pin() },
+        { label: 'Repeat…', run: () => router.push(`/repeat/${a.id}`) },
         { label: 'Rename', run: rename },
         { label: a.avatar ? 'Change picture' : 'Add picture', run: () => void picture() },
         ...(a.avatar ? [{ label: 'Remove picture', run: () => void update({ avatar: null }).catch(fail('Picture not removed')) }] : []),

@@ -185,6 +185,17 @@ export class Agents {
     return out
   }
 
+  /** Pin to the top of the chat list (keeps the first pin time), or unpin. */
+  pin(id: string, pinned: boolean): Agent {
+    const before = this.get(id)
+    if (Boolean(before.pinnedAt) === pinned) return before
+    const now = iso(this.core.clock.now())
+    this.core.db.run('UPDATE agents SET pinned_at = :at, updated_at = :now WHERE id = :id', { id, at: pinned ? now : null, now })
+    const out = this.get(id)
+    this.core.bus.publish({ type: 'agent.updated', agent: out })
+    return out
+  }
+
   private row(id: string): Record<string, unknown> {
     const r = this.core.db.get('SELECT * FROM agents WHERE id = :id', { id })
     if (!r) throw new PrincipiaError('not_found', `no agent ${id}`)
@@ -196,14 +207,23 @@ export class Agents {
     return r ? toAgent(r) : null
   }
 
-  list(o: { projectId?: string | undefined; states?: AgentState[] | undefined; parentId?: string | undefined; limit: number; cursor?: string | undefined }): { items: Agent[]; next: string | null } {
+  list(o: {
+    projectId?: string | undefined
+    states?: AgentState[] | undefined
+    parentId?: string | undefined
+    pinned?: boolean | undefined
+    limit: number
+    cursor?: string | undefined
+  }): { items: Agent[]; next: string | null } {
     const rows = this.core.db.all(
       `SELECT * FROM agents WHERE (:p IS NULL OR project_id = :p) AND (:parent IS NULL OR parent_id = :parent)
+         AND (:pinned IS NULL OR (pinned_at IS NOT NULL) = :pinned)
          AND (:states IS NULL OR state IN (SELECT value FROM json_each(:states))) AND (:after IS NULL OR id < :after)
        ORDER BY id DESC LIMIT :limit`,
       {
         p: o.projectId ?? null,
         parent: o.parentId ?? null,
+        pinned: o.pinned === undefined ? null : o.pinned ? 1 : 0,
         states: o.states?.length ? JSON.stringify(o.states) : null,
         after: decodeCursor(o.cursor),
         limit: o.limit + 1,

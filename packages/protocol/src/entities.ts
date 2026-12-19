@@ -13,6 +13,7 @@ import {
   IdempotencyKey,
   InboxItemId,
   InviteId,
+  LaterId,
   PeerMessageId,
   ProjectId,
   PublicKey32,
@@ -173,8 +174,62 @@ export const Agent = z.object({
   /** the chat's picture (a routine's runs inherit the routine's) */
   avatar: Avatar.nullable(),
   endedAt: Timestamp.nullable(),
+  /** pinned to the top of the chat list (agent.pin); null: not pinned */
+  pinnedAt: Timestamp.nullable(),
 })
 export type Agent = z.infer<typeof Agent>
+
+/**
+ * A message to an agent at a later time (agent.later). At `at` principiad delivers it exactly like agent.send (typed
+ * in, queued while busy, or the agent resumed if it ended); if it cannot, the owner gets an inbox item saying why.
+ *  pending   waits for its time
+ *  sending   being delivered right now (a restart in this state marks it failed: it may or may not have gone in)
+ *  sent      delivered (delivery says how)
+ *  failed    could not be delivered (error says why)
+ *  canceled  canceled by the owner before its time
+ */
+export const LaterStatus = z.enum(['pending', 'sending', 'sent', 'failed', 'canceled'])
+export type LaterStatus = z.infer<typeof LaterStatus>
+
+export const Later = z.object({
+  id: LaterId,
+  agentId: AgentId,
+  text: z.string().min(1).max(200_000),
+  at: Timestamp,
+  status: LaterStatus,
+  delivery: z.enum(['delivered', 'queued', 'resumed']).nullable(),
+  error: z.string().nullable(),
+  createdAt: Timestamp,
+  /** when it was sent, failed or canceled */
+  doneAt: Timestamp.nullable(),
+})
+export type Later = z.infer<typeof Later>
+
+/**
+ * What agents produced, derived from what principiad already keeps (library.list), newest first:
+ *  report  a finished agent's report
+ *  link    a URL found in its report or its last messages (pull requests, issues, pages), with a title guess
+ */
+const LibraryBase = {
+  agentId: AgentId,
+  agentName: z.string(),
+  projectId: ProjectId,
+  /** the agent's state when it ended (done or failed) */
+  state: AgentState,
+  /** when the agent ended */
+  at: Timestamp,
+}
+export const LibraryItem = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('report'),
+    ...LibraryBase,
+    text: z.string(),
+    /** the branch of its worktree, when it had one */
+    branch: z.string().nullable(),
+  }),
+  z.object({ kind: z.literal('link'), ...LibraryBase, url: z.string(), title: z.string() }),
+])
+export type LibraryItem = z.infer<typeof LibraryItem>
 
 /** One entry of an agent's transcript as clients show it (parsed from the CLI's transcript file, never the screen). */
 export const TranscriptItem = z.object({
@@ -266,6 +321,8 @@ export const Routine = z.object({
   lastRunAt: Timestamp.nullable(),
   /** the picture its runs' chats show */
   avatar: Avatar.nullable(),
+  /** Claude Code --permission-mode its runs use; null or absent: the server default */
+  permissionMode: PermissionMode.nullable().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 })

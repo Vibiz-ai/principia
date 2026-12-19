@@ -1,6 +1,6 @@
 /**
  * Home (the phone's index.tsx): every agent is a chat. "Needs you" on top with one action per item (Approve,
- * Answer or Clear), then the agents by status: Working, then Earlier. A row's preview is what the agent does now.
+ * Answer or Clear), then the pinned chats, then the agents by status: Working, then Earlier. A row's preview is what the agent does now.
  * Opening an ask shows it in full (approvals as cards with a note and Deny). Seen asks are marked read.
  */
 import { TERMINAL_AGENT_STATES, type Agent, type Approval, type InboxItem, type InboxKind } from '@principia/protocol'
@@ -9,6 +9,7 @@ import { newIdempotencyKey } from '../lib/client.ts'
 import { useAction, useClient, useConnection, useEvents, useQuery } from '../lib/hooks.tsx'
 import { ApprovalCard, needsPhone } from './Approval.tsx'
 import { Avatar, Button, Empty, ErrorLine, Kicker, PlusIcon, SearchIcon, STATE_COLOR, STATE_LABEL, XIcon, ago } from './kit.tsx'
+import { splitPinned } from './pins.ts'
 import { loadServerInfo } from './serverInfo.ts'
 
 /** Inbox kinds that ask for a decision or an answer: a white chip. */
@@ -25,6 +26,8 @@ export function Chats() {
   const inbox = useQuery('inbox.list', { unresolvedOnly: true, limit: 200 })
   const approvals = useQuery('approval.list', { status: ['pending'], limit: 200 })
   const list = useQuery('agent.list', { limit: 200 })
+  // pinned chats stay on top however old they are
+  const pinnedList = useQuery('agent.list', { pinned: true, limit: 200 })
   const projects = useQuery('project.list', {})
   const queue = useQuery('queue.status', {})
   const [agents, setAgents] = useState<Map<string, Agent>>(new Map())
@@ -33,14 +36,15 @@ export function Chats() {
   const serverName = loadServerInfo().serverName ?? 'Principia'
 
   useEffect(() => {
-    if (list.data) setAgents(new Map(list.data.items.map((a) => [a.id, a])))
-  }, [list.data])
+    if (list.data) setAgents(new Map([...(pinnedList.data?.items ?? []), ...list.data.items].map((a) => [a.id, a])))
+  }, [list.data, pinnedList.data])
 
   useEvents((e) => {
     if (!e) {
       inbox.reload()
       approvals.reload()
       list.reload()
+      pinnedList.reload()
       projects.reload()
       queue.reload()
       return
@@ -89,7 +93,10 @@ export function Chats() {
   const all = [...agents.values()]
   const workers = new Map<string, number>()
   for (const a of all) if (a.parentId && !TERMINAL_AGENT_STATES.includes(a.state)) workers.set(a.parentId, (workers.get(a.parentId) ?? 0) + 1)
-  const top = all.filter((a) => !a.parentId && match(`${a.name} ${names.get(a.projectId) ?? ''} ${a.stateDetail ?? ''}`))
+  const matching = all.filter((a) => match(`${a.name} ${names.get(a.projectId) ?? ''} ${a.stateDetail ?? ''}`))
+  // a pinned chat shows in Pinned only; the rest by status below
+  const { pinned } = splitPinned(matching)
+  const top = matching.filter((a) => !a.parentId && !a.pinnedAt)
   const live = top.filter((a) => !TERMINAL_AGENT_STATES.includes(a.state) && a.state !== 'idle').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   const rest = top
     .filter((a) => TERMINAL_AGENT_STATES.includes(a.state) || a.state === 'idle')
@@ -251,6 +258,12 @@ export function Chats() {
           <ul className="rows">{needs.map(renderNeed)}</ul>
         </section>
       ) : null}
+      {pinned.length ? (
+        <section aria-labelledby="k-pinned">
+          <Kicker id="k-pinned" text={`Pinned · ${pinned.length}`} />
+          <ul className="rows">{pinned.map(renderAgent)}</ul>
+        </section>
+      ) : null}
       {live.length ? (
         <section aria-labelledby="k-live">
           <Kicker id="k-live" text={`Working · ${live.length}`} />
@@ -263,7 +276,7 @@ export function Chats() {
           <ul className="rows">{rest.map(renderAgent)}</ul>
         </section>
       ) : null}
-      {loaded && !needs.length && !live.length && !rest.length ? <Empty>{query ? 'Nothing matches.' : 'Nothing needs you. No agents yet: start one from Projects.'}</Empty> : null}
+      {loaded && !needs.length && !pinned.length && !live.length && !rest.length ? <Empty>{query ? 'Nothing matches.' : 'Nothing needs you. No agents yet: start one from Projects.'}</Empty> : null}
     </div>
   )
 }

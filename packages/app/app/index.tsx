@@ -1,12 +1,13 @@
 /**
- * Home: every agent is a chat (Grok Bot / OpenBot). "Needs you" on top with one action per item, then the agents by
- * status (Orca): working, then done. A row's preview is what the agent does right now.
+ * Home: every agent is a chat (Grok Bot / OpenBot). "Needs you" on top with one action per item, then the pinned
+ * chats, then the agents by status (Orca): working, then done. A row's preview is what the agent does right now.
  */
 import { TERMINAL_AGENT_STATES, type Agent, type Approval, type InboxItem, type InboxKind } from '@principia/protocol'
 import { router } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Pressable, RefreshControl, SectionList, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { splitPinned } from '../src/lib/pins.ts'
 import { needsPresence } from '../src/lib/presence.ts'
 import { setBadge } from '../src/native/push.ts'
 import { useChatMenu } from '../src/state/chatMenu.ts'
@@ -34,16 +35,19 @@ function Home() {
 
   const q = useQuery(
     async () => {
-      const [inbox, approvals, agents, projects] = await Promise.all([
+      const [inbox, approvals, agents, pinned, projects] = await Promise.all([
         client.cmd('inbox.list', { unresolvedOnly: true, limit: 200 }),
         client.cmd('approval.list', { status: ['pending'], limit: 200 }),
         client.cmd('agent.list', { limit: 200 }),
+        // pinned chats stay on top however old they are
+        client.cmd('agent.list', { pinned: true, limit: 200 }),
         client.cmd('project.list', {}),
       ])
+      const recent = new Set(agents.items.map((a) => a.id))
       return {
         inbox: inbox.items,
         approvals: new Map(approvals.items.map((a) => [a.id, a])),
-        agents: agents.items,
+        agents: [...agents.items, ...pinned.items.filter((a) => !recent.has(a.id))],
         projects: new Map(projects.items.map((p) => [p.id, p.name])),
       }
     },
@@ -77,7 +81,10 @@ function Home() {
       .sort((a, b) => Number(ASKS.includes(b.kind)) - Number(ASKS.includes(a.kind)) || b.createdAt.localeCompare(a.createdAt))
       .map((item) => ({ kind: 'need', item, agent: item.agentId ? byId.get(item.agentId) : undefined, approval: item.approvalId ? d.approvals.get(item.approvalId) : undefined }))
 
-    const top = d.agents.filter((a) => !a.parentId && match(`${a.name} ${d.projects.get(a.projectId) ?? ''} ${a.stateDetail ?? ''}`))
+    const matching = d.agents.filter((a) => match(`${a.name} ${d.projects.get(a.projectId) ?? ''} ${a.stateDetail ?? ''}`))
+    // a pinned chat shows in Pinned only (a pinned worker too); the rest by status below
+    const { pinned } = splitPinned(matching)
+    const top = matching.filter((a) => !a.parentId && !a.pinnedAt)
     const row = (a: Agent): Row => ({ kind: 'agent', agent: a, project: d.projects.get(a.projectId) ?? '', workers: workers.get(a.id) ?? 0 })
     const live = top.filter((a) => !TERMINAL_AGENT_STATES.includes(a.state) && a.state !== 'idle').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     const rest = top
@@ -87,6 +94,7 @@ function Home() {
 
     const out: Array<{ key: string; title: string; data: Row[] }> = []
     if (needs.length) out.push({ key: 'needs', title: `Needs you · ${needs.length}`, data: needs })
+    if (pinned.length) out.push({ key: 'pinned', title: `Pinned · ${pinned.length}`, data: pinned.map(row) })
     if (live.length) out.push({ key: 'live', title: `Working · ${live.length}`, data: live.map(row) })
     if (rest.length) out.push({ key: 'rest', title: 'Earlier', data: rest.map(row) })
     return out

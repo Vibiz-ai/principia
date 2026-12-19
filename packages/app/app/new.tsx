@@ -6,31 +6,10 @@ import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, Tex
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useReady } from '../src/state/session.tsx'
 import { useQuery } from '../src/state/useQuery.ts'
-import { Button, ErrorLine, Kicker, s } from '../src/ui/kit.tsx'
+import { Button, ErrorLine, Kicker, s, Segments } from '../src/ui/kit.tsx'
 import { paired } from '../src/ui/Paired.tsx'
 import { colors, fonts } from '../src/ui/theme.ts'
 import { lastProject, rememberProject } from '../src/native/prefs.ts'
-
-function Segments<T extends string>({ value, options, onChange, label }: { value: T; options: Array<{ value: T; label: string }>; onChange: (v: T) => void; label: string }) {
-  return (
-    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: 'row', padding: 4, gap: 4, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.3)' }}>
-      {options.map((o) => {
-        const on = o.value === value
-        return (
-          <Pressable
-            key={o.value}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: on }}
-            onPress={() => onChange(o.value)}
-            style={{ flex: 1, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? colors.ink : 'transparent' }}
-          >
-            <Text style={{ fontSize: 14, fontWeight: on ? '600' : '500', color: on ? colors.bg : colors.soft }}>{o.label}</Text>
-          </Pressable>
-        )
-      })}
-    </View>
-  )
-}
 
 function NewAgent() {
   const { client } = useReady()

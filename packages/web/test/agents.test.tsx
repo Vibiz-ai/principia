@@ -1,8 +1,8 @@
-import { PrincipiaError, type TranscriptItem } from '@principia/protocol'
+import { newId, PrincipiaError, type TranscriptItem } from '@principia/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentDetail } from '../src/screens/AgentDetail.tsx'
-import { agent, approval, ids, project } from './fixtures.ts'
+import { agent, approval, ids, project, routine } from './fixtures.ts'
 import { mockClient } from './mock.ts'
 import { renderWith } from './setup.tsx'
 
@@ -54,6 +54,7 @@ function setup(over: Record<string, (a: any) => unknown> = {}) {
       return approval({ status: a.decision === 'approve' ? 'approved' : 'denied' })
     },
     'project.get': () => project,
+    'agent.later.list': () => ({ items: [] }),
     ...over,
   })
   return { m, push: (t: TranscriptItem) => (transcript = [...transcript, t]), setPending: (p: ReturnType<typeof approval>[]) => (pending = p) }
@@ -199,3 +200,91 @@ describe('Agent chat', () => {
     expect(await screen.findByText('Fix the login bug')).toBeTruthy()
   })
 })
+
+describe('Agent chat: pin, send later, repeat', () => {
+  it('pins and unpins from the chat menu', async () => {
+    let pinnedAt: string | null = null
+    const { m } = setup({ 'agent.pin': (a) => agent({ state: 'idle', pinnedAt: (pinnedAt = a.pinned ? T : null) }) })
+    renderWith(m.client, <AgentDetail agentId={ids.agent} />)
+    await screen.findByRole('heading', { name: 'fix-bug' })
+    fireEvent.click(screen.getByRole('button', { name: 'Chat options' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Pin' }))
+    await waitFor(() => expect(m.callsOf('agent.pin')).toHaveLength(1))
+    expect(m.callsOf('agent.pin')[0]!.args).toEqual({ agentId: ids.agent, pinned: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Chat options' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Unpin' }))
+    await waitFor(() => expect(m.callsOf('agent.pin')).toHaveLength(2))
+    expect(m.callsOf('agent.pin')[1]!.args.pinned).toBe(false)
+    expect(pinnedAt).toBeNull()
+  })
+
+  it('sends a message later from the clock next to Send, shows it pending and cancels it', async () => {
+    const laterId = newId('later')
+    let laters: any[] = []
+    const { m } = setup({
+      'agent.later.list': () => ({ items: laters }),
+      'agent.later': (a) => {
+        laters = [{ id: laterId, agentId: a.agentId, text: a.text, at: a.at, status: 'pending', delivery: null, error: null, createdAt: T, doneAt: null }]
+        return laters[0]
+      },
+      'agent.later.cancel': () => {
+        const out = { ...laters[0], status: 'canceled', doneAt: T }
+        laters = []
+        return out
+      },
+    })
+    renderWith(m.client, <AgentDetail agentId={ids.agent} />)
+    await screen.findByText('Fix the login bug')
+    expect(screen.queryByRole('button', { name: 'Send later' })).toBeNull()
+    const box = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(box, { target: { value: 'Check the deploy' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send later' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tomorrow 9:00' }))
+    await waitFor(() => expect(m.callsOf('agent.later')).toHaveLength(1))
+    const call = m.callsOf('agent.later')[0]!
+    const at = new Date(call.args.at)
+    expect([at.getHours(), at.getMinutes()]).toEqual([9, 0])
+    expect(call.args.text).toBe('Check the deploy')
+    expect(call.key).toMatch(/^web:/)
+    expect((box as HTMLTextAreaElement).value).toBe('')
+    expect(m.callsOf('agent.send')).toHaveLength(0)
+    expect(await screen.findByText(/Later · Tomorrow 9:00/)).toBeTruthy()
+    expect(screen.getByText('Check the deploy')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the message for Tomorrow 9:00' }))
+    await waitFor(() => expect(screen.queryByText('Check the deploy')).toBeNull())
+    expect(m.callsOf('agent.later.cancel')[0]!.args).toEqual({ laterId })
+  })
+
+  it('Repeat… turns the chat into a routine with its first message, project, CLI and mode', async () => {
+    const { m } = setup({
+      'agent.get': () => agent({ state: 'done', endedAt: T, permissionMode: 'auto', model: 'opus' }),
+      'routine.preview': () => ({ times: ['2026-12-21T08:00:00.000Z'] }),
+      'routine.create': (a) => routine({ name: a.name, prompt: a.prompt, trigger: a.trigger }),
+    })
+    renderWith(m.client, <AgentDetail agentId={ids.agent} />)
+    await screen.findByText('Fix the login bug')
+    fireEvent.click(await screen.findByRole('button', { name: 'Chat options' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Repeat…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Repeat this chat' })
+    expect((within(dialog).getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement).value).toBe('Fix the login bug')
+    expect(within(dialog).getByText(/Auto permissions/)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Weekly' }))
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Day' }), { target: { value: '1' } })
+    fireEvent.change(within(dialog).getByLabelText('Time'), { target: { value: '07:30' } })
+    expect(within(dialog).getByText('Every Monday at 7:30')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create routine' }))
+    await waitFor(() => expect(m.callsOf('routine.create')).toHaveLength(1))
+    expect(m.callsOf('routine.create')[0]!.args).toMatchObject({
+      projectId: ids.project,
+      name: 'fix-bug',
+      prompt: 'Fix the login bug',
+      trigger: { kind: 'cron', cron: '30 7 * * 1', tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
+      cli: 'claude',
+      model: 'opus',
+      permissionMode: 'auto',
+      worktree: false,
+    })
+    await waitFor(() => expect(globalThis.location.hash).toBe('#/schedule'))
+  })
+})
+

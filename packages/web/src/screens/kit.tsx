@@ -239,6 +239,8 @@ export const CalendarIcon = (p: P) => <Icon {...p}><rect x="4" y="5" width="16" 
 export const FolderIcon = (p: P) => <Icon {...p}><path d="M3 7l3-3h5l2 2h8v13H3z" /></Icon>
 export const ListIcon = (p: P) => <Icon {...p}><path d="M4 6h16M4 12h16M4 18h10" /></Icon>
 export const KeyIcon = (p: P) => <Icon {...p}><circle cx="8" cy="15" r="4" /><path d="M11 12l9-9M17 6l3 3M15 8l2 2" /></Icon>
+export const ClockIcon = (p: P) => <Icon {...p}><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></Icon>
+export const BookIcon = (p: P) => <Icon {...p}><path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" /><path d="M5 17a3 3 0 0 1 3-3h9" /></Icon>
 export const XIcon = (p: P) => <Icon {...p}><path d="M6 6l12 12M18 6L6 18" /></Icon>
 export const LinkIcon = (p: P) => (
   <Icon {...p}>

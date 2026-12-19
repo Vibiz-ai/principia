@@ -17,12 +17,14 @@ export default function RootLayout() {
         <StatusBar style="light" />
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
           <Stack.Screen name="index" />
+          <Stack.Screen name="library" />
           <Stack.Screen name="schedule" />
           <Stack.Screen name="projects" />
           <Stack.Screen name="connections" />
           <Stack.Screen name="settings" />
           <Stack.Screen name="agent/[id]" />
           <Stack.Screen name="new" options={{ presentation: 'modal', contentStyle: { backgroundColor: colors.panel } }} />
+          <Stack.Screen name="repeat/[id]" options={{ presentation: 'modal', contentStyle: { backgroundColor: colors.panel } }} />
           <Stack.Screen name="approval/[id]" options={{ presentation: 'modal', contentStyle: { backgroundColor: colors.panel } }} />
           <Stack.Screen name="pair" options={{ gestureEnabled: false }} />
         </Stack>

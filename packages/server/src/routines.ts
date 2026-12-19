@@ -26,6 +26,7 @@ export interface RoutineInput {
   trigger: RoutineTrigger
   cli: Routine['cli']
   model?: string | null | undefined
+  permissionMode?: Routine['permissionMode'] | undefined
   missedPolicy: Routine['missedPolicy']
   overlapPolicy: Routine['overlapPolicy']
   worktree: boolean
@@ -123,9 +124,9 @@ export class Routines {
     const next = this.next(i.trigger, now)
     const id = newId('routine', now)
     db.run(
-      `INSERT INTO routines(id, project_id, name, prompt, cli, model, trigger, missed_policy, overlap_policy, worktree, limits,
+      `INSERT INTO routines(id, project_id, name, prompt, cli, model, permission_mode, trigger, missed_policy, overlap_policy, worktree, limits,
          enabled, imported_from, next_run_at, last_run_at, created_at, updated_at)
-       VALUES (:id, :projectId, :name, :prompt, :cli, :model, :trigger, :missed, :overlap, :worktree, :limits, :enabled,
+       VALUES (:id, :projectId, :name, :prompt, :cli, :model, :permissionMode, :trigger, :missed, :overlap, :worktree, :limits, :enabled,
          :importedFrom, :next, :lastRunAt, :now, :now)`,
       {
         id,
@@ -134,6 +135,7 @@ export class Routines {
         prompt: i.prompt,
         cli: i.cli,
         model: i.model ?? null,
+        permissionMode: i.permissionMode ?? null,
         trigger: json(i.trigger),
         missed: i.missedPolicy,
         overlap: i.overlapPolicy,
@@ -156,7 +158,7 @@ export class Routines {
     const next = p.trigger && cur.enabled ? iso(this.next(trigger, now)) : cur.nextRunAt
     if (p.trigger) this.next(trigger, now)
     this.core.db.run(
-      `UPDATE routines SET name = :name, prompt = :prompt, cli = :cli, model = :model, trigger = :trigger, missed_policy = :missed,
+      `UPDATE routines SET name = :name, prompt = :prompt, cli = :cli, model = :model, permission_mode = :permissionMode, trigger = :trigger, missed_policy = :missed,
          overlap_policy = :overlap, worktree = :worktree, limits = :limits, next_run_at = :next, updated_at = :now WHERE id = :id`,
       {
         id,
@@ -164,6 +166,7 @@ export class Routines {
         prompt: p.prompt ?? cur.prompt,
         cli: p.cli ?? cur.cli,
         model: p.model === undefined ? cur.model : p.model,
+        permissionMode: p.permissionMode === undefined ? (cur.permissionMode ?? null) : p.permissionMode,
         trigger: json(trigger),
         missed: p.missedPolicy ?? cur.missedPolicy,
         overlap: p.overlapPolicy ?? cur.overlapPolicy,
@@ -401,6 +404,7 @@ export class Routines {
         name: r.name,
         cli: r.cli,
         model: r.model,
+        ...(r.permissionMode ? { permissionMode: r.permissionMode } : {}),
         worktree: r.worktree ? 'new' : 'main',
         limits: r.limits,
         origin: { kind: 'routine', routineId: r.id, runId },

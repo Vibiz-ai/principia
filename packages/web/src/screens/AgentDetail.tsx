@@ -1,9 +1,10 @@
 /**
  * One agent as a chat (the phone's agent/[id].tsx): your messages, its text, tool steps folded into one line,
  * approvals as cards right in the thread (a typed note turns Deny into "Deny and send"), messages that show at once
- * (Sending / Queued / Not sent, retry), the live terminal behind the header toggle, Stop / Resume, rename and picture.
+ * (Sending / Queued / Not sent, retry), the live terminal behind the header toggle, Stop / Resume, rename and picture,
+ * pin, Repeat (turn the chat into a routine) and Send later (the clock next to Send; pending ones show as bubbles).
  */
-import { TERMINAL_AGENT_STATES, isRetryable, PrincipiaError, writerId, type Agent, type TranscriptItem } from '@principia/protocol'
+import { TERMINAL_AGENT_STATES, isRetryable, PrincipiaError, writerId, type Agent, type Later, type TranscriptItem } from '@principia/protocol'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { newIdempotencyKey } from '../lib/client.ts'
 import { errorText, useAction, useClient, useEvents, useQuery } from '../lib/hooks.tsx'
@@ -15,6 +16,7 @@ import {
   Button,
   ChatIcon,
   ChevronIcon,
+  ClockIcon,
   DownIcon,
   ErrorLine,
   IconButton,
@@ -25,7 +27,9 @@ import {
   StateTile,
   TerminalIcon,
 } from './kit.tsx'
+import { laterLabel, quickPicks } from './later.ts'
 import { pendingOutgoing, type Outgoing } from './outbox.ts'
+import { RepeatDialog } from './Repeat.tsx'
 import { stepFailed, stepLine, toThread, type ThreadBlock } from './thread.ts'
 
 const TerminalView = lazy(() => import('./Terminal.tsx').then((m) => ({ default: m.TerminalView })))
@@ -124,6 +128,82 @@ export function useAgentThread(agentId: string | null, onError: (e: unknown) => 
   return { items, loadMore, lastSeq }
 }
 
+/** The clock next to Send: In 1 hour, Tonight 21:00, Tomorrow 9:00, or a day and time picked by hand. */
+function LaterMenu({ disabled, busy, onPick }: { disabled: boolean; busy: boolean; onPick: (at: Date) => void }) {
+  const [open, setOpen] = useState(false)
+  const [custom, setCustom] = useState('')
+  useEffect(() => {
+    if (!open) return
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    const click = (e: MouseEvent) => {
+      if (!(e.target as Element | null)?.closest?.('.later-wrap')) setOpen(false)
+    }
+    document.addEventListener('keydown', key)
+    document.addEventListener('mousedown', click)
+    return () => {
+      document.removeEventListener('keydown', key)
+      document.removeEventListener('mousedown', click)
+    }
+  }, [open])
+  const pick = (at: Date) => {
+    setOpen(false)
+    setCustom('')
+    onPick(at)
+  }
+  const customAt = custom ? new Date(custom) : null
+  const customOk = !!customAt && !Number.isNaN(customAt.getTime()) && customAt.getTime() > Date.now()
+  return (
+    <div className="menu-wrap later-wrap">
+      <IconButton label="Send later" size={40} aria-haspopup="menu" aria-expanded={open} disabled={disabled || busy} onClick={() => setOpen((o) => !o)}>
+        <ClockIcon size={18} />
+      </IconButton>
+      {open ? (
+        <div className="menu menu-up" role="menu" aria-label="Send later">
+          {quickPicks(new Date()).map((p) => (
+            <button key={p.label} type="button" role="menuitem" onClick={() => pick(p.at)}>
+              {p.label}
+            </button>
+          ))}
+          <form
+            className="menu-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (customOk) pick(customAt!)
+            }}
+          >
+            <input className="input input-small" type="datetime-local" aria-label="Pick a day and time" value={custom} onChange={(e) => setCustom(e.target.value)} />
+            <Button small kind="primary" type="submit" disabled={!customOk}>
+              Schedule
+            </Button>
+          </form>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function LaterBubble({ l, busy, onCancel }: { l: Later; busy: boolean; onCancel: () => void }) {
+  return (
+    <div className="bubble-row outgoing">
+      <div className="bubble bubble-later">{l.text}</div>
+      <span className="bubble-status">
+        Later · {laterLabel(l.at)}
+        {l.status === 'pending' ? (
+          <>
+            {' '}
+            ·{' '}
+            <button type="button" className="link" disabled={busy} aria-label={`Cancel the message for ${laterLabel(l.at)}`} onClick={onCancel}>
+              Cancel
+            </button>
+          </>
+        ) : (
+          ' · Sending…'
+        )}
+      </span>
+    </div>
+  )
+}
+
 export function AgentDetail({ agentId }: { agentId: string }) {
   const client = useClient()
   const action = useAction()
@@ -137,12 +217,14 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const [writer, setWriter] = useState<string | null>(null)
   const [menu, setMenu] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
+  const [repeat, setRepeat] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const end = useRef<HTMLDivElement>(null)
 
   const { items, loadMore, lastSeq } = useAgentThread(agentId, (e) => setError(errorText(e)))
   const pending = useQuery('approval.list', { status: ['pending'], limit: 200 })
   const project = useQuery('project.get', agent ? { projectId: agent.projectId } : null)
+  const laters = useQuery('agent.later.list', { agentId })
   const approvals = (pending.data?.items ?? []).filter((a) => a.agentId === agentId)
 
   const loadAgent = useCallback(() => {
@@ -175,6 +257,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
     if (b.type === 'agent.transcript' && b.agentId === agentId && b.lastSeq > lastSeq.current) void loadMore()
     if (b.type === 'terminal.writer' && b.agentId === agentId) setWriter(b.writer)
     if (b.type.startsWith('approval.')) pending.reload()
+    if (b.type === 'later.updated' && b.later.agentId === agentId) laters.reload()
   })
 
   // your message shows at once; it leaves the outbox when the transcript has it
@@ -216,6 +299,24 @@ export function AgentDetail({ agentId }: { agentId: string }) {
     setOutbox((o) => [...o, { localId, text: body, at: Date.now(), status: 'sending' }])
     setText('')
     void deliver(localId, body)
+  }
+
+  const later = async (at: Date) => {
+    const body = text.trim()
+    if (!body) return
+    const r = await action.run(`later:${agentId}:${at.getTime()}:${body.length}`, 'agent.later', { agentId, at: at.toISOString(), text: body })
+    if (r && r.status === 'ok') {
+      setText('')
+      laters.reload()
+    }
+  }
+  const cancelLater = async (l: Later) => {
+    const r = await action.run(`later-cancel:${l.id}`, 'agent.later.cancel', { laterId: l.id })
+    if (r) laters.reload()
+  }
+  const pin = async (pinned: boolean) => {
+    const r = await action.run(`pin:${agentId}:${pinned}`, 'agent.pin', { agentId, pinned })
+    if (r && r.status === 'ok') setAgent(r.result)
   }
 
   const stop = async () => {
@@ -328,6 +429,12 @@ export function AgentDetail({ agentId }: { agentId: string }) {
             </IconButton>
             {menu ? (
               <div className="menu" role="menu" aria-label="Chat options">
+                <button type="button" role="menuitem" onClick={() => (setMenu(false), void pin(!agent.pinnedAt))}>
+                  {agent.pinnedAt ? 'Unpin' : 'Pin'}
+                </button>
+                <button type="button" role="menuitem" onClick={() => (setMenu(false), setRepeat(true))}>
+                  Repeat…
+                </button>
                 <button type="button" role="menuitem" onClick={() => (setMenu(false), setRenaming(agent.name))}>
                   Rename
                 </button>
@@ -380,6 +487,9 @@ export function AgentDetail({ agentId }: { agentId: string }) {
                 <span className="bubble-status">{o.status === 'sending' ? 'Sending…' : o.status === 'queued' ? 'Queued · goes in when its turn ends' : 'Sent'}</span>
               )}
             </div>
+          ))}
+          {(laters.data?.items ?? []).map((l) => (
+            <LaterBubble key={l.id} l={l} busy={action.busy(`later-cancel:${l.id}`)} onCancel={() => void cancelLater(l)} />
           ))}
           {agent?.report ? (
             <section className="card report" aria-label="Report">
@@ -441,6 +551,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
             }
           }}
         />
+        {text.trim() ? <LaterMenu disabled={!text.trim()} busy={false} onPick={(at) => void later(at)} /> : null}
         {text.trim() || !working ? (
           <IconButton label="Send" filled size={40} type="submit" disabled={!text.trim()}>
             <SendIcon size={18} width={2.4} />
@@ -451,6 +562,18 @@ export function AgentDetail({ agentId }: { agentId: string }) {
           </IconButton>
         )}
       </form>
+      {repeat && agent ? (
+        <RepeatDialog
+          agent={agent}
+          items={items}
+          projectName={project.data?.name ?? null}
+          onClose={() => setRepeat(false)}
+          onCreated={() => {
+            setRepeat(false)
+            globalThis.location.hash = '#/schedule'
+          }}
+        />
+      ) : null}
     </div>
   )
 }

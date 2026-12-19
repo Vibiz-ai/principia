@@ -20,6 +20,8 @@ import { EventBus } from './events.ts'
 import { buildHandlers, type Services } from './handlers.ts'
 import { buildApp, type Transport } from './http.ts'
 import { Inbox } from './inbox.ts'
+import { Laters } from './laters.ts'
+import { Library } from './library.ts'
 import { ensurePrivateDir, isOwnerToken, removeOwnerToken, writeOwnerToken } from './local-auth.ts'
 import { createLogger, type Level } from './log.ts'
 import type { ImporterApi, PeopleApi } from './plugins.ts'
@@ -106,6 +108,8 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   const agents = new Agents(core, { daemon: o.daemon, projects, worktrees, inbox, approvals, queue, diskUsedPct: o.diskUsedPct ?? diskUsedPct })
   const routines = new Routines(core, { agents, projects, queue, inbox })
   const backups = new Backups(core, inbox)
+  const laters = new Laters(core, { agents, inbox })
+  const library = new Library(core)
   const runtimes = new Runtimes(core, queue, o.runtimeExec ?? systemRuntimeExec)
   const terminals = new Terminals(bus)
   const logins = new Logins(core, { claude: core.config.claudeBin, codex: core.config.codexBin, gh: core.config.ghBin, vibiz: core.config.vibizBin }, o.loginExec)
@@ -122,6 +126,8 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     inbox,
     queue,
     routines,
+    laters,
+    library,
     devices,
     backups,
     runtimes,
@@ -181,6 +187,8 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   agents.start()
   agents.cancelOrphanedPermissions()
   if (o.daemon.connected()) await agents.reconcile().catch((e) => log.error('reconcile failed', { error: e }))
+  // messages for later: the ones due while principiad was down go out once, now
+  await laters.start().catch((e) => log.error('messages for later failed to start', { error: e }))
 
   let lastHourly = 0
   let ticking = false
@@ -209,6 +217,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
       approvals.expire(now)
       stream.revalidate()
       await routines.tick(now)
+      await laters.tick(now)
       await agents.tickLimits(now)
       await poll()
       if (now - lastHourly >= 3_600_000) {
@@ -302,6 +311,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
       tunnel?.close()
       logins.close()
       stream.close()
+      laters.stop()
       agents.stop()
       // long-polls (permission hooks, agent.wait) hold requests up to 600 s: close() alone would wait for them
       const closed = Promise.all(servers.map((s) => new Promise<void>((res) => s.close(() => res()))))

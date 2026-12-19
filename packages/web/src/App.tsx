@@ -6,17 +6,19 @@ import { pairBrowser, parsePairingUri } from './lib/pairing.ts'
 import { useServers } from './lib/servers.tsx'
 import { AgentDetail } from './screens/AgentDetail.tsx'
 import { Chats } from './screens/Chats.tsx'
+import { Library } from './screens/Library.tsx'
 import { Connections } from './screens/Connections.tsx'
-import { ArchMark, Button, CalendarIcon, ErrorLine, ExitIcon, FolderIcon, HomeIcon, IconButton, LinkIcon, MenuIcon, Tile, colors } from './screens/kit.tsx'
+import { ArchMark, BookIcon, Button, CalendarIcon, ErrorLine, ExitIcon, FolderIcon, HomeIcon, IconButton, LinkIcon, MenuIcon, Tile, colors } from './screens/kit.tsx'
 import { Projects } from './screens/Projects.tsx'
 import { Schedule } from './screens/Schedule.tsx'
 import { ServerSwitcher } from './screens/Servers.tsx'
 import { fromQr, loadServerInfo, saveServerInfo } from './screens/serverInfo.ts'
 
-type Place = 'chats' | 'schedule' | 'projects' | 'connections'
+type Place = 'chats' | 'library' | 'schedule' | 'projects' | 'connections'
 
 const PLACES: Array<{ id: Place; label: string; icon: ReactNode }> = [
   { id: 'chats', label: 'Chats', icon: <HomeIcon size={20} /> },
+  { id: 'library', label: 'Library', icon: <BookIcon size={20} /> },
   { id: 'schedule', label: 'Schedule', icon: <CalendarIcon size={20} /> },
   { id: 'projects', label: 'Projects', icon: <FolderIcon size={20} /> },
   { id: 'connections', label: 'Connections', icon: <LinkIcon size={20} /> },
@@ -25,6 +27,8 @@ const PLACES: Array<{ id: Place; label: string; icon: ReactNode }> = [
 /** Older addresses (v2's first web client) still land somewhere sensible. */
 function placeOf(first: string | undefined): Place {
   switch (first) {
+    case 'library':
+      return 'library'
     case 'schedule':
     case 'routines':
       return 'schedule'
@@ -122,6 +126,7 @@ export function App({ onSignOut }: { onSignOut?: () => void }) {
 
   let screen
   if (agentId) screen = <AgentDetail key={agentId} agentId={agentId} />
+  else if (place === 'library') screen = <Library />
   else if (place === 'schedule') screen = <Schedule go={go} />
   else if (place === 'projects') screen = <Projects go={go} />
   else if (place === 'connections') screen = <Connections />

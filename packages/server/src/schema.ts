@@ -118,4 +118,19 @@ ALTER TABLE pairings ADD COLUMN ticket_hash TEXT;
 ALTER TABLE agents ADD COLUMN avatar TEXT;
 ALTER TABLE routines ADD COLUMN avatar TEXT;
 `,
+  /* 6 */ `
+-- pinned chats (agent.pin) sit on top of the chat list
+ALTER TABLE agents ADD COLUMN pinned_at TEXT;
+-- the Library lists finished agents newest first
+CREATE INDEX agents_ended ON agents(ended_at, id) WHERE ended_at IS NOT NULL;
+-- Claude Code --permission-mode a routine's runs use (NULL: the server default)
+ALTER TABLE routines ADD COLUMN permission_mode TEXT;
+-- messages for later (agent.later): delivered like agent.send at their time
+CREATE TABLE laters (
+  id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL, status TEXT NOT NULL,
+  delivery TEXT, error TEXT, created_at TEXT NOT NULL, done_at TEXT
+);
+CREATE INDEX laters_pending ON laters(at) WHERE status = 'pending';
+CREATE INDEX laters_agent ON laters(agent_id);
+`,
 ]

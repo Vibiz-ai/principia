@@ -318,3 +318,23 @@ html.desktop button, html.desktop a, html.desktop input, html.desktop textarea {
 .local-toggle { margin-top: 8px; }
 .local-offer { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .log-tail { margin: 0; padding: 12px; max-width: 640px; max-height: 40vh; overflow: auto; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); color: var(--soft); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; text-align: left; }
+
+/* pinned chats, send later, repeat, library */
+.menu-up { top: auto; bottom: calc(100% + 6px); }
+.menu-form { display: flex; gap: 6px; align-items: center; padding: 6px 6px 4px; border-top: 1px solid var(--line); margin-top: 4px; }
+.menu-form .input { min-width: 0; flex: 1; }
+.bubble-later { background: none; border-style: dashed; border-color: rgba(255, 255, 255, 0.22); color: var(--soft); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.dialog-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.dialog { width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 20px; border-radius: 24px; background: var(--panel, #161A1C); border: 1px solid var(--line-2); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); }
+.dialog-title { font-family: var(--display, 'Cinzel', serif); font-size: 20px; font-weight: 600; margin: 0; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field textarea.input { min-height: 96px; resize: vertical; padding-top: 10px; border-radius: 16px; }
+.lib-row { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.lib-row .tile { margin-top: 6px; }
+.lib-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; color: inherit; text-decoration: none; }
+.lib-main:hover .row-title { text-decoration: underline; }
+.lib-report { white-space: pre-line; color: var(--soft); font-size: 14px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.lib-links { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
+.lib-link { display: inline-flex; align-items: center; max-width: 100%; height: 30px; padding: 0 12px; border-radius: 15px; background: var(--glass); border: 1px solid var(--line-2); color: var(--ink); font-size: 12.5px; font-weight: 500; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-link:hover { background: rgba(255, 255, 255, 0.1); }

@@ -1,4 +1,4 @@
-import { PrincipiaError } from '@principia/protocol'
+import { newId, PrincipiaError } from '@principia/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { Chats } from '../src/screens/Chats.tsx'
@@ -154,3 +154,33 @@ describe('Chats: agents', () => {
     expect(screen.getByText('old-job')).toBeTruthy()
   })
 })
+
+describe('Chats: pinned', () => {
+  it('shows pinned chats right after Needs you and before Working, without repeating them, even old ones', async () => {
+    const pinnedOld = agent({ id: ids.agent2, name: 'old-pinned', state: 'done', endedAt: T, pinnedAt: T })
+    const m = base({
+      'inbox.list': () => page([inboxItem()]),
+      'agent.list': (a) =>
+        a.pinned
+          ? page([pinnedOld, agent({ name: 'fix-bug', pinnedAt: '2026-12-18T10:00:00.000Z' })])
+          : page([agent({ name: 'fix-bug', pinnedAt: '2026-12-18T10:00:00.000Z' }), agent({ id: newId('agent'), name: 'other-job' })]),
+    })
+    renderWith(m.client, <Chats />)
+    expect(await screen.findByRole('heading', { name: 'Pinned · 2' })).toBeTruthy()
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    expect(headings).toEqual(['Needs you · 1', 'Pinned · 2', 'Working · 1'])
+    const pinned = screen.getByRole('region', { name: 'Pinned · 2' })
+    // the most recently pinned first
+    expect(within(pinned).getAllByRole('link').map((l) => l.textContent)).toEqual([expect.stringContaining('fix-bug'), expect.stringContaining('old-pinned')])
+    const working = screen.getByRole('region', { name: 'Working · 1' })
+    expect(within(working).getByText('other-job')).toBeTruthy()
+    expect(within(working).queryByText('fix-bug')).toBeNull()
+    expect(screen.getAllByText('old-pinned')).toHaveLength(1)
+    expect(m.callsOf('agent.list').some((c) => c.args.pinned === true)).toBe(true)
+
+    act(() => m.emit({ type: 'agent.updated', agent: agent({ name: 'fix-bug', pinnedAt: null }) }))
+    expect(await screen.findByRole('heading', { name: 'Pinned · 1' })).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Working · 2' })).getByText('fix-bug')).toBeTruthy()
+  })
+})
+

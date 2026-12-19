@@ -57,6 +57,7 @@ export function agent(over: Partial<Agent> = {}): Agent {
     lastEventAt: T,
     avatar: null,
     endedAt: null,
+    pinnedAt: null,
     ...over,
   }
 }

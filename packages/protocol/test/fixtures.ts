@@ -73,6 +73,7 @@ export const agent = {
   lastEventAt: T,
   avatar: null,
   endedAt: null,
+  pinnedAt: null,
 }
 
 export const run = {

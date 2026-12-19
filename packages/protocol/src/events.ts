@@ -5,7 +5,7 @@
  * Events carry ids and small state, never secrets, never transcript text (clients call agent.read for that).
  */
 import { z } from 'zod'
-import { AccountInfo, Agent, Approval, Device, InboxItem, LoginSession, PeerMessage, QueueState, Routine, Run, Share } from './entities.ts'
+import { AccountInfo, Agent, Approval, Device, InboxItem, Later, LoginSession, PeerMessage, QueueState, Routine, Run, Share } from './entities.ts'
 import { AgentId, DeviceId, Timestamp } from './ids.ts'
 
 export const EventBody = z.discriminatedUnion('type', [
@@ -15,6 +15,8 @@ export const EventBody = z.discriminatedUnion('type', [
   /** new transcript items exist up to lastSeq (fetch with agent.read) */
   z.object({ type: z.literal('agent.transcript'), agentId: AgentId, lastSeq: z.number().int().min(0) }),
   z.object({ type: z.literal('run.updated'), run: Run }),
+  /** a message for later was created, sent, failed or canceled (owner only) */
+  z.object({ type: z.literal('later.updated'), later: Later }),
   z.object({ type: z.literal('routine.updated'), routine: Routine }),
   z.object({ type: z.literal('routine.deleted'), routineId: z.string() }),
   z.object({ type: z.literal('approval.created'), approval: Approval }),
