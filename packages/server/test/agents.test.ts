@@ -118,6 +118,15 @@ describe('state from hooks', () => {
     expect((await h.ok('inbox.list', {})).items.some((i: any) => i.kind === 'needs_input')).toBe(false)
   })
 
+  it('chats of an archived project leave the list unless the project is named', async () => {
+    h = await harness()
+    const { p, a } = await launch(h)
+    await h.ok('agent.stop', { agentId: a.id })
+    await h.ok('project.archive', { projectId: p.id })
+    expect((await h.ok('agent.list', {})).items.some((x: any) => x.id === a.id)).toBe(false)
+    expect((await h.ok('agent.list', { projectId: p.id })).items.some((x: any) => x.id === a.id)).toBe(true)
+  })
+
   it('a question goes away when the agent ends or idles without an answer', async () => {
     h = await harness()
     const { a } = await launch(h)

@@ -216,7 +216,9 @@ export class Agents {
     cursor?: string | undefined
   }): { items: Agent[]; next: string | null } {
     const rows = this.core.db.all(
-      `SELECT * FROM agents WHERE (:p IS NULL OR project_id = :p) AND (:parent IS NULL OR parent_id = :parent)
+      // without a project, chats of archived projects stay out of the way; naming the project still lists them
+      `SELECT * FROM agents WHERE (:p IS NOT NULL OR project_id NOT IN (SELECT id FROM projects WHERE archived_at IS NOT NULL))
+         AND (:p IS NULL OR project_id = :p) AND (:parent IS NULL OR parent_id = :parent)
          AND (:pinned IS NULL OR (pinned_at IS NOT NULL) = :pinned)
          AND (:states IS NULL OR state IN (SELECT value FROM json_each(:states))) AND (:after IS NULL OR id < :after)
        ORDER BY id DESC LIMIT :limit`,

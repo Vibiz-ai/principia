@@ -98,6 +98,7 @@ export class Library {
       `SELECT a.id, a.name, a.project_id, a.state, a.report, a.ended_at, w.branch
        FROM agents a LEFT JOIN worktrees w ON w.id = a.worktree_id
        WHERE a.ended_at IS NOT NULL AND +a.state IN ('done', 'failed') AND (:p IS NULL OR a.project_id = :p)
+         AND (:p IS NOT NULL OR a.project_id NOT IN (SELECT id FROM projects WHERE archived_at IS NOT NULL))
          AND (:beforeAt IS NULL OR a.ended_at < :beforeAt OR (a.ended_at = :beforeAt AND a.id < :beforeId))
        ORDER BY a.ended_at DESC, a.id DESC LIMIT :limit`,
       { p: o.projectId ?? null, beforeAt, beforeId: beforeId ?? '', limit: o.limit + 1 },
