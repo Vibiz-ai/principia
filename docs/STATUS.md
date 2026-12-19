@@ -43,8 +43,10 @@ localStorage.
 
 ## Not done
 
-- **v1 routines**: 22 are ready to move, 4 two-agent code reviews will move as one-agent reviews. The owner said
-  "not yet" on 2026-12-19. Moving one switches it off in v1 at the same moment, so nothing runs twice.
+- **v1 routines**: trial running since 2026-12-19. On the VM: Weekly company review for Papeleoya, Llclatam and
+  Principia (Fridays 16:00 Rome). The owner switches them off in v1's own window (the installed v1 build has no
+  `principia` CLI, so `principia-import move` cannot disable them there); check hive.db read-only afterwards. The
+  other 19 ready routines, plus the 4 code reviews as one-agent reviews, move after the trial.
 - Push notifications to the phone need an Expo access token from the owner (`EXPO_ACCESS_TOKEN` on the relay).
 - Codex login on the VM (owner's call).
 - Mac app notarization (needed only to give the app to other Macs).
