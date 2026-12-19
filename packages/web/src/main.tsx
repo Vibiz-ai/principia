@@ -19,13 +19,14 @@ import './styles.css'
  * Made in an effect, not a memo, so StrictMode's mount-unmount-mount gets a fresh live client, not a closed one.
  */
 function useOwnedClient(make: () => PrincipiaClient, key: unknown): PrincipiaClient | null {
-  const [client, setClient] = useState<PrincipiaClient | null>(null)
+  const [owned, setOwned] = useState<{ key: unknown; client: PrincipiaClient } | null>(null)
   useEffect(() => {
     const c = make()
-    setClient(c)
+    setOwned({ key, client: c })
     return () => c.stream.close()
   }, [key])
-  return client
+  // a client made for an earlier key (e.g. before the page knew the relay served it) is never handed out
+  return owned && owned.key === key ? owned.client : null
 }
 
 /** principiad serves this page (same origin as /v1/cmd and /v1/stream): plain HTTP with the device token. */
@@ -225,7 +226,7 @@ function Guest({ link }: { link: GuestLink }) {
   }, [host])
   const relay = host === 'relay' && link.relay ? link.relay : null
   const client = useOwnedClient(
-    () => (relay ? createGuestRelayClient({ ...link, relay }, globalThis.location.origin) : createHttpClient({ token: link.token, live: host !== null })),
+    () => (relay ? createGuestRelayClient({ ...link, relay }, globalThis.location.origin) : createHttpClient({ token: link.token, live: host === 'principiad' })),
     `${host}|${link.token}`,
   )
   if (!host || !client) return null
