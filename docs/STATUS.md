@@ -29,6 +29,11 @@ Connections → Logins.
 - **Schedule**: 7-day strip, enable / pause, run now, last run.
 - **Connections**: logins on the server, devices (pair by QR or link, revoke), coworkers (invite link or code, join,
   remove), this server.
+- **Guest links** (share a chat): Watch (read-only) or Work here (may message that one agent), with an expiry, revocable.
+  On a server reachable only through the relay the link is `https://<relay>/guest#t=…&s=…&g=…&k=…`: the relay serves
+  the page, the guest reaches the server inside the same E2E tunnel as devices, and every secret stays in the
+  fragment, so the relay sees routing ids and ciphertext only. `PRINCIPIA_SHARE_BASE` (a public principiad address)
+  still gives direct `/guest/s/<id>#<token>` links.
 - **Mac app only**: VM / This Mac switcher; "Run agents on this Mac" (off by default) starts a server inside the app
   that uses the Mac's own CLI logins. Dock badge and notifications cover both servers.
 
@@ -41,7 +46,6 @@ localStorage.
 - **v1 routines**: 22 are ready to move, 4 two-agent code reviews will move as one-agent reviews. The owner said
   "not yet" on 2026-12-19. Moving one switches it off in v1 at the same moment, so nothing runs twice.
 - Push notifications to the phone need an Expo access token from the owner (`EXPO_ACCESS_TOKEN` on the relay).
-- Guest share links (`/guest/s/…`) work only on principiad's own address, not through the relay.
 - Codex login on the VM (owner's call).
 - Mac app notarization (needed only to give the app to other Macs).
 - Cutover (`main` becomes v2, v1 retired): only on the owner's explicit go.

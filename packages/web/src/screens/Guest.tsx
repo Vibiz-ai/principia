@@ -6,16 +6,7 @@ import { ArchMark, Avatar, ChatIcon, ErrorLine, IconButton, SendIcon, StateText,
 
 const TerminalView = lazy(() => import('./Terminal.tsx').then((m) => ({ default: m.TerminalView })))
 
-/**
- * A guest link: `/guest/s/<shareId>#<token>`. The token stays in the fragment, so it never reaches a server log or a
- * Referer. Returns null for any other address.
- */
-export function parseGuestLink(loc: { pathname: string; hash: string }): { shareId: string; token: string } | null {
-  const m = /^\/guest\/s\/(shr_[0-9A-Za-z]+)\/?$/.exec(loc.pathname)
-  const token = loc.hash.replace(/^#/, '')
-  if (!m || !/^[A-Za-z0-9_-]{16,}$/.test(token)) return null
-  return { shareId: m[1]!, token }
-}
+export { parseGuestLink } from '../lib/guest.ts'
 
 type Self = { shareId: string; mode: 'watch' | 'work'; expiresAt: string; agent: Agent }
 

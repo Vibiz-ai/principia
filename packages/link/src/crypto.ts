@@ -8,7 +8,7 @@ import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { hkdf } from '@noble/hashes/hkdf.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { concatBytes } from '@noble/hashes/utils.js'
-import { PAIR_TICKET_SALT, RELAY_TICKET_SALT, relayTicketInfo } from '@principia/protocol'
+import { GUEST_KEY_SALT, PAIR_TICKET_SALT, RELAY_TICKET_SALT, relayTicketInfo } from '@principia/protocol'
 import { fromB64u, toB64u, utf8 } from './b64u.ts'
 
 export interface KeyPair {
@@ -70,6 +70,14 @@ export function relayTicket(p: { serverId: string; deviceId: string; boxSecret: 
 /** A pairing's relay ticket, from the QR's one-time secret (protocol PAIR_TICKET_SALT): pairing without Tailscale. */
 export function pairTicket(p: { serverId: string; deviceId: string; secret: string }): string {
   return toB64u(hkdf(sha256, utf8(p.secret), utf8(PAIR_TICKET_SALT), utf8(relayTicketInfo(p.serverId, p.deviceId)), 32))
+}
+
+/**
+ * A guest link's static tunnel key (protocol GUEST_KEY_SALT), derived from the share token: whoever holds the link
+ * holds the key. Its relay ticket is the normal relayTicket() of this key.
+ */
+export function guestBoxSecret(p: { serverId: string; guestId: string; token: string }): Uint8Array {
+  return hkdf(sha256, utf8(p.token), utf8(GUEST_KEY_SALT), utf8(relayTicketInfo(p.serverId, p.guestId)), 32)
 }
 
 export interface TunnelKeys {

@@ -4,10 +4,12 @@ import { App, Connect } from './App.tsx'
 import { createHttpClient, newIdempotencyKey, type PrincipiaClient } from './lib/client.ts'
 import { ClientProvider } from './lib/hooks.tsx'
 import { clearToken, loadToken, saveToken } from './lib/pairing.ts'
-import { clearRelaySession, createRelayClient, createUnpairedRelayClient, detectHost, loadRelaySession, type AppHost, type RelaySession } from './lib/relay.ts'
+import { clearRelaySession, createGuestRelayClient, createRelayClient, createUnpairedRelayClient, detectHost, loadRelaySession, type AppHost, type RelaySession } from './lib/relay.ts'
+import type { GuestLink } from './lib/guest.ts'
 import { desktop, type DesktopBridge, type LocalServerState } from './lib/desktop.ts'
 import { chooseActive, LOCAL_NAME, loadActive, parseServerRoute, saveActive, serverEntries, ServersContext, type ServerId, type ServersApi } from './lib/servers.tsx'
-import { GuestView, parseGuestLink } from './screens/Guest.tsx'
+import { GuestView } from './screens/Guest.tsx'
+import { parseGuestLink } from './lib/guest.ts'
 import { LocalWaiting } from './screens/Servers.tsx'
 import { clearServerInfo, saveServerInfo, setServerInfoScope, vmServerName } from './screens/serverInfo.ts'
 import './styles.css'
@@ -206,10 +208,27 @@ function Root() {
   return host === 'relay' ? <RelayRoot /> : <DirectRoot />
 }
 
-/** A share link (/guest/s/<id>#<token>): only that share's token, never the owner's saved one, and never stored. */
-function Guest({ token }: { token: string }) {
-  const client = useOwnedClient(() => createHttpClient({ token, live: true }), token)
-  if (!client) return null
+/**
+ * A share link: only that share's token, never the owner's saved one, and never stored. The direct shape talks to
+ * principiad on this origin; the relay shape goes through the E2E tunnel when the relay served this page (and
+ * straight to principiad with the same token when principiad did).
+ */
+function Guest({ link }: { link: GuestLink }) {
+  const [host, setHost] = useState<AppHost | null>(() => (link.relay ? null : 'principiad'))
+  useEffect(() => {
+    if (host) return
+    let live = true
+    void detectHost().then((h) => live && setHost(h))
+    return () => {
+      live = false
+    }
+  }, [host])
+  const relay = host === 'relay' && link.relay ? link.relay : null
+  const client = useOwnedClient(
+    () => (relay ? createGuestRelayClient({ ...link, relay }, globalThis.location.origin) : createHttpClient({ token: link.token, live: host !== null })),
+    `${host}|${link.token}`,
+  )
+  if (!host || !client) return null
   return (
     <ClientProvider client={client}>
       <GuestView />
@@ -218,4 +237,4 @@ function Guest({ token }: { token: string }) {
 }
 
 const guest = parseGuestLink(globalThis.location)
-createRoot(document.getElementById('root')!).render(<StrictMode>{guest ? <Guest token={guest.token} /> : <Root />}</StrictMode>)
+createRoot(document.getElementById('root')!).render(<StrictMode>{guest ? <Guest link={guest} /> : <Root />}</StrictMode>)

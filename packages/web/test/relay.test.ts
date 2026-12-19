@@ -5,10 +5,11 @@
  */
 import { newId, TunnelInner, type CmdResponse, type PairingQr } from '@principia/protocol'
 import { fromB64u, fromUtf8, toB64u, utf8 } from '@principia/link/b64u'
-import { boxPublicKeyOf, FrameCipher, generateBoxKeyPair, pairTicket, relayTicket, serverTunnelKeys, type KeyPair } from '@principia/link/crypto'
+import { boxPublicKeyOf, FrameCipher, generateBoxKeyPair, guestBoxSecret, pairTicket, relayTicket, serverTunnelKeys, type KeyPair } from '@principia/link/crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { pairBrowser, pairBrowserViaRelay } from '../src/lib/pairing.ts'
-import { createRelayClient, createUnpairedRelayClient, detectHost, loadRelaySession, type KeyValueStore } from '../src/lib/relay.ts'
+import { createGuestRelayClient, createRelayClient, createUnpairedRelayClient, detectHost, loadRelaySession, type KeyValueStore } from '../src/lib/relay.ts'
+import { parseGuestLink } from '../src/lib/guest.ts'
 import { agent, routine, T } from './fixtures.ts'
 
 const meta = (cmd: string) => ({ cmd, requestId: newId('request'), protocol: '2.0', replayed: false, durationMs: 1 })
@@ -222,5 +223,56 @@ describe('which host served the page', () => {
     expect(await detectHost({ fetch: answering({ ok: true, v: 1, rev: 'r-7' }) })).toBe('relay')
     expect(await detectHost({ fetch: answering({ ok: true, protocol: '2.0' }) })).toBe('principiad')
     expect(await detectHost({ fetch: (async () => { throw new TypeError('down') }) as unknown as typeof fetch })).toBe('principiad')
+  })
+})
+
+describe('the guest relay client (a share link on a server reachable only through the relay)', () => {
+  function guestLink() {
+    const serverStatic = generateBoxKeyPair()
+    const serverId = 'srv-web-guest'
+    const guestId = newId('device')
+    const token = 'G'.repeat(20) + 'uest_token-0123456789abcdefghij'
+    const frag = new URLSearchParams({ t: token, s: serverId, g: guestId, k: toB64u(serverStatic.publicKey) })
+    const link = parseGuestLink({ pathname: '/guest', hash: `#${frag}` })!
+    return { serverStatic, serverId, guestId, token, link }
+  }
+
+  it('dials the tunnel with a key derived from the token; the relay gets the routing id and a ticket only', async () => {
+    const { serverStatic, serverId, guestId, token, link } = guestLink()
+    expect(link).toEqual({ shareId: null, token, relay: { serverId, guestId, serverBoxPublicKey: toB64u(serverStatic.publicKey) } })
+    const relay = fakeRelay({
+      serverId,
+      serverStatic,
+      answer: (inner) => (inner.t === 'cmd' ? { t: 'cmd.res', id: inner.id, res: { status: 'ok', result: { shareId: newId('share'), mode: 'watch', expiresAt: T, agent: agent() }, meta: meta(inner.req.cmd) } as CmdResponse } : null),
+    })
+    const secret = guestBoxSecret({ serverId, guestId, token })
+    relay.known.clientStatic = boxPublicKeyOf(secret)
+    const client = createGuestRelayClient(link as any, 'https://relay.example', { WebSocket: relay.WebSocket, live: false })
+    expect((await client.cmd('share.self', {})).status).toBe('ok')
+    expect(relay.st.urls[0]).toBe(`wss://relay.example/v1/tunnel/phone?serverId=${serverId}&deviceId=${guestId}`)
+    expect(relay.st.tickets).toEqual([relayTicket({ serverId, deviceId: guestId, boxSecret: secret, serverBoxPublic: serverStatic.publicKey })])
+    // hs1 brings no key (principiad has the guest's public key from share.create); nothing in clear holds the token
+    expect(relay.st.hs1[0].s).toBeUndefined()
+    for (const f of relay.st.raw) expect(fromUtf8(fromB64u(f))).not.toContain(token)
+    expect(relay.st.urls.join() + relay.st.tickets.join()).not.toContain(token)
+  })
+
+  it('a tunnel the relay refuses (revoked or expired share) reads as revoked, not as a network error', async () => {
+    const { link } = guestLink()
+    class Refused {
+      onopen: ((ev: unknown) => void) | null = null
+      onmessage: ((ev: { data: unknown }) => void) | null = null
+      onclose: ((ev: { code?: number; reason?: string }) => void) | null = null
+      onerror: ((ev: unknown) => void) | null = null
+      constructor() {
+        setTimeout(() => this.onopen?.({}), 0)
+      }
+      send(data: string) {
+        if (JSON.parse(data).t === 'auth') setTimeout(() => this.onclose?.({ code: 4003, reason: 'no valid relay ticket for this device' }), 0)
+      }
+      close() {}
+    }
+    const client = createGuestRelayClient(link as any, 'https://relay.example', { WebSocket: Refused as unknown as typeof WebSocket, live: false })
+    await expect(client.cmd('share.self', {})).rejects.toMatchObject({ code: 'revoked' })
   })
 })

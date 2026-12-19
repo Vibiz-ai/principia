@@ -118,3 +118,66 @@ describe('guest links', () => {
     ws.close()
   })
 })
+
+describe('guest links through the relay (no shareBase: the server is reachable only through its relay)', () => {
+  async function relaySetup() {
+    h = await harness({
+      config: { relayUrl: 'https://relay.test' },
+      people: wirePeople({
+        sandbox: { cliFile: 'claude', cliArgs: [], modelEnvKeys: [] },
+        mailbox: (id) => new MemoryRelay().mailboxFor(id),
+        relayFetch: async () => ({ ok: true, status: 200, text: async () => '{"ok":true}' }),
+      }),
+    })
+    const p = await project(h)
+    const shared = await h.ok('agent.launch', { projectId: p.id, prompt: 'x', worktree: 'main', name: 'shared' })
+    return { shared, guests: h.srv.services.people!.guestRelays! }
+  }
+
+  it('the link is the relay page with every secret in the fragment; its routing id is listed until revoked', async () => {
+    const { shared, guests } = await relaySetup()
+    const s = await h!.ok('share.create', { agentId: shared.id, mode: 'watch' })
+    const url = new URL(s.url)
+    expect(`${url.origin}${url.pathname}${url.search}`).toBe('https://relay.test/guest')
+    const q = new URLSearchParams(url.hash.slice(1))
+    expect([...q.keys()]).toEqual(['t', 's', 'g', 'k'])
+    expect(q.get('s')).toBe(h!.srv.services.devices.identity().serverId)
+    expect(q.get('k')).toBe(h!.srv.services.devices.identity().boxPublicKey)
+    expect(q.get('g')).toMatch(/^dev_[0-9A-Z]{26}$/)
+    const token = q.get('t')!
+    // only hashes and the public key are stored
+    const row = h!.srv.core.db.get<Record<string, string>>('SELECT * FROM people_shares WHERE id = :id', { id: s.id })!
+    expect(JSON.stringify(row)).not.toContain(token)
+    expect(row.guest_id).toBe(q.get('g'))
+    expect(guests.list()).toEqual([{ guestId: q.get('g'), boxPublicKey: row.guest_box }])
+    expect(guests.get(q.get('g')!).share).toMatchObject({ id: s.id, agentId: shared.id, mode: 'watch' })
+    // the same token still works straight at principiad
+    expect(h!.srv.resolveBearer(token).kind).toBe('guest')
+
+    await h!.ok('share.revoke', { shareId: s.id })
+    expect(guests.list()).toEqual([])
+    expect(() => guests.get(q.get('g')!)).toThrow(/revoked/)
+    expect(() => guests.get('dev_00000000000000000000000000')).toThrow(/unknown share link/)
+  })
+
+  it('an expired link leaves the list and fails', async () => {
+    const { shared, guests } = await relaySetup()
+    const s = await h!.ok('share.create', { agentId: shared.id, mode: 'work', expiresInH: 1 })
+    const g = new URLSearchParams(new URL(s.url).hash.slice(1)).get('g')!
+    expect(guests.list()).toHaveLength(1)
+    h!.clock.advance(3600_000 + 1)
+    expect(guests.list()).toEqual([])
+    expect(() => guests.get(g)).toThrow(/expired/)
+  })
+
+  it('a database from before guest links gets the new columns', async () => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(':memory:')
+    db.exec('CREATE TABLE people_shares (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, mode TEXT NOT NULL, contact_id TEXT, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT)')
+    const { migratePeople } = await import('../src/people/store.ts')
+    migratePeople(db as any)
+    migratePeople(db as any)
+    const cols = (db.prepare('PRAGMA table_info(people_shares)').all() as { name: string }[]).map((c) => c.name)
+    expect(cols).toEqual(expect.arrayContaining(['guest_id', 'guest_box']))
+  })
+})

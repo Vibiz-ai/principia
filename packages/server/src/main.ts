@@ -28,7 +28,9 @@ const server = await createPrincipiad({
       roBinds: list(env.PRINCIPIA_SANDBOX_RO_BINDS),
       modelEnvKeys: list(env.PRINCIPIA_SANDBOX_MODEL_KEYS ?? 'ANTHROPIC_API_KEY'),
     },
-    shareBase: env.PRINCIPIA_SHARE_BASE ?? (config.tailnetUrl ? `${config.tailnetUrl.replace(/\/$/, '')}/guest` : null),
+    // guests have no Tailscale: with a relay, links go through it (the relay serves the web client); a tailnet URL is
+    // the base only on a server without a relay; PRINCIPIA_SHARE_BASE (a public principiad address) always wins
+    shareBase: env.PRINCIPIA_SHARE_BASE ?? (!config.relayUrl && config.tailnetUrl ? `${config.tailnetUrl.replace(/\/$/, '')}/guest` : null),
   }),
   defaultHiveDbPath: env.PRINCIPIA_V1_HIVE_DB ?? null,
 })

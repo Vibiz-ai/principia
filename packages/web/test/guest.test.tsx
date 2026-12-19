@@ -48,10 +48,27 @@ describe('guest link parsing', () => {
     expect(parseGuestLink({ pathname: `/guest/s/${SHARE}`, hash: '#abcdefghijklmnopqrstuvwxyz_-0123456789ABCDEFG' })).toEqual({
       shareId: SHARE,
       token: 'abcdefghijklmnopqrstuvwxyz_-0123456789ABCDEFG',
+      relay: null,
     })
     expect(parseGuestLink({ pathname: `/guest/s/${SHARE}`, hash: '' })).toBeNull()
     expect(parseGuestLink({ pathname: '/', hash: '#/agents' })).toBeNull()
     expect(parseGuestLink({ pathname: `/guest/s/../../v1/cmd`, hash: '#abcdefghijklmnopqrstuvwxyz' })).toBeNull()
+  })
+
+  it('the relay shape: everything in the fragment, and all four parts must be there and well formed', () => {
+    const dev = newId('device')
+    const k = 'K'.repeat(43)
+    const t = 'abcdefghijklmnopqrstuvwxyz_-0123456789ABCDEFG'
+    expect(parseGuestLink({ pathname: '/guest', hash: `#t=${t}&s=srvid_0123456789abcdef&g=${dev}&k=${k}` })).toEqual({
+      shareId: null,
+      token: t,
+      relay: { serverId: 'srvid_0123456789abcdef', guestId: dev, serverBoxPublicKey: k },
+    })
+    expect(parseGuestLink({ pathname: '/guest/', hash: `#t=${t}&s=srvid_0123456789abcdef&g=${dev}&k=${k}` })).not.toBeNull()
+    expect(parseGuestLink({ pathname: '/guest', hash: `#t=${t}&s=srvid_0123456789abcdef&g=${dev}` })).toBeNull()
+    expect(parseGuestLink({ pathname: '/guest', hash: `#t=${t}&s=srvid_0123456789abcdef&g=agt_x&k=${k}` })).toBeNull()
+    expect(parseGuestLink({ pathname: '/guest', hash: `#t=short&s=srvid_0123456789abcdef&g=${dev}&k=${k}` })).toBeNull()
+    expect(parseGuestLink({ pathname: '/guest', hash: '' })).toBeNull()
   })
 })
 

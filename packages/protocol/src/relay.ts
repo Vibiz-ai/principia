@@ -83,6 +83,20 @@ export function relayTicketInfo(serverId: string, deviceId: string): string {
  * pairing, with that key. After pairing the phone reconnects with its normal relay ticket.
  */
 export const PAIR_TICKET_SALT = 'principia-pair-ticket-v1'
+
+/**
+ * Guest links through the relay (a Watch / Work-here share on a server with no public address). share.create gives
+ * the share a fresh routing id shaped like a device id (`guestId`) and a link whose secrets are all in the fragment,
+ * which browsers never send (so the relay that serves the page never sees them):
+ *   <relayUrl>/guest#t=<share token>&s=<serverId>&g=<guestId>&k=<server box public key>
+ * The guest's static tunnel key is derived from the token, so the guest is a device whose key only the link holds:
+ *   guestBoxSecret = HKDF-SHA256(ikm = utf8(token), salt = utf8(GUEST_KEY_SALT), info = serverId\nguestId, 32)
+ * principiad keeps only its public half, lists the guest on the relay with the normal relay ticket of that key (the
+ * relay sees a ticket hash, never the token), and runs that tunnel's commands and stream as the guest of that one
+ * share. A revoked or expired share leaves the relay's list (its open conns close) and fails every call.
+ */
+export const GUEST_KEY_SALT = 'principia-guest-key-v1'
+export const GUEST_LINK_PATH = '/guest'
 export const RELAY_AUTH_HEADERS = { key: 'x-principia-key', at: 'x-principia-at', sig: 'x-principia-sig' } as const
 export function relayAuthString(method: string, path: string, at: string, bodySha256Hex: string): string {
   return `principia-relay-v1\n${method.toUpperCase()}\n${path}\n${at}\n${bodySha256Hex}`

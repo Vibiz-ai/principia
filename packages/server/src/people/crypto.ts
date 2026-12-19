@@ -26,7 +26,9 @@ import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'nod
 import { dirname } from 'node:path'
 import {
   envelopeSigningString,
+  GUEST_KEY_SALT,
   PeerEnvelope,
+  relayTicketInfo,
   PeerPayload,
   relayAuthString,
   ServerIdentity,
@@ -222,6 +224,16 @@ export function relayAuth(signer: KeyPair, method: string, path: string, body: s
 }
 
 // ---- secrets --------------------------------------------------------------------------------------------------------
+
+/**
+ * The public half of a guest link's static tunnel key (protocol GUEST_KEY_SALT): the secret half is derived from the
+ * share token, so only the link holds it; principiad keeps this public key only.
+ */
+export function guestBoxPublicKey(p: { serverId: string; guestId: string; token: string }): string {
+  const secret = Buffer.from(hkdfSync('sha256', Buffer.from(p.token, 'utf8'), Buffer.from(GUEST_KEY_SALT), relayTicketInfo(p.serverId, p.guestId), 32))
+  const priv = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b656e04220420', 'hex'), secret]), format: 'der', type: 'pkcs8' })
+  return createPublicKey(priv).export({ format: 'jwk' }).x!
+}
 
 export const randomToken = (bytes = 32): string => b64u(randomBytes(bytes))
 

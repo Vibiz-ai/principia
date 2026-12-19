@@ -47,10 +47,20 @@ export interface PeopleApi {
   handlers: PeopleHandlers
   /** a guest's share by its token: the share, 'revoked', or null */
   shareByToken(token: string): Share | 'revoked' | null
+  /** guests reaching a share through the relay tunnel (protocol GUEST_KEY_SALT) */
+  guestRelays?: GuestRelays
   /** read the relay mailbox (called on every tick) */
   poll?(): Promise<void>
   /** the module itself (tests, diagnostics) */
   people?: unknown
+}
+
+/** The shares a guest may reach through the relay, by their routing id (a device-shaped id in the link). */
+export interface GuestRelays {
+  /** live shares made with a relay link: routing id and the guest's static box public key */
+  list(): Array<{ guestId: string; boxPublicKey: string }>
+  /** the live share behind a routing id; throws unauthorized (unknown, expired) or revoked */
+  get(guestId: string): { share: Share; boxPublicKey: string }
 }
 
 export const PEOPLE_COMMANDS: readonly PeopleCommand[] = [

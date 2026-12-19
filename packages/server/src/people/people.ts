@@ -17,6 +17,7 @@
 import {
   ContactPolicy,
   MAILBOX_RATE_PER_HOUR,
+  GUEST_LINK_PATH,
   newId,
   PrincipiaError,
   type Actor,
@@ -37,6 +38,7 @@ import {
   EnvelopeError,
   fingerprint,
   fromB64u,
+  guestBoxPublicKey,
   hashSecret,
   identityIsConsistent,
   openEnvelope,
@@ -47,7 +49,7 @@ import {
 } from './crypto.ts'
 import type { Mailbox } from './mailbox.ts'
 import { planSandbox, sandboxEnv, sandboxPrompt, type SandboxConfig, type SandboxPlan, type SandboxSpawn } from './sandbox.ts'
-import { contactFromRow, messageFromRow, PEOPLE_SCHEMA, RateLimiter, shareFromRow, type SqlDb } from './store.ts'
+import { contactFromRow, messageFromRow, migratePeople, PEOPLE_SCHEMA, RateLimiter, shareFromRow, type SqlDb } from './store.ts'
 
 // ---- ports (implemented by principiad) ------------------------------------------------------------------------------
 
@@ -111,7 +113,10 @@ export interface PeopleDeps {
   codeDirectory?: CodeDirectory | null
   /** start of invite links (default principia://invite) */
   inviteBase?: string
-  /** start of Watch / Work-here links (e.g. the web client's guest URL); shares fail without it */
+  /**
+   * start of Watch / Work-here links when principiad itself is reachable there (the web client's guest URL). Without
+   * it, links go through the relay (identity.relayUrl); with neither, shares fail.
+   */
   shareBase?: string | null
   now?: () => number
   /** injectable for tests; defaults to sandbox.ts planSandbox */
@@ -171,6 +176,7 @@ export class People {
     this.d = deps
     this.db = deps.db
     this.db.exec(PEOPLE_SCHEMA)
+    migratePeople(this.db)
     this.rate = new RateLimiter(this.db)
     this.now = deps.now ?? Date.now
   }
@@ -635,7 +641,8 @@ export class People {
   // ---- shares --------------------------------------------------------------------------------------------------------
 
   async shareCreate(args: ArgsOf<'share.create'>): Promise<ResultOf<'share.create'>> {
-    if (!this.d.shareBase) throw new PrincipiaError('unavailable', 'no share link base configured')
+    const relayUrl = this.d.identity.relayUrl
+    if (!relayUrl && !this.d.shareBase) throw new PrincipiaError('unavailable', 'no share link base configured')
     const agentName = await this.d.agents.agentName(args.agentId)
     if (agentName === null) throw new PrincipiaError('not_found', 'no such agent')
     const now = this.now()
@@ -644,11 +651,24 @@ export class People {
     if (c && !c.policy.allowShares) throw new PrincipiaError('forbidden', 'this contact may not receive shares (policy.allowShares)')
     const id = newId('share', now)
     const token = randomToken(32)
-    const url = `${this.d.shareBase.replace(/\/$/, '')}/s/${id}#${token}`
+    // through the relay (the server has no public address): every secret in the fragment, which never leaves the
+    // browser; the guest's tunnel key is derived from the token (protocol GUEST_KEY_SALT)
+    // a configured shareBase (principiad reachable at that address) wins; otherwise the relay
+    let url: string
+    let guest: { id: string; box: string } | null = null
+    if (!this.d.shareBase && relayUrl) {
+      const serverId = this.d.identity.serverId
+      const guestId = newId('device', now)
+      guest = { id: guestId, box: guestBoxPublicKey({ serverId, guestId, token }) }
+      const frag = new URLSearchParams({ t: token, s: serverId, g: guestId, k: this.d.identity.box.publicKey })
+      url = `${relayUrl.replace(/\/+$/, '')}${GUEST_LINK_PATH}#${frag.toString()}`
+    } else {
+      url = `${this.d.shareBase!.replace(/\/$/, '')}/s/${id}#${token}`
+    }
     const expiresAt = iso(now + args.expiresInH * HOUR)
     this.db
-      .prepare('INSERT INTO people_shares (id, agent_id, mode, contact_id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(id, args.agentId, args.mode, c?.id ?? null, hashSecret('share', token), iso(now), expiresAt)
+      .prepare('INSERT INTO people_shares (id, agent_id, mode, contact_id, token_hash, created_at, expires_at, guest_id, guest_box) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, args.agentId, args.mode, c?.id ?? null, hashSecret('share', token), iso(now), expiresAt, guest?.id ?? null, guest?.box ?? null)
     if (c) {
       const payload: PeerPayload = { kind: 'share', shareId: id, mode: args.mode, agentName, url }
       const sent = await this.send(c, payload, now, { storeAs: { ...payload, url: '[redacted]' } })
@@ -684,13 +704,40 @@ export class People {
    */
   authorizeShare(token: string, need: 'watch' | 'work'): { share: Share; actor: Extract<Actor, { kind: 'guest' }> } {
     const row = this.db.prepare('SELECT * FROM people_shares WHERE token_hash = ?').get(hashSecret('share', token)) as Record<string, unknown> | undefined
+    const share = this.liveShare(row)
+    if (need === 'work' && share.mode !== 'work') throw new PrincipiaError('forbidden', 'this is a Watch (read-only) share')
+    return { share, actor: { kind: 'guest', shareId: share.id } }
+  }
+
+  /**
+   * A guest through the relay, by its share's routing id (protocol GUEST_KEY_SALT): the share and the guest's static
+   * box public key. Throws unauthorized / revoked exactly like authorizeShare.
+   */
+  authorizeGuestRelay(guestId: string): { share: Share; boxPublicKey: string } {
+    const row = this.db.prepare('SELECT * FROM people_shares WHERE guest_id = ?').get(guestId) as Record<string, unknown> | undefined
+    const share = this.liveShare(row)
+    return { share, boxPublicKey: row!.guest_box as string }
+  }
+
+  /** Guests the relay may let through: the routing id and box key of every live share made with a relay link. */
+  guestRelayList(): Array<{ guestId: string; boxPublicKey: string }> {
+    const rows = this.db
+      .prepare(
+        `SELECT s.guest_id, s.guest_box FROM people_shares s LEFT JOIN people_contacts c ON c.id = s.contact_id
+         WHERE s.guest_id IS NOT NULL AND s.guest_box IS NOT NULL AND s.revoked_at IS NULL AND s.expires_at > ? AND c.revoked_at IS NULL
+         ORDER BY s.id`,
+      )
+      .all(iso(this.now())) as { guest_id: string; guest_box: string }[]
+    return rows.map((r) => ({ guestId: r.guest_id, boxPublicKey: r.guest_box }))
+  }
+
+  private liveShare(row: Record<string, unknown> | undefined): Share {
     if (!row) throw new PrincipiaError('unauthorized', 'unknown share link')
     const share = shareFromRow(row)
     if (share.revokedAt) throw new PrincipiaError('revoked', 'this share was revoked')
     if (Date.parse(share.expiresAt) <= this.now()) throw new PrincipiaError('unauthorized', 'this share link expired')
     if (share.contactId && this.contactById(share.contactId)?.revokedAt) throw new PrincipiaError('revoked', 'this contact was revoked')
-    if (need === 'work' && share.mode !== 'work') throw new PrincipiaError('forbidden', 'this is a Watch (read-only) share')
-    return { share, actor: { kind: 'guest', shareId: share.id } }
+    return share
   }
 
   // ---- rows ----------------------------------------------------------------------------------------------------------

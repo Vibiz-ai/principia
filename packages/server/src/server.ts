@@ -176,9 +176,16 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   const dispatcher = new Dispatcher(core, { handlers: buildHandlers(services), approvals, agents, queue, resolveRef })
   const stream = new Stream({ core, agents, daemon: o.daemon, terminals, serverId: () => devices.identity().serverId, resolveBearer, isOwnerToken: ownerCheck })
   const httpDeps = { dispatcher, agents, log, resolveBearer, isOwnerToken: ownerCheck, webDir: config.webDir, corsOrigins: config.corsOrigins }
+  const tunnel = config.relayUrl
+    ? new RelayTunnel({ core, devices, dispatcher, stream, relayUrl: config.relayUrl, keys: devices.keyPairs(), guests: services.people?.guestRelays ?? null })
+    : null
   // a revoked device / share / contact loses its open streams at once, not only its next command
   dispatcher.onOk((cmd) => {
-    if (/^(device|share|contact)\./.test(cmd)) stream.revalidate()
+    if (/^(device|share|contact)\./.test(cmd)) {
+      stream.revalidate()
+      // guest links through the relay: a new, revoked or no-longer-valid share changes the relay's allow list
+      tunnel?.refreshAllowList()
+    }
   })
   bus.subscribe((ev) => {
     if (ev.body.type === 'device.updated' && ev.body.device.revokedAt) stream.revalidate()
@@ -216,6 +223,8 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
       queue.tick(now)
       approvals.expire(now)
       stream.revalidate()
+      // an expired guest link leaves the relay's allow list
+      tunnel?.refreshAllowList()
       await routines.tick(now)
       await laters.tick(now)
       await agents.tickLimits(now)
@@ -236,7 +245,6 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
 
   const servers: Server[] = []
   let timer: NodeJS.Timeout | null = null
-  const tunnel = config.relayUrl ? new RelayTunnel({ core, devices, dispatcher, stream, relayUrl: config.relayUrl, keys: devices.keyPairs() }) : null
 
   const serve = (transport: Transport, listenOn: (s: Server) => Promise<void>): Promise<Server> => {
     const s = createServer(getRequestListener(buildApp(httpDeps, transport).fetch))

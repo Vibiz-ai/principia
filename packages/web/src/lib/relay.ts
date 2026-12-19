@@ -6,9 +6,11 @@
  */
 import { PrincipiaError } from '@principia/protocol'
 import { fromB64u } from '@principia/link/b64u'
+import { guestBoxSecret } from '@principia/link/crypto'
 import { TunnelTransport } from '@principia/link/tunnel'
 import type { WsFactory, WsLike } from '@principia/link/transport'
 import { createClient, type PrincipiaClient, type StreamClient } from './client.ts'
+import type { GuestLink, GuestRelayLink } from './guest.ts'
 
 /** The subset of Web Storage we use (tests pass a Map-backed one). */
 export type KeyValueStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -134,6 +136,40 @@ export function createUnpairedRelayClient(relayUrl: string): PrincipiaClient {
     stream: closedStream,
     cmd: async () => {
       throw new PrincipiaError('unauthorized', 'this browser is not paired yet', { hint: 'paste a pairing link from `principia device pair`' })
+    },
+  }
+}
+
+/** the relay or principiad turned the guest's tunnel away: its share is gone (revoked or expired), not the network */
+const GUEST_REFUSED = /no valid relay ticket|no longer allowed|^unknown device$|^(revoked|unauthorized)$/
+
+/**
+ * A guest link's client through the relay (protocol GUEST_KEY_SALT): the tunnel key comes from the link's token, so
+ * nothing is stored and the relay sees only the routing id and a ticket. principiad runs it as that share's guest.
+ * A tunnel the relay or principiad refuses reads as `revoked`, as the direct path answers for a dead link.
+ */
+export function createGuestRelayClient(link: GuestLink & { relay: GuestRelayLink }, relayUrl: string, o: RelayClientOptions = {}): PrincipiaClient {
+  const { serverId, guestId, serverBoxPublicKey } = link.relay
+  const transport = new TunnelTransport({
+    relayUrl,
+    serverId,
+    deviceId: guestId,
+    boxSecret: guestBoxSecret({ serverId, guestId, token: link.token }),
+    serverBoxPublic: fromB64u(serverBoxPublicKey),
+    ws: browserWs(o.WebSocket),
+    ...(o.callTimeoutMs ? { callTimeoutMs: o.callTimeoutMs } : {}),
+  })
+  const inner = createClient({ transport, live: o.live !== false, via: { kind: 'relay', relayUrl } })
+  return {
+    ...inner,
+    cmd: async (name, args, opts) => {
+      try {
+        return await inner.cmd(name, args, opts)
+      } catch (e) {
+        const m = e instanceof PrincipiaError && e.code === 'unavailable' ? /\((.*)\)$/.exec(e.message) : null
+        if (m && GUEST_REFUSED.test(m[1]!)) throw new PrincipiaError('revoked', 'this link was revoked or has expired')
+        throw e
+      }
     },
   }
 }

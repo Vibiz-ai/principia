@@ -66,7 +66,9 @@ CREATE TABLE IF NOT EXISTS people_shares (
   token_hash TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
-  revoked_at TEXT
+  revoked_at TEXT,
+  guest_id TEXT,
+  guest_box TEXT
 );
 CREATE TABLE IF NOT EXISTS people_seen_envelopes (
   id TEXT PRIMARY KEY,
@@ -82,6 +84,17 @@ CREATE TABLE IF NOT EXISTS people_kv (
   value TEXT NOT NULL
 );
 `
+
+/**
+ * Columns added after the first release, for databases made before them (CREATE TABLE IF NOT EXISTS leaves an
+ * existing table as it is). guest_id / guest_box: a share's relay routing id and the guest's static box public key.
+ */
+export function migratePeople(db: SqlDb): void {
+  const cols = new Set((db.prepare('PRAGMA table_info(people_shares)').all() as { name: string }[]).map((c) => c.name))
+  if (!cols.has('guest_id')) db.exec('ALTER TABLE people_shares ADD COLUMN guest_id TEXT')
+  if (!cols.has('guest_box')) db.exec('ALTER TABLE people_shares ADD COLUMN guest_box TEXT')
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS people_shares_guest ON people_shares (guest_id)')
+}
 
 type Row = Record<string, unknown>
 const s = (v: unknown): string => v as string

@@ -222,6 +222,10 @@ export function wirePeople(o: PeopleWiringOptions): (s: Services) => PeopleApi {
           return code === 'revoked' ? 'revoked' : null
         }
       },
+      guestRelays: {
+        list: () => people.guestRelayList(),
+        get: (guestId) => people.authorizeGuestRelay(guestId),
+      },
       async poll() {
         await people.poll()
       },

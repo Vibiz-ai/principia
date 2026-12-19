@@ -7,7 +7,8 @@
   "exports": {
     "./client": "./src/lib/client.ts",
     "./pairing": "./src/lib/pairing.ts",
-    "./relay": "./src/lib/relay.ts"
+    "./relay": "./src/lib/relay.ts",
+    "./guest": "./src/lib/guest.ts"
   },
   "scripts": {
     "dev": "vite",
