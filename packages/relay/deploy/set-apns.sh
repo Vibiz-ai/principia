@@ -38,10 +38,7 @@ SA=${SA:-$FALLBACK_SA}
 echo "granting $SA read access to $SECRET"
 gcloud secrets add-iam-policy-binding "$SECRET" --project "$PROJECT" \
   --member "serviceAccount:$SA" --role roles/secretmanager.secretAccessor >/dev/null
-if [ "$SA" != "$FALLBACK_SA" ]; then
-  gcloud secrets add-iam-policy-binding "$SECRET" --project "$PROJECT" \
-    --member "serviceAccount:$FALLBACK_SA" --role roles/secretmanager.secretAccessor >/dev/null
-fi
+# only the account the relay runs as reads the key (not the VM's compute account)
 
 echo "updating Cloud Run service $SERVICE ($REGION)"
 gcloud run services update "$SERVICE" --project "$PROJECT" --region "$REGION" \
