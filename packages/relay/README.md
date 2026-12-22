@@ -1,14 +1,15 @@
 # @principia/relay
 
 The relay from `packages/protocol/src/relay.ts`: tunnel splicing (phone <-> principiad, end-to-end encrypted, the relay
-sees serverId / deviceId / conn ids only), content-free Expo pushes, and peer mailboxes (signed + encrypted envelopes,
+sees serverId / deviceId / conn ids only), content-free pushes straight to Apple (APNs), and peer mailboxes (signed + encrypted envelopes,
 7-day retention, 120/h per sender->recipient pair, 256 KB cap, bad signatures refused).
 
 ## Run
 
 - `node src/main.ts` — everything on one port (HTTP + WebSocket tunnel + hourly purge). Env: `PORT` (8080), `HOST`
   (0.0.0.0), `DATABASE_URL` (Postgres) or `RELAY_SQLITE_PATH` (SQLite; in-memory when neither is set),
-  `EXPO_ACCESS_TOKEN` (optional), `CRON_SECRET` (optional, enables `GET /v1/cron/purge`), `RELAY_TRUST_PROXY=1`
+  `APNS_KEY_P8` + `APNS_KEY_ID` (the APNs .p8 key; without them pushes fail softly with a log line), `APNS_TEAM_ID`
+  (49N6AJM729), `APNS_TOPIC` (ai.vibiz.principia.v2dev), `APNS_ENV` (sandbox | production, default sandbox), `CRON_SECRET` (optional, enables `GET /v1/cron/purge`), `RELAY_TRUST_PROXY=1`
   (per-address caps use the last `X-Forwarded-For` entry; set in the image for Cloud Run).
 - `RELAY_WEB_DIR` (optional): the built web client (`packages/web/dist`) served at `/` (static files, SPA fallback,
   `no-cache` index.html, immutable `/assets/*`, a strict CSP whose `connect-src` is this origin and its `wss://`).
@@ -37,6 +38,14 @@ container on Cloud Run:
 - **Postgres** is the dedicated thelastapi project `principia-relay` (`prj_01ma3ws3g2j3zap1h1tj11`, its own database,
   nothing else in it). Its `DATABASE_URL` lives only in Secret Manager (`principia-relay-database-url`, readable by the
   relay's service account) and reaches the container as an env var at run time; it is not in the image.
+- **APNs key**: Secret Manager `principia-relay-apns-key` (the .p8), reaching the container as `APNS_KEY_P8`, with
+  `APNS_KEY_ID` as a plain env var. The owner sets both with `deploy/set-apns.sh <AuthKey_XXXX.p8> <KEY_ID>`.
+- **Push** (`src/apns.ts`): only `apns` tokens register (`fcm` / `expo` get 422; a stored token of another provider is
+  dropped on its next send). HTTP/2 to `api.push.apple.com` / `api.sandbox.push.apple.com`, an ES256 provider token
+  renewed every 45 min, `apns-push-type: alert`, priority 10, payload `{aps:{alert:{title:"Principia",body:"Something
+  needs you"},sound:"default",badge}}` and nothing else. Default environment `APNS_ENV`; on `BadDeviceToken` the other
+  one is tried and remembered per token; 410 or `BadDeviceToken` in both = unregistered (the token is dropped). Logs
+  carry a short token hash at most.
 - **WebSockets on Cloud Run** live at most `--timeout` (1 h), and an instance restart drops them: both ends redial on
   their own (principiad's `RelayTunnel` with backoff, re-sending its device tickets; the phone's tunnel transport
   reconnects on the next call and its event stream with backoff). A **redeploy** does not drop an open socket: the old

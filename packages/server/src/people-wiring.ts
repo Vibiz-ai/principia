@@ -192,9 +192,22 @@ export function wirePeople(o: PeopleWiringOptions): (s: Services) => PeopleApi {
       core.bus.subscribe((ev) => {
         if (ev.body.type !== 'inbox.created') return
         const badge = s.inbox.unresolvedCount()
+        // the relay drops a token Apple refused (or never had one): stop pushing to it; the phone registers again on launch
+        const forget = (deviceId: string) => {
+          core.db.run('UPDATE devices SET push_registered = 0 WHERE id = :id', { id: deviceId })
+          core.bus.publish({ type: 'device.updated', device: s.devices.get(deviceId) })
+        }
         for (const d of s.devices.list(false)) {
           if (!d.pushRegistered) continue
-          void relay.send(d.id, badge).catch((e) => core.log.warn('push failed', { deviceId: d.id, error: e }))
+          void relay.send(d.id, badge).then(
+            (r) => {
+              if (!r.sent && r.reason === 'unregistered') forget(d.id)
+            },
+            (e) => {
+              if (PrincipiaError.from(e).code === 'not_found') forget(d.id)
+              else core.log.warn('push failed', { deviceId: d.id, error: e })
+            },
+          )
         }
       })
     }

@@ -31,6 +31,7 @@ export class RelayClient {
       signal: AbortSignal.timeout(20_000),
     })
     const out = await res.text()
+    if (res.status === 404) throw new PrincipiaError('not_found', `relay ${path}: not found (HTTP 404)`)
     if (!res.ok) throw new PrincipiaError('unavailable', `relay ${path} failed: HTTP ${res.status}`)
     const parsed = result.safeParse(out ? JSON.parse(out) : null)
     if (!parsed.success) throw new PrincipiaError('unavailable', `relay ${path} answered something unexpected`)

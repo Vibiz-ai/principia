@@ -5,7 +5,8 @@
  */
 import { Hono } from 'hono'
 import { createRelayApp } from './app.ts'
-import { expoPushSender } from './push.ts'
+import { apnsConfigFromEnv, apnsSender } from './apns.ts'
+import { pushRouter } from './push.ts'
 import { storeFromEnv, type RelayStore } from './store.ts'
 
 let ready: Promise<ReturnType<typeof createRelayApp>> | null = null
@@ -13,7 +14,7 @@ function relayApp() {
   ready ??= storeFromEnv().then((store: RelayStore) =>
     createRelayApp({
       store,
-      push: expoPushSender(process.env.EXPO_ACCESS_TOKEN ? { accessToken: process.env.EXPO_ACCESS_TOKEN } : {}),
+      push: pushRouter({ apns: apnsSender({ config: apnsConfigFromEnv(), log: (m) => console.log(`[relay] ${m}`) }) }),
       ...(process.env.CRON_SECRET ? { cronSecret: process.env.CRON_SECRET } : {}),
     }),
   )

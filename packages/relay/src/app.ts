@@ -27,7 +27,7 @@ import {
 } from '@principia/protocol'
 import { z } from 'zod'
 import { serverIdOfKey, sha256Hex, verifyDetached, verifyEnvelope } from './crypto.ts'
-import type { PushSender } from './push.ts'
+import { SUPPORTED_PROVIDERS, type PushSender } from './push.ts'
 import type { RelayStore } from './store.ts'
 import { serveWeb } from './web.ts'
 
@@ -35,6 +35,7 @@ export const AUTH_SKEW_MS = 60_000
 export const PUSH_COLLAPSE_WINDOW_MS = 60_000
 export const MAILBOX_PAGE_MAX = 100
 const HOUR_MS = 3_600_000
+const APNS_TOKEN = /^[0-9a-fA-F]{32,256}$/
 
 export interface RelayAppOptions {
   store: RelayStore
@@ -113,7 +114,8 @@ export function createRelayApp(opts: RelayAppOptions): Hono<Env> {
 
   app.post(RELAY_PATHS.pushRegister, signed, async (c) => {
     const body = parse(PushRegister, c.get('raw'))
-    if (body.provider !== 'expo') fail('invalid_args', `provider ${body.provider} is not supported by this relay (expo only)`)
+    if (!SUPPORTED_PROVIDERS.includes(body.provider)) fail('invalid_args', `provider ${body.provider} is not supported by this relay (apns only)`)
+    if (body.provider === 'apns' && !APNS_TOKEN.test(body.token)) fail('invalid_args', 'an apns token is the hex device token')
     await requireServer(body.serverId, c.get('key'))
     await store.putPushToken(body, now())
     return c.json({ ok: true })
@@ -136,7 +138,7 @@ export function createRelayApp(opts: RelayAppOptions): Hono<Env> {
     if (collapse && target.lastCollapse === collapse && target.lastSentAt !== null && t - target.lastSentAt < PUSH_COLLAPSE_WINDOW_MS) {
       return c.json({ ok: true, sent: false, reason: 'collapsed' })
     }
-    const out = await opts.push({ token: target.token, ...(body.badge !== undefined ? { badge: body.badge } : {}) })
+    const out = await opts.push({ provider: target.provider, token: target.token, ...(body.badge !== undefined ? { badge: body.badge } : {}) })
     if (out.ok) {
       await store.markPushed(body.serverId, body.deviceId, collapse, t)
       return c.json({ ok: true, sent: true })

@@ -3,5 +3,6 @@ export { createRelayApp, PushUnregister, AUTH_SKEW_MS, PUSH_COLLAPSE_WINDOW_MS, 
 export { TunnelHub, CLOSE, type TunnelHubOptions } from './tunnel.ts'
 export { startRelay, type RelayServerOptions, type RunningRelay } from './server.ts'
 export { RelayStore, sqliteAdapter, postgresAdapter, storeFromEnv, type SqlAdapter } from './store.ts'
-export { expoPushSender, expoMessage, PUSH_TITLE, PUSH_BODY, type PushSender, type PushMessage, type PushOutcome } from './push.ts'
+export { pushRouter, SUPPORTED_PROVIDERS, PUSH_TITLE, PUSH_BODY, type PushSender, type PushMessage, type PushOutcome } from './push.ts'
+export { apnsSender, apnsConfigFromEnv, apnsPayload, apnsJwt, http2Transport, APNS_ORIGINS, type ApnsConfig, type ApnsEnv, type ApnsTransport } from './apns.ts'
 export * from './crypto.ts'

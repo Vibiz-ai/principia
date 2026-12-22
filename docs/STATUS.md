@@ -37,6 +37,14 @@ Connections → Logins.
 - **Mac app only**: VM / This Mac switcher; "Run agents on this Mac" (off by default) starts a server inside the app
   that uses the Mac's own CLI logins. Dock badge and notifications cover both servers.
 
+**Push notifications**: every new inbox item nudges each paired phone with a fixed "Principia: Something needs you"
+and the unresolved count as the badge; a tap opens the inbox. The phone registers its native APNs token on launch and
+after pairing (and again on reconnect if that failed); principiad stores it at the relay, and the relay sends straight
+to Apple (HTTP/2, token auth with the owner's .p8 key). No names, ids or text go to Apple. The development-signed app
+has sandbox tokens; the relay tries its default environment (`APNS_ENV`, sandbox) and falls back to the other on
+`BadDeviceToken`. A token Apple drops is removed at the relay and the device stops being pushed until it registers
+again.
+
 Security notes: presence proofs (Face ID) are accepted only from phones, never from a browser or the Mac app. The
 relay only carries ciphertext. The Mac app keeps its keys in the macOS Keychain; a browser keeps them in
 localStorage.
@@ -47,7 +55,13 @@ localStorage.
   Principia (Fridays 16:00 Rome). The owner switches them off in v1's own window (the installed v1 build has no
   `principia` CLI, so `principia-import move` cannot disable them there); check hive.db read-only afterwards. The
   other 19 ready routines, plus the 4 code reviews as one-agent reviews, move after the trial.
-- Push notifications to the phone need an Expo access token from the owner (`EXPO_ACCESS_TOKEN` on the relay).
+- **Push to the phone needs an APNs key (owner only).** At developer.apple.com → Certificates, IDs & Profiles →
+  Keys → **+**, name it, tick **Apple Push Notifications service (APNs)**, Continue → Register, then **Download** the
+  `AuthKey_<KEYID>.p8` (Apple lets you download it once; keep it safe) and note the 10-character Key ID. Then, from the
+  repo root: `packages/relay/deploy/set-apns.sh ~/Downloads/AuthKey_<KEYID>.p8 <KEYID>` (stores it in Secret Manager
+  `principia-relay-apns-key`, lets the service account read it, sets `APNS_KEY_P8` + `APNS_KEY_ID` on
+  `principia-relay`). The relay also needs the image with the APNs sender (next tag `v5`, see Deploying). Until then
+  the relay logs `apns not configured` and sends nothing.
 - Codex login on the VM (owner's call).
 - Mac app notarization (needed only to give the app to other Macs).
 - Cutover (`main` becomes v2, v1 retired): only on the owner's explicit go.

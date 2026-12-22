@@ -135,11 +135,11 @@ describe.skipIf(!BASE)(`live relay ${BASE}`, () => {
     const sign = generateSignKeyPair()
     const serverId = serverIdOfKey(sign.publicKey)
     const dev = deviceId()
-    const reg = { serverId, deviceId: dev, provider: 'expo', token: 'ExponentPushToken[principia-live-test]' }
+    const reg = { serverId, deviceId: dev, provider: 'apns', token: '0'.repeat(64) }
     expect((await call(generateSignKeyPair(), 'POST', '/v1/push/register', reg)).status).toBe(403)
     expect((await call(sign, 'POST', '/v1/push/register', reg)).json).toEqual({ ok: true })
     expect((await call(sign, 'POST', '/v1/push/unregister', { serverId, deviceId: dev })).json).toEqual({ ok: true, removed: true })
-    // a send to a device with no token never reaches Expo
+    // a send to a device with no token never reaches Apple
     expect((await call(sign, 'POST', '/v1/push/send', { serverId, deviceId: dev })).status).toBe(404)
     // a tampered signature
     expect((await call(sign, 'POST', '/v1/push/register', reg, (h) => (h[RELAY_AUTH_HEADERS.sig] = signDetached('x', sign)))).status).toBe(401)

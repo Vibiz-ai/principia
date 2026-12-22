@@ -1,12 +1,14 @@
 /**
  * Entry for a host that runs servers: `node src/main.ts` (Node 22.18+, TypeScript from source).
  * Env: PORT (default 8080), HOST (default 0.0.0.0), DATABASE_URL (Postgres; else RELAY_SQLITE_PATH or in-memory
- * SQLite), EXPO_ACCESS_TOKEN (optional), CRON_SECRET (optional, enables GET /v1/cron/purge), RELAY_TRUST_PROXY=1
+ * SQLite), APNS_KEY_P8 + APNS_KEY_ID (+ APNS_TEAM_ID, APNS_TOPIC, APNS_ENV; see apns.ts; without a key pushes fail
+ * softly), CRON_SECRET (optional, enables GET /v1/cron/purge), RELAY_TRUST_PROXY=1
  * behind a proxy that appends the client address to X-Forwarded-For (Cloud Run): per-address caps use that address.
  * RELAY_WEB_DIR (optional): the built web client (packages/web/dist) to serve at `/` (the image sets /app/web).
  */
 import type { IncomingMessage } from 'node:http'
-import { expoPushSender } from './push.ts'
+import { apnsConfigFromEnv, apnsSender } from './apns.ts'
+import { pushRouter } from './push.ts'
 import { startRelay } from './server.ts'
 import { storeFromEnv } from './store.ts'
 
@@ -20,7 +22,7 @@ function forwardedFor(req: IncomingMessage): string {
 const store = await storeFromEnv()
 const relay = await startRelay({
   store,
-  push: expoPushSender(process.env.EXPO_ACCESS_TOKEN ? { accessToken: process.env.EXPO_ACCESS_TOKEN } : {}),
+  push: pushRouter({ apns: apnsSender({ config: apnsConfigFromEnv(), log: (m) => console.log(`[relay] ${m}`) }) }),
   port: Number(process.env.PORT ?? 8080),
   hostname: process.env.HOST ?? '0.0.0.0',
   ...(process.env.CRON_SECRET ? { cronSecret: process.env.CRON_SECRET } : {}),

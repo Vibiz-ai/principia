@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createRelayApp } from '../src/app.ts'
 import { generateSignKeyPair, serverIdOfKey, type KeyPair } from '../src/crypto.ts'
-import { expoMessage, expoPushSender, EXPO_PUSH_URL, PUSH_BODY, PUSH_TITLE, type PushMessage, type PushOutcome } from '../src/push.ts'
+import { pushRouter, type PushMessage, type PushOutcome } from '../src/push.ts'
 import type { RelayStore } from '../src/store.ts'
 import { BACKENDS, clock, deviceId, makeStore, signedCall } from './helpers.ts'
+
+const TOKEN = 'a1'.repeat(32)
 
 describe.each(BACKENDS)('push on $name', ({ make }) => {
   let store: RelayStore
@@ -28,13 +30,13 @@ describe.each(BACKENDS)('push on $name', ({ make }) => {
   afterEach(() => store.db.close())
 
   const call = (path: string, body: unknown, signer = server) => signedCall(app, signer, 'POST', path, body, { at: clk.iso() })
-  const register = (signer = server) => call('/v1/push/register', { serverId, deviceId: dev, provider: 'expo', token: 'ExponentPushToken[abc]' }, signer)
+  const register = (signer = server) => call('/v1/push/register', { serverId, deviceId: dev, provider: 'apns', token: TOKEN }, signer)
 
   it('registers a token and sends a content-free push', async () => {
     expect((await register()).json).toEqual({ ok: true })
     const r = await call('/v1/push/send', { serverId, deviceId: dev, badge: 3 })
     expect(r.json).toEqual({ ok: true, sent: true })
-    expect(sent).toEqual([{ token: 'ExponentPushToken[abc]', badge: 3 }])
+    expect(sent).toEqual([{ provider: 'apns', token: TOKEN, badge: 3 }])
   })
 
   it('a serverId belongs to its key: no other key can use it, even on a fresh relay', async () => {
@@ -71,34 +73,22 @@ describe.each(BACKENDS)('push on $name', ({ make }) => {
   })
 
   it('refuses providers it cannot deliver to and invalid bodies', async () => {
-    const r = await call('/v1/push/register', { serverId, deviceId: dev, provider: 'apns', token: 't' })
-    expect(r.status).toBe(422)
+    for (const provider of ['fcm', 'expo']) {
+      const r = await call('/v1/push/register', { serverId, deviceId: dev, provider, token: 'ExponentPushToken[abc]' })
+      expect(r.status).toBe(422)
+    }
+    expect((await call('/v1/push/register', { serverId, deviceId: dev, provider: 'apns', token: 'ExponentPushToken[abc]' })).status).toBe(422)
     expect((await call('/v1/push/send', { serverId, deviceId: 'not-a-device' })).json.error.code).toBe('invalid_args')
   })
 })
 
-describe('expo sender', () => {
-  it('sends only the fixed text and the badge', async () => {
-    let seen: { url: string; body: unknown } | null = null
-    const send = expoPushSender({
-      fetch: (async (url: string, init: RequestInit) => {
-        seen = { url, body: JSON.parse(String(init.body)) }
-        return new Response(JSON.stringify({ data: { status: 'ok', id: 'x' } }), { status: 200 })
-      }) as unknown as typeof fetch,
-    })
-    expect(await send({ token: 'ExponentPushToken[abc]', badge: 2 })).toEqual({ ok: true })
-    expect(seen!.url).toBe(EXPO_PUSH_URL)
-    expect(seen!.body).toEqual({ to: 'ExponentPushToken[abc]', title: PUSH_TITLE, body: PUSH_BODY, sound: 'default', priority: 'high', badge: 2 })
-    expect(Object.keys(expoMessage({ token: 't' })).sort()).toEqual(['body', 'priority', 'sound', 'title', 'to'])
-  })
-
-  it('maps DeviceNotRegistered', async () => {
-    const send = expoPushSender({
-      fetch: (async () =>
-        new Response(JSON.stringify({ data: { status: 'error', message: 'gone', details: { error: 'DeviceNotRegistered' } } }), {
-          status: 200,
-        })) as unknown as typeof fetch,
-    })
-    expect(await send({ token: 't' })).toEqual({ ok: false, unregistered: true, error: 'DeviceNotRegistered' })
+describe('provider routing', () => {
+  it('apns goes to the apns sender; anything else is reported unregistered so the relay drops it', async () => {
+    const seen: PushMessage[] = []
+    const route = pushRouter({ apns: async (m) => (seen.push(m), { ok: true }) })
+    expect(await route({ provider: 'apns', token: TOKEN })).toEqual({ ok: true })
+    expect(await route({ provider: 'expo', token: 'ExponentPushToken[old]' })).toMatchObject({ ok: false, unregistered: true })
+    expect(await route({ provider: 'fcm', token: 'x' })).toMatchObject({ ok: false, unregistered: true })
+    expect(seen).toEqual([{ provider: 'apns', token: TOKEN }])
   })
 })

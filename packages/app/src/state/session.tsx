@@ -12,6 +12,7 @@ import { generateDeviceKeys } from '../lib/crypto.ts'
 import { DirectTransport } from '../lib/direct.ts'
 import { pairCompleteArgs, PairingError, pairingFrom, parsePairingLink, type Pairing } from '../lib/pairing.ts'
 import { makePresenceProof, type Decision } from '../lib/presence.ts'
+import { pushRegistrar } from '../lib/pushRegistrar.ts'
 import { EventStream } from '../lib/stream.ts'
 import { FailoverTransport, type FetchLike, type Transport, type WsFactory, type WsLike } from '../lib/transport.ts'
 import { TunnelTransport } from '../lib/tunnel.ts'
@@ -68,10 +69,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const start = useCallback((s: StoredSession) => {
     const transport = transportsFor(s)
     const client = new PrincipiaClient({ transport })
-    const stream = new EventStream({ transport, onStatus: setConnected, onResync: () => setResyncs((n) => n + 1) })
+    // on launch and right after pairing; again on a reconnect while the last try failed
+    const push = pushRegistrar(() => registerPush(client), setPush)
+    const onStatus = (c: boolean) => {
+      setConnected(c)
+      push.onConnected(c)
+    }
+    const stream = new EventStream({ transport, onStatus, onResync: () => setResyncs((n) => n + 1) })
     stream.start()
     setState({ status: 'ready', pairing: s.pairing, client, stream })
-    void registerPush(client).then(setPush)
+    push.start()
   }, [])
 
   useEffect(() => {

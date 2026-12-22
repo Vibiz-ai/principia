@@ -2,7 +2,7 @@
 # (packages/web/dist, RELAY_WEB_DIR), so a browser with no Tailscale reaches principiad through the E2E tunnel.
 # Build context: the repository root (the relay needs @principia/protocol; the web client needs @principia/link).
 #   gcloud builds submit --config packages/relay/deploy/cloudbuild.yaml --ignore-file packages/relay/deploy/.gcloudignore .
-# No secrets in the image: DATABASE_URL (and EXPO_ACCESS_TOKEN, CRON_SECRET when used) come from Secret Manager at run time.
+# No secrets in the image: DATABASE_URL, APNS_KEY_P8 (and CRON_SECRET when used) come from Secret Manager at run time.
 FROM node:22-slim AS build
 WORKDIR /src
 RUN corepack enable

@@ -27,6 +27,7 @@ const fakeBwrap = (_cfg: unknown, wt: string, env: Record<string, string>): Sand
 
 async function server(relay: MemoryRelay, name: string): Promise<Harness> {
   const pushes: string[] = []
+  const sendAnswer = { value: { status: 200, body: '{"ok":true,"sent":true}' } }
   const h = await harness({
     config: { serverName: name, relayUrl: `https://relay.test/${name}` },
     people: wirePeople({
@@ -36,11 +37,16 @@ async function server(relay: MemoryRelay, name: string): Promise<Harness> {
       planSandbox: fakeBwrap,
       relayFetch: async (url, init) => {
         pushes.push(`${init.method} ${new URL(url).pathname}`)
-        return { ok: true, status: 200, text: async () => (url.endsWith('/send') ? '{"ok":true,"sent":true}' : '{"ok":true}') }
+        if (url.endsWith('/send')) {
+          const a = sendAnswer.value
+          return { ok: a.status === 200, status: a.status, text: async () => a.body }
+        }
+        return { ok: true, status: 200, text: async () => '{"ok":true}' }
       },
     }),
   })
   ;(h as any).pushes = pushes
+  ;(h as any).sendAnswer = sendAnswer
   hs.push(h)
   return h
 }
@@ -125,10 +131,43 @@ describe('People wired into principiad', () => {
     const bob = await server(relay, 'bob')
     const { pairPhone } = await import('./helpers.ts')
     const phone = await pairPhone(bob)
-    await bob.ok('push.register', { provider: 'expo', token: 'ExponentPushToken[abc]' }, { caller: { kind: 'owner', deviceId: phone.deviceId } })
+    await bob.ok('push.register', { provider: 'apns', token: 'ab'.repeat(32) }, { caller: { kind: 'owner', deviceId: phone.deviceId } })
     expect(bob.srv.services.devices.get(phone.deviceId).pushRegistered).toBe(true)
     bob.srv.services.inbox.create({ kind: 'failed', title: 'secret title', body: 'secret body' })
     await flush()
     expect((bob as any).pushes).toEqual(['POST /v1/push/register', 'POST /v1/push/send'])
+  })
+
+  it('a token the relay dropped (Apple said unregistered, or no token at the relay) stops further pushes until it registers again', async () => {
+    const relay = new MemoryRelay()
+    const bob = await server(relay, 'bob')
+    const { pairPhone } = await import('./helpers.ts')
+    const phone = await pairPhone(bob)
+    const owner = { caller: { kind: 'owner', deviceId: phone.deviceId } } as const
+    const registered = () => bob.srv.services.devices.get(phone.deviceId).pushRegistered
+    const answer = (bob as any).sendAnswer as { value: { status: number; body: string } }
+
+    await bob.ok('push.register', { provider: 'apns', token: 'ab'.repeat(32) }, owner)
+    answer.value = { status: 200, body: '{"ok":true,"sent":false,"reason":"unregistered"}' }
+    bob.srv.services.inbox.create({ kind: 'failed', title: 'one', body: 'x' })
+    await until(() => !registered())
+    expect(registered()).toBe(false)
+    bob.srv.services.inbox.create({ kind: 'failed', title: 'two', body: 'x' })
+    await flush()
+    expect((bob as any).pushes).toEqual(['POST /v1/push/register', 'POST /v1/push/send'])
+
+    await bob.ok('push.register', { provider: 'apns', token: 'cd'.repeat(32) }, owner)
+    answer.value = { status: 404, body: '{"ok":false,"error":{"code":"not_found","message":"no push token for this device"}}' }
+    bob.srv.services.inbox.create({ kind: 'failed', title: 'three', body: 'x' })
+    await until(() => !registered())
+    expect(registered()).toBe(false)
+
+    // a passing relay outage keeps the device registered
+    await bob.ok('push.register', { provider: 'apns', token: 'cd'.repeat(32) }, owner)
+    answer.value = { status: 503, body: '' }
+    bob.srv.services.inbox.create({ kind: 'failed', title: 'four', body: 'x' })
+    await flush()
+    await flush()
+    expect(registered()).toBe(true)
   })
 })
