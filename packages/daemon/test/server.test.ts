@@ -132,7 +132,7 @@ describe('session daemon over its socket', () => {
 
     const small = await start({ ringCap: 1000 })
     const c = await connect(small.server)
-    await c.request('spawn', { procId: 'trim', file: '/bin/sh', args: ['-c', `head -c 5000 /dev/zero | tr '\\0' b; echo TAIL`], cwd: '/tmp', env: BASE_ENV })
+    await c.request('spawn', { procId: 'trim', file: '/bin/sh', args: ['-c', `head -c 5000 /dev/zero | tr '\\0' b; echo TAIL; sleep 0.3`], cwd: '/tmp', env: BASE_ENV })
     await until(async () => (await c.request('list', {})).procs[0]?.exited, 'trim output done')
     const kept = await collect(c, 'trim', 0)
     const [ti] = (await c.request('list', {})).procs
