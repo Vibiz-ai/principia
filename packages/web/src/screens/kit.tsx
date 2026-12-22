@@ -257,13 +257,14 @@ export const MoreIcon = (p: P) => (
 )
 export const ExitIcon = (p: P) => <Icon {...p}><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10" /></Icon>
 
-/** v1's arch mark. */
+/** Principia's temple mark: the same drawing as the app icon. */
 export function ArchMark({ size = 26 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" fill="none" strokeLinecap="round" aria-hidden="true" focusable="false">
-      <path d="M14 11h36" stroke="rgba(255,255,255,0.3)" strokeWidth={3} />
-      <path d="M12 52h40M17 52V32a15 15 0 0 1 30 0v20" stroke="rgba(255,255,255,0.92)" strokeWidth={3} />
-      <path d="M24 52V33a8 8 0 0 1 16 0v19" stroke="rgba(255,255,255,0.42)" strokeWidth={3} />
+    <svg width={size} height={size} viewBox="0 0 64 64" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M13 26L32 14l19 12z" stroke="rgba(255,255,255,0.92)" strokeWidth={3} />
+      <path d="M19 32v15M27.7 32v15M36.3 32v15M45 32v15" stroke="rgba(255,255,255,0.92)" strokeWidth={3} />
+      <path d="M18 50.5h28" stroke="rgba(255,255,255,0.4)" strokeWidth={2} />
+      <path d="M13 55h38" stroke="rgba(255,255,255,0.92)" strokeWidth={3} />
     </svg>
   )
 }

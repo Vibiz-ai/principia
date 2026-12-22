@@ -36,13 +36,14 @@ export const BookIcon = (p: P) => <Icon {...p}><Path d="M5 4h9a3 3 0 0 1 3 3v13H
 export const PinIcon = (p: P) => <Icon {...p}><Path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" /></Icon>
 export const XIcon = (p: P) => <Icon {...p}><Path d="M6 6l12 12M18 6L6 18" /></Icon>
 
-/** v1's arch mark. */
+/** Principia's temple mark: the same drawing as the app icon. */
 export function ArchMark({ size = 26 }: { size?: number }) {
   return (
-    <Svg width={size} height={size} viewBox="0 0 64 64" fill="none" strokeLinecap="round">
-      <Path d="M14 11h36" stroke="rgba(255,255,255,0.3)" strokeWidth={3} />
-      <Path d="M12 52h40M17 52V32a15 15 0 0 1 30 0v20" stroke="rgba(255,255,255,0.92)" strokeWidth={3} />
-      <Path d="M24 52V33a8 8 0 0 1 16 0v19" stroke="rgba(255,255,255,0.42)" strokeWidth={3} />
+    <Svg width={size} height={size} viewBox="0 0 64 64" fill="none" strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M13 26L32 14l19 12z" stroke="rgba(255,255,255,0.92)" strokeWidth={3} />
+      <Path d="M19 32v15M27.7 32v15M36.3 32v15M45 32v15" stroke="rgba(255,255,255,0.92)" strokeWidth={3} />
+      <Path d="M18 50.5h28" stroke="rgba(255,255,255,0.4)" strokeWidth={2} />
+      <Path d="M13 55h38" stroke="rgba(255,255,255,0.92)" strokeWidth={3} />
     </Svg>
   )
 }

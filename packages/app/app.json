@@ -21,7 +21,11 @@
         "CAMERA",
         "USE_BIOMETRIC",
         "USE_FINGERPRINT"
-      ]
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/icon.png",
+        "backgroundColor": "#16181A"
+      }
     },
     "plugins": [
       "expo-router",
@@ -71,6 +75,7 @@
     "experiments": {
       "typedRoutes": false
     },
-    "backgroundColor": "#0A0C0D"
+    "backgroundColor": "#0A0C0D",
+    "icon": "./assets/images/icon.png"
   }
 }
