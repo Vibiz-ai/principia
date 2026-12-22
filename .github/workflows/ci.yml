@@ -2,9 +2,12 @@ name: ci
 
 on:
   push:
-    branches: [v2]
+    branches: [main, v2]
   pull_request:
-    branches: [v2]
+    branches: [main, v2]
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -22,3 +25,12 @@ jobs:
       # the web client principiad serves (the end-to-end test checks it)
       - run: pnpm build
       - run: pnpm test
+
+  # the check main's branch rule requires: passes only when every job above passed
+  all-green:
+    name: all-green
+    if: always()
+    needs: [test]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.test.result }}" = success
