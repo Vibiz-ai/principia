@@ -120,7 +120,7 @@ describe('session daemon over its socket', () => {
   it('replays a big ring in chunks, and a trimmed ring from what it still keeps', async () => {
     const { server } = await start()
     const a = await connect(server)
-    await a.request('spawn', { procId: 'big', file: '/bin/sh', args: ['-c', `head -c ${P.ATTACH_CHUNK + 200_000} /dev/zero | tr '\\0' a; echo; echo END`], cwd: '/tmp', env: BASE_ENV })
+    await a.request('spawn', { procId: 'big', file: '/bin/sh', args: ['-c', `head -c ${P.ATTACH_CHUNK + 200_000} /dev/zero | tr '\\0' a; echo; echo END; sleep 0.3`], cwd: '/tmp', env: BASE_ENV })
     await until(async () => (await a.request('list', {})).procs[0]?.exited, 'big output done', 15_000)
     const b = await connect(server)
     const all = await collect(b, 'big')
