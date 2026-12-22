@@ -1,5 +1,0 @@
-github.com
-  ✓ Logged in to github.com account octocat (keyring)
-  - Active account: true
-  - Git operations protocol: https
-  - Token: gho_************************************

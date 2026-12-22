@@ -1,0 +1,33 @@
+# principiad as a systemd USER unit, next to the session daemon's (memory caps need `systemd-run --user`, so both run
+# under the user's manager; `loginctl enable-linger <user>` starts them at boot). `principia service install`
+# writes this same pair with the right paths; this file is the reference.
+#
+# Both units share the run dir %t/principia (= /run/user/<uid>/principia): principiad's socket principiad-v2.sock and
+# the daemon's daemon-v2.sock. Secrets and settings: ~/.config/principia/principiad.env (0600).
+#
+# The daemon is the template principia-daemon@.service (enabled per instance, e.g. principia-daemon@main). Its
+# instances say Before=principiad.service, so principiad starts after them and, at shutdown, stops before them: it
+# never sees the agents' shutdown exits as failures. (A template cannot be named in Wants=/After= here.)
+[Unit]
+Description=Principia server (principiad)
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=PRINCIPIA_RUN_DIR=%t/principia
+EnvironmentFile=-%h/.config/principia/principiad.env
+ExecStart=/usr/bin/env node /opt/principia/packages/server/src/main.ts
+RuntimeDirectory=principia
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+# agents live in the session daemon: restarting principiad never kills them
+KillMode=process
+Restart=always
+RestartSec=2
+# long-polls (permission hooks, agent.wait) are cut on stop; never wait systemd's default 90 s
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

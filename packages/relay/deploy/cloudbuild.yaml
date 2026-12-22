@@ -1,0 +1,12 @@
+# Cloud Build: build the relay image and push it to Artifact Registry (deploy is a separate `gcloud run deploy`).
+substitutions:
+  _REGION: europe-west8
+  _REPO: principia
+  _TAG: latest
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ['build', '-f', 'packages/relay/deploy/Dockerfile', '-t', '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/relay:${_TAG}', '.']
+images:
+  - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/relay:${_TAG}'
+options:
+  logging: CLOUD_LOGGING_ONLY

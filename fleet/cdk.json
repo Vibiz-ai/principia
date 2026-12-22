@@ -1,6 +1,0 @@
-{
-  "app": "npx tsx infra/app.ts",
-  "context": {
-    "@aws-cdk/aws-lambda:recognizeLayerVersion": true
-  }
-}

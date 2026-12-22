@@ -1,0 +1,33 @@
+{
+  "name": "@principia/relay",
+  "version": "2.0.0-dev",
+  "private": true,
+  "type": "module",
+  "description": "The Principia relay: phone<->server tunnel splicing, content-free push, peer mailboxes",
+  "exports": {
+    ".": "./src/index.ts",
+    "./crypto": "./src/crypto.ts"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "build": "pnpm --filter @principia/web build && node scripts/bundle-server.ts",
+    "bundle:function": "node scripts/bundle-function.ts",
+    "bundle:server": "node scripts/bundle-server.ts"
+  },
+  "dependencies": {
+    "@principia/protocol": "workspace:*",
+    "@hono/node-server": "^1.14.0",
+    "hono": "^4.7.0",
+    "pg": "^8.13.0",
+    "ws": "^8.18.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.0",
+    "@types/pg": "^8.11.0",
+    "@types/ws": "^8.5.0",
+    "esbuild": "^0.25.0"
+  }
+}

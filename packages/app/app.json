@@ -1,0 +1,81 @@
+{
+  "expo": {
+    "name": "Principia",
+    "slug": "principia",
+    "scheme": "principia",
+    "version": "2.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "primaryColor": "#EDF1F2",
+    "ios": {
+      "bundleIdentifier": "ai.vibiz.principia.v2dev",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Principia uses Face ID to confirm risky approvals.",
+        "NSCameraUsageDescription": "Principia uses the camera to scan the pairing code."
+      }
+    },
+    "android": {
+      "package": "ai.vibiz.principia.v2dev",
+      "permissions": [
+        "CAMERA",
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/icon.png",
+        "backgroundColor": "#16181A"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "Principia uses Face ID to confirm risky approvals."
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Principia uses Face ID to confirm risky approvals."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Principia uses the camera to scan the pairing code.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#0A0C0D"
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/Cinzel-Medium.ttf",
+            "./assets/fonts/Cinzel-SemiBold.ttf"
+          ]
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Principia uses your photos to set a chat picture.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    },
+    "backgroundColor": "#0A0C0D",
+    "icon": "./assets/images/icon.png"
+  }
+}

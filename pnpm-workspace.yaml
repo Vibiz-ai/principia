@@ -1,0 +1,8 @@
+packages:
+  - 'packages/*'
+onlyBuiltDependencies:
+  - node-pty
+  - esbuild
+  - electron
+patchedDependencies:
+  expo-modules-jsi@58.0.24: patches/expo-modules-jsi@58.0.24.patch
