@@ -32,7 +32,8 @@ import { Routines } from './routines.ts'
 import { Sessions } from './sessions/index.ts'
 import { type RuntimeExec, Runtimes, systemRuntimeExec } from './runtimes.ts'
 import { Stream } from './stream.ts'
-import { type LoginExec, Logins } from './logins.ts'
+import { GitHubRepos } from './github.ts'
+import { type LoginExec, Logins, systemLoginExec } from './logins.ts'
 import { Terminals } from './terminals.ts'
 import { RelayTunnel } from './tunnel.ts'
 import { type Clock, systemClock } from './util.ts'
@@ -115,6 +116,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   const runtimes = new Runtimes(core, queue, o.runtimeExec ?? systemRuntimeExec)
   const terminals = new Terminals(bus)
   const logins = new Logins(core, { claude: core.config.claudeBin, codex: core.config.codexBin, gh: core.config.ghBin, vibiz: core.config.vibizBin }, o.loginExec)
+  const github = new GitHubRepos(o.loginExec ?? systemLoginExec, core.config.ghBin, () => clock.now())
   const startedAt = clock.now()
   devices.identity()
 
@@ -136,6 +138,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     runtimes,
     terminals,
     logins,
+    github,
     importer: o.importer ?? null,
     people: null,
     startedAt,

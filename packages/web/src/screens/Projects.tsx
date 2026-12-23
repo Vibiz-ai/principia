@@ -2,6 +2,7 @@
 import { TERMINAL_AGENT_STATES, type Project } from '@principia/protocol'
 import { useMemo, useRef, useState } from 'react'
 import { useAction, useEvents, useQuery } from '../lib/hooks.tsx'
+import { offers, type Offer, repoName } from '../lib/newProject.ts'
 import { Avatar, Button, Empty, ErrorLine, Kicker, Title } from './kit.tsx'
 
 function LaunchForm({ project, onLaunched }: { project: Project; onLaunched: (agentId: string) => void }) {
@@ -52,39 +53,68 @@ function LaunchForm({ project, onLaunched }: { project: Project; onLaunched: (ag
 
 function AddProject({ onAdded }: { onAdded: () => void }) {
   const action = useAction()
-  const [name, setName] = useState('')
-  const [source, setSource] = useState('')
+  const repos = useQuery('github.repos', { limit: 100 })
+  const [text, setText] = useState('')
   const n = useRef(0)
   const intent = `project.add:${n.current}`
-  const add = async () => {
-    const s = source.trim()
-    if (!name.trim() || !s) return
-    const isPath = s.startsWith('/')
-    const r = await action.run(intent, 'project.add', { name: name.trim(), ...(isPath ? { path: s } : { repoUrl: s }) })
+  const list = offers(repos.data?.items ?? [], text)
+  const pick = async (o: Offer) => {
+    if (o.kind === 'repo' && o.repo.projectId) return onAdded()
+    const args =
+      o.kind === 'repo'
+        ? { name: repoName(o.repo.fullName), repoUrl: o.repo.url }
+        : o.kind === 'clone'
+          ? { name: o.name, repoUrl: o.url }
+          : o.kind === 'path'
+            ? { name: o.name, path: o.path }
+            : { name: o.name, empty: true }
+    const r = await action.run(intent, 'project.add', args)
     if (r) {
       n.current++
-      setName('')
-      setSource('')
+      setText('')
       onAdded()
     }
   }
+  const busy = action.busy(intent)
   return (
-    <form
-      className="card form"
-      onSubmit={(e) => {
-        e.preventDefault()
-        void add()
-      }}
-    >
-      <div className="form-row">
-        <input className="input" aria-label="Project name" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
-        <input className="input" aria-label="Git URL or server path" placeholder="Git URL or /path on the server" value={source} onChange={(e) => setSource(e.target.value)} />
-        <Button kind="primary" type="submit" disabled={!name.trim() || !source.trim() || action.busy(intent)}>
-          Add
-        </Button>
-      </div>
-      <ErrorLine text={action.error} onClose={action.clearError} />
-    </form>
+    <div className="card form">
+      <input
+        className="input"
+        aria-label="Search repos or name a project"
+        placeholder={repos.data?.loggedIn === false ? 'Name a new project, owner/repo, or /path on the server' : 'Search your repos, or name a new project'}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        autoFocus
+      />
+      {repos.data?.loggedIn === false ? <p className="small muted">Sign in to GitHub on the server (Connections → Logins) to pick from your repos.</p> : null}
+      {repos.loading && !repos.data ? <p className="small muted">Loading your repos…</p> : null}
+      <ul className="rows">
+        {list.map((o) => {
+          const k = o.kind === 'repo' ? o.repo.url : `${o.kind}:${o.kind === 'clone' ? o.url : o.kind === 'path' ? o.path : o.name}`
+          const title = o.kind === 'repo' ? o.repo.fullName : o.kind === 'clone' ? `Clone ${o.name}` : o.kind === 'path' ? `Use folder ${o.path}` : `Start “${o.name}” empty`
+          const sub =
+            o.kind === 'repo'
+              ? [o.repo.projectId ? 'Already a project' : null, o.repo.private ? 'private' : null, o.repo.description].filter(Boolean).join(' · ')
+              : o.kind === 'clone'
+                ? o.url
+                : o.kind === 'path'
+                  ? 'A folder already on the server'
+                  : 'A new folder on the server, no GitHub needed'
+          return (
+            <li key={k}>
+              <button type="button" className="row-main-btn row-link" disabled={busy} onClick={() => void pick(o)} aria-label={title}>
+                <span className="row-text">
+                  <span className="row-title">{title}</span>
+                  {sub ? <span className="row-sub clip">{sub}</span> : null}
+                </span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      {busy ? <p className="small muted">Adding…</p> : null}
+      <ErrorLine text={action.error ?? repos.error} onClose={action.clearError} />
+    </div>
   )
 }
 

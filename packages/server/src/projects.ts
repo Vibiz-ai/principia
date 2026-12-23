@@ -42,7 +42,7 @@ export class Projects {
     }
   }
 
-  async add(a: { name: string; repoUrl?: string | undefined; path?: string | undefined; defaultBranch?: string | undefined }): Promise<Project> {
+  async add(a: { name: string; repoUrl?: string | undefined; path?: string | undefined; empty?: boolean | undefined; defaultBranch?: string | undefined }): Promise<Project> {
     const { db, clock, config } = this.core
     const slug = this.uniqueSlug(a.name)
     let repoPath: string
@@ -50,6 +50,15 @@ export class Projects {
       repoPath = resolve(a.path)
       if (!existsSync(repoPath) || !statSync(repoPath).isDirectory()) throw new PrincipiaError('invalid_args', `no folder at ${repoPath}`)
       if (db.get('SELECT 1 FROM projects WHERE repo_path = :p AND archived_at IS NULL', { p: repoPath })) throw new PrincipiaError('conflict', `a project already uses ${repoPath}`)
+    } else if (a.empty) {
+      // a new git repo with one commit, so worktrees (which branch from a commit) work from the start
+      repoPath = join(config.dataDir, 'projects', slug)
+      if (existsSync(repoPath)) throw new PrincipiaError('conflict', `${repoPath} already exists`)
+      await mkdir(repoPath, { recursive: true })
+      await git(['init', '-b', a.defaultBranch || 'main'], repoPath)
+      writeFileSync(join(repoPath, 'NOTES.md'), `# ${a.name}\n\nNotes for people and agents working on this project.\n`)
+      await git(['add', 'NOTES.md'], repoPath)
+      await git(['-c', 'user.name=Principia', '-c', 'user.email=principia@localhost', 'commit', '-m', 'Start project'], repoPath)
     } else {
       repoPath = join(config.dataDir, 'projects', slug)
       await mkdir(join(config.dataDir, 'projects'), { recursive: true })
