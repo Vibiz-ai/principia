@@ -29,6 +29,9 @@ import {
   Invite,
   Later,
   LibraryItem,
+  SessionDigest,
+  SessionHit,
+  SessionMessage,
   MissedPolicy,
   OverlapPolicy,
   PairingQr,
@@ -565,6 +568,78 @@ export const COMMANDS = [
     /** limit counts agents (each brings its report and links); before: the previous page's next */
     args: z.object({ projectId: ProjectId.optional(), limit: z.number().int().min(1).max(200).default(50), before: cursor.optional() }),
     result: page(LibraryItem),
+    scope: 'owner',
+    ...read,
+  }),
+
+  // ---- sessions: search past Claude Code / Codex sessions and continue one -------------------------------------
+  cmd({
+    name: 'session.search',
+    summary: "Search the Claude Code and Codex sessions on the server (and those other machines sent): every word must match; no query lists the latest",
+    args: z.object({
+      query: z.string().trim().max(500).default(''),
+      cli: AgentCli.optional(),
+      /** 'server', or a machine name from session.machines */
+      machine: z.string().min(1).max(200).optional(),
+      projectId: ProjectId.optional(),
+      limit: z.number().int().min(1).max(100).default(30),
+    }),
+    result: z.object({ items: z.array(SessionHit), /** the server is still reading session files: results may grow */ indexing: z.boolean() }),
+    scope: 'owner',
+    ...read,
+  }),
+  cmd({
+    name: 'session.get',
+    summary: "One session and its conversation (user and assistant text; tools left out), newest `limit` messages",
+    args: z.object({ key: z.string().min(1).max(500), limit: z.number().int().min(1).max(2000).default(400) }),
+    result: z.object({ session: SessionHit, messages: z.array(SessionMessage), /** older messages left out */ truncated: z.boolean() }),
+    scope: 'owner',
+    ...read,
+  }),
+  cmd({
+    name: 'session.continue',
+    summary:
+      'Continue a session as a Principia agent: a server session resumes exactly (claude --resume / codex resume); another machine\'s is handed to a new agent with its conversation as context',
+    args: z.object({
+      key: z.string().min(1).max(500),
+      prompt: z.string().trim().min(1).max(200_000),
+      /** where it runs; default: the session's own project (by cwd or repo). Required when none matches. */
+      projectId: ProjectId.optional(),
+      permissionMode: PermissionMode.optional(),
+    }),
+    result: Agent,
+    scope: 'owner',
+    approval: 'none',
+    mutates: true,
+    idempotent: false,
+  }),
+  cmd({
+    name: 'session.machines',
+    summary: 'The machines whose sessions this server knows: the server itself and each device that sent some, with counts',
+    args: empty,
+    result: z.object({ items: z.array(z.object({ machine: z.string(), sessions: z.number().int(), lastSyncAt: Timestamp.nullable() })) }),
+    scope: 'owner',
+    ...read,
+  }),
+  cmd({
+    name: 'session.import',
+    summary: "Send some of this machine's sessions to the server (text only) so they can be searched and continued from anywhere",
+    args: z.object({
+      /** shown as the session's machine, e.g. "Mac"; defaults to the calling device's name */
+      machine: z.string().trim().min(1).max(80).optional(),
+      items: z.array(SessionDigest).min(1).max(200),
+    }),
+    result: z.object({ imported: z.number().int() }),
+    scope: 'owner',
+    approval: 'none',
+    mutates: true,
+    idempotent: true,
+  }),
+  cmd({
+    name: 'session.import.state',
+    summary: "What the server already holds from a machine: sessionId -> updatedAt, so the sender sends only what changed",
+    args: z.object({ machine: z.string().trim().min(1).max(80).optional() }),
+    result: z.object({ machine: z.string(), items: z.record(z.string(), Timestamp) }),
     scope: 'owner',
     ...read,
   }),
