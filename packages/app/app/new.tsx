@@ -10,7 +10,7 @@ import { Button, ErrorLine, Kicker, s, Segments } from '../src/ui/kit.tsx'
 import { paired } from '../src/ui/Paired.tsx'
 import { colors, fonts } from '../src/ui/theme.ts'
 import { lastProject, rememberProject } from '../src/native/prefs.ts'
-import { repoSource } from '../src/lib/repoSource.ts'
+import { NewProject } from '../src/ui/NewProject.tsx'
 
 function NewAgent() {
   const { client } = useReady()
@@ -23,10 +23,7 @@ function NewAgent() {
   const [mode, setMode] = useState<PermissionMode>('auto')
   const [busy, setBusy] = useState(false)
   const [adding, setAdding] = useState(false)
-  const [repo, setRepo] = useState('')
   const [added, setAdded] = useState<Project[]>([])
-  const [addBusy, setAddBusy] = useState(false)
-  const [addError, setAddError] = useState<string | null>(null)
 
   // default to the project used last time
   useEffect(() => {
@@ -52,22 +49,10 @@ function NewAgent() {
     }
   }
 
-  const addProject = async () => {
-    const r = repoSource(repo)
-    if (!r) return
-    setAddBusy(true)
-    setAddError(null)
-    try {
-      const p = await client.cmd('project.add', { name: r.name, repoUrl: r.url })
-      setAdded((a) => [...a, p])
-      setProjectId(p.id)
-      setRepo('')
-      setAdding(false)
-    } catch (e) {
-      setAddError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setAddBusy(false)
-    }
+  const onAdded = (p: Project) => {
+    setAdded((a) => [...a, p])
+    setProjectId(p.id)
+    setAdding(false)
   }
 
   const loaded: Project[] = projects.data ?? []
@@ -123,24 +108,7 @@ function NewAgent() {
             <Text style={{ fontSize: 14, fontWeight: '500', color: colors.soft }}>{adding ? 'Close' : '+ New project'}</Text>
           </Pressable>
         </ScrollView>
-        {adding ? (
-          <View style={{ gap: 8, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.glassLine, backgroundColor: colors.glass }}>
-            <Text style={[s.muted, { fontSize: 13 }]}>A GitHub repo: the server clones it, then agents work in it.</Text>
-            <TextInput
-              value={repo}
-              onChangeText={setRepo}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="owner/repo or a GitHub link"
-              placeholderTextColor={colors.faint}
-              accessibilityLabel="GitHub repo"
-              onSubmitEditing={() => void addProject()}
-              style={{ height: 44, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: colors.bg, color: colors.ink, fontSize: 15 }}
-            />
-            <ErrorLine text={addError} />
-            <Button title={addBusy ? 'Cloning…' : 'Add project'} onPress={() => void addProject()} busy={addBusy} disabled={!repoSource(repo)} />
-          </View>
-        ) : null}
+        {adding ? <NewProject onAdded={onAdded} /> : null}
         <Kicker text="Where" />
         <Segments
           label="Where"

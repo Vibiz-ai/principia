@@ -29,15 +29,26 @@ describe('Projects', () => {
     expect(call.key).toMatch(/^web:/)
   })
 
-  it('adds a project from a git URL or a server path', async () => {
-    const m = mockClient({ 'project.list': () => ({ items: [] }), 'project.add': () => project })
+  it('adds a project by picking a repo, from a server path, or empty', async () => {
+    const repo = { fullName: 'octo/site', url: 'https://github.com/octo/site.git', description: 'The site', private: true, pushedAt: null, projectId: null }
+    const m = mockClient({ 'project.list': () => ({ items: [] }), 'project.add': () => project, 'github.repos': () => ({ loggedIn: true, items: [repo] }) })
     renderWith(m.client, <Projects go={() => {}} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Add' }))
-    fireEvent.change(screen.getByRole('textbox', { name: 'Project name' }), { target: { value: 'site' } })
-    fireEvent.change(screen.getByRole('textbox', { name: 'Git URL or server path' }), { target: { value: '/srv/site' } })
-    fireEvent.click(within(screen.getByRole('textbox', { name: 'Project name' }).closest('form')!).getByRole('button', { name: 'Add' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'octo/site' }))
     await waitFor(() => expect(m.callsOf('project.add')).toHaveLength(1))
-    expect(m.callsOf('project.add')[0]!.args).toEqual({ name: 'site', path: '/srv/site' })
+    expect(m.callsOf('project.add')[0]!.args).toEqual({ name: 'site', repoUrl: 'https://github.com/octo/site.git' })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add' }))
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Search repos or name a project' }), { target: { value: '/srv/site' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Use folder /srv/site' }))
+    await waitFor(() => expect(m.callsOf('project.add')).toHaveLength(2))
+    expect(m.callsOf('project.add')[1]!.args).toEqual({ name: 'site', path: '/srv/site' })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add' }))
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Search repos or name a project' }), { target: { value: 'Side idea' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start “Side idea” empty' }))
+    await waitFor(() => expect(m.callsOf('project.add')).toHaveLength(3))
+    expect(m.callsOf('project.add')[2]!.args).toEqual({ name: 'Side idea', empty: true })
   })
 })
 

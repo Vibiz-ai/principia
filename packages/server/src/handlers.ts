@@ -13,6 +13,7 @@ import type { Ctx, HandlerTable } from './dispatch.ts'
 import type { Inbox } from './inbox.ts'
 import type { Laters } from './laters.ts'
 import type { Library } from './library.ts'
+import type { GitHubRepos } from './github.ts'
 import type { Logins } from './logins.ts'
 import { type ImportMovePorts, type ImporterApi, PEOPLE_COMMANDS, type PeopleApi } from './plugins.ts'
 import type { Projects } from './projects.ts'
@@ -43,6 +44,7 @@ export interface Services {
   runtimes: Runtimes
   terminals: Terminals
   logins: Logins
+  github: GitHubRepos
   importer: ImporterApi | null
   people: PeopleApi | null
   startedAt: number
@@ -152,6 +154,9 @@ export function buildHandlers(s: Services): HandlerTable {
     },
     async 'account.list'() {
       return { items: await s.logins.list() }
+    },
+    async 'github.repos'(a) {
+      return s.github.list(a.query, a.limit, s.projects.list(false))
     },
     async 'account.login.start'(a) {
       return s.logins.start(a.tool)

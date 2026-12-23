@@ -9,6 +9,7 @@
 import { z } from 'zod'
 import {
   AccountInfo,
+  GitHubRepo,
   AccountTool,
   Agent,
   AgentCli,
@@ -136,15 +137,17 @@ export const COMMANDS = [
   cmd({ name: 'project.get', summary: 'Show one project', args: z.object({ projectId: ProjectId }), result: Project, scope: 'agent', ...read }),
   cmd({
     name: 'project.add',
-    summary: 'Add a project from a git URL (cloned on the server) or an existing path on the server',
+    summary: 'Add a project from a git URL (cloned on the server), an existing path on the server, or empty (a new git repo)',
     args: z
       .object({
         name: z.string().min(1).max(80),
         repoUrl: z.string().min(1).optional(),
         path: z.string().min(1).optional(),
+        /** a new empty git repo on the server, for work that has no GitHub repo yet */
+        empty: z.boolean().optional(),
         defaultBranch: z.string().min(1).optional(),
       })
-      .refine((a) => Boolean(a.repoUrl) !== Boolean(a.path), 'give exactly one of repoUrl or path'),
+      .refine((a) => [Boolean(a.repoUrl), Boolean(a.path), Boolean(a.empty)].filter(Boolean).length === 1, 'give exactly one of repoUrl, path or empty'),
     result: Project,
     scope: 'owner',
     approval: 'none',
@@ -650,6 +653,14 @@ export const COMMANDS = [
     summary: 'Which CLIs are logged in on the server (Claude Code, Codex, GitHub, vibiz)',
     args: empty,
     result: z.object({ items: z.array(AccountInfo) }),
+    scope: 'owner',
+    ...read,
+  }),
+  cmd({
+    name: 'github.repos',
+    summary: "The GitHub repos the server's GitHub login can see, most recently pushed first, to pick one as a project",
+    args: z.object({ query: z.string().trim().max(200).default(''), limit: z.number().int().min(1).max(100).default(30) }),
+    result: z.object({ loggedIn: z.boolean(), items: z.array(GitHubRepo) }),
     scope: 'owner',
     ...read,
   }),

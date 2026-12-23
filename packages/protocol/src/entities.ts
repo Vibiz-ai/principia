@@ -744,6 +744,20 @@ export const AccountInfo = z.object({
 })
 export type AccountInfo = z.infer<typeof AccountInfo>
 
+/** A GitHub repository the server's GitHub login can see (to add as a project without typing its URL). */
+export const GitHubRepo = z.object({
+  /** owner/name */
+  fullName: z.string(),
+  /** the https clone URL */
+  url: z.string(),
+  description: z.string().nullable(),
+  private: z.boolean(),
+  pushedAt: Timestamp.nullable(),
+  /** the project already made from it, if any */
+  projectId: z.string().nullable(),
+})
+export type GitHubRepo = z.infer<typeof GitHubRepo>
+
 /**
  * A login running on the server. The phone shows the link and the code the CLI printed; for a CLI that asks for a
  * code back (Claude), the phone sends it with account.login.input.

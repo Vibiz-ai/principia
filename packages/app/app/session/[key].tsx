@@ -5,10 +5,10 @@
  */
 import { PrincipiaError, TERMINAL_AGENT_STATES, type Project, type SessionMessage } from '@principia/protocol'
 import { router, useLocalSearchParams } from 'expo-router'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { repoSource } from '../../src/lib/repoSource.ts'
+import { NewProject } from '../../src/ui/NewProject.tsx'
 import { keyFromParam, machineLabel, metaLine, placeOf } from '../../src/lib/sessions.ts'
 import { useReady } from '../../src/state/session.tsx'
 import { useQuery } from '../../src/state/useQuery.ts'
@@ -41,10 +41,7 @@ function SessionScreen() {
   const [busy, setBusy] = useState(false)
   const [projectId, setProjectId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
-  const [repo, setRepo] = useState('')
   const [added, setAdded] = useState<Project[]>([])
-  const [addBusy, setAddBusy] = useState(false)
-  const [addError, setAddError] = useState<string | null>(null)
 
   const got = useQuery(async () => client.cmd('session.get', { key }), [], [key])
   const hit = got.data?.session ?? null
@@ -57,10 +54,8 @@ function SessionScreen() {
   // a live agent already carries this session: its chat is the way on. While it loads, assume it is live.
   const agentLive = !!agentId && (agent.data ? !TERMINAL_AGENT_STATES.includes(agent.data.state) : !agent.error)
 
-  // offer the session's own repo when adding a project
-  useEffect(() => {
-    if (adding && !repo && hit?.repo) setRepo(hit.repo)
-  }, [adding, repo, hit?.repo])
+  // start the repo search from the session's own repo, or its folder's name
+  const suggest = (hit?.repo ?? hit?.cwd ?? '').split('/').filter(Boolean).pop() ?? ''
 
   const openChat = () => {
     if (agentId) router.push(`/agent/${agentId}`)
@@ -89,22 +84,10 @@ function SessionScreen() {
     }
   }
 
-  const addProject = async () => {
-    const r = repoSource(repo)
-    if (!r) return
-    setAddBusy(true)
-    setAddError(null)
-    try {
-      const p = await client.cmd('project.add', { name: r.name, repoUrl: r.url })
-      setAdded((a) => [...a, p])
-      setProjectId(p.id)
-      setRepo('')
-      setAdding(false)
-    } catch (e) {
-      setAddError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setAddBusy(false)
-    }
+  const onAdded = (p: Project) => {
+    setAdded((a) => [...a, p])
+    setProjectId(p.id)
+    setAdding(false)
   }
 
   const loaded: Project[] = projects.data ?? []
@@ -176,24 +159,7 @@ function SessionScreen() {
                       <Text style={{ fontSize: 14, fontWeight: '500', color: colors.soft }}>{adding ? 'Close' : '+ New project'}</Text>
                     </Pressable>
                   </ScrollView>
-                  {adding ? (
-                    <View style={{ gap: 8, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.glassLine, backgroundColor: colors.glass }}>
-                      <Text style={[s.muted, { fontSize: 13 }]}>A GitHub repo: the server clones it, then the agent works in it.</Text>
-                      <TextInput
-                        value={repo}
-                        onChangeText={setRepo}
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        placeholder="owner/repo or a GitHub link"
-                        placeholderTextColor={colors.faint}
-                        accessibilityLabel="GitHub repo"
-                        onSubmitEditing={() => void addProject()}
-                        style={{ height: 44, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: colors.bg, color: colors.ink, fontSize: 15 }}
-                      />
-                      <ErrorLine text={addError} />
-                      <Button title={addBusy ? 'Cloning…' : 'Add project'} onPress={() => void addProject()} busy={addBusy} disabled={!repoSource(repo)} />
-                    </View>
-                  ) : null}
+                  {adding ? <NewProject onAdded={onAdded} initialText={suggest} /> : null}
                 </View>
               ) : null}
               <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, padding: 6, paddingLeft: 16, borderRadius: 26, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: 'rgba(29,34,37,0.92)' }}>
