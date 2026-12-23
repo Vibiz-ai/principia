@@ -60,6 +60,14 @@ export function isInjected(text: string): boolean {
   )
 }
 
+/** Context Principia v1 put before the person's prompt (<principia-passport ...>...</principia-passport>): dropped. */
+export function stripInjectedPrefix(text: string): string {
+  const t = text.trimStart()
+  if (!t.startsWith('<principia-passport')) return text
+  const end = t.indexOf('</principia-passport>')
+  return end < 0 ? '' : t.slice(end + '</principia-passport>'.length).trim()
+}
+
 function titleFrom(messages: SessionMessage[]): string {
   const first = messages.find((m) => m.role === 'user')?.text ?? messages[0]?.text ?? ''
   const one = first.replace(/\s+/g, ' ').trim()
@@ -123,7 +131,8 @@ export async function parseClaudeSession(path: string): Promise<ParsedSession | 
       updatedAt = at
     }
     const msg = o.message as { content?: unknown } | undefined
-    const text = textOfBlocks(msg?.content, ['text']).trim()
+    const raw = textOfBlocks(msg?.content, ['text']).trim()
+    const text = o.type === 'user' ? stripInjectedPrefix(raw) : raw
     if (!text || (o.type === 'user' && isInjected(text))) continue
     messages.push({ role: o.type, text: clip(text, MESSAGE_MAX_CHARS), at })
   }
@@ -151,7 +160,8 @@ export async function parseCodexSession(path: string): Promise<ParsedSession | n
       continue
     }
     if (o.type !== 'response_item' || p.type !== 'message' || (p.role !== 'user' && p.role !== 'assistant')) continue
-    const text = textOfBlocks(p.content, ['input_text', 'output_text', 'text']).trim()
+    const raw = textOfBlocks(p.content, ['input_text', 'output_text', 'text']).trim()
+    const text = p.role === 'user' ? stripInjectedPrefix(raw) : raw
     if (at) updatedAt = at
     if (!text || (p.role === 'user' && isInjected(text))) continue
     messages.push({ role: p.role, text: clip(text, MESSAGE_MAX_CHARS), at })
@@ -228,7 +238,7 @@ export function normalizeRepo(remote: string | null | undefined): string | null 
       return null
     }
   }
-  r = r.replace(/\.git$/, '').replace(/\/+$/, '').replace(/^\/+/, '')
+  r = r.replace(/\/+$/, '').replace(/\.git$/, '').replace(/^\/+/, '')
   return r.toLowerCase() || null
 }
 

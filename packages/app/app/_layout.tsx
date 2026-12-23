@@ -18,6 +18,8 @@ export default function RootLayout() {
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
           <Stack.Screen name="index" />
           <Stack.Screen name="library" />
+          <Stack.Screen name="sessions" />
+          <Stack.Screen name="session/[key]" />
           <Stack.Screen name="schedule" />
           <Stack.Screen name="projects" />
           <Stack.Screen name="connections" />

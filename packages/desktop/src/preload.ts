@@ -29,6 +29,31 @@ contextBridge.exposeInMainWorld('principiaDesktop', {
       return () => void ipcRenderer.removeListener('principia:local:changed', h)
     },
   },
+  /** the Mac's sessions sent to the VM (session-sync-host.ts): the page runs the VM calls, the app reads the files */
+  sessions: {
+    serve: (run: (name: string, args: unknown) => Promise<unknown>) => {
+      const h = (_e: unknown, req: { id: number; name: string; args: unknown }) => {
+        void Promise.resolve()
+          .then(() => run(String(req.name), req.args))
+          .then(
+            (result) => ipcRenderer.send('principia:sessions:result', { id: req.id, ok: true, result }),
+            (e: unknown) => ipcRenderer.send('principia:sessions:result', { id: req.id, ok: false, error: e instanceof Error ? e.message : String(e) }),
+          )
+      }
+      ipcRenderer.on('principia:sessions:call', h)
+      ipcRenderer.send('principia:sessions:ready', true)
+      return () => {
+        ipcRenderer.removeListener('principia:sessions:call', h)
+        ipcRenderer.send('principia:sessions:ready', false)
+      }
+    },
+    status: (): unknown => ipcRenderer.sendSync('principia:sessions:status'),
+    onStatus: (fn: (s: unknown) => void) => {
+      const h = (_e: unknown, st: unknown) => fn(st)
+      ipcRenderer.on('principia:sessions:changed', h)
+      return () => void ipcRenderer.removeListener('principia:sessions:changed', h)
+    },
+  },
 })
 
 window.addEventListener('DOMContentLoaded', () => {

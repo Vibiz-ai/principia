@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { LocalRunner } from './local-runner.ts'
 import type { LocalServerState } from './local-server.ts'
 import { serve } from './serve.ts'
+import { startSessionSync } from './session-sync-host.ts'
 import { SecureStore } from './store.ts'
 
 const RELAY_URL = process.env.PRINCIPIA_RELAY_URL ?? 'https://principia-relay-549042264640.europe-west8.run.app'
@@ -25,6 +26,7 @@ let win: BrowserWindow | null = null
 let quitting = false
 let store: SecureStore
 let local: LocalRunner
+let sessions: ReturnType<typeof startSessionSync> | null = null
 /** the port the loaded page's CSP allows for the local server (null: none) */
 let cspPort: number | null = null
 
@@ -35,6 +37,9 @@ const serverRoot = () => (app.isPackaged ? join(process.resourcesPath, 'server')
 interface Settings {
   localEnabled?: boolean
   localPort?: number
+  /** the Mac's sessions on the VM (session-sync.ts): the last sync and how many the VM holds */
+  sessionsSyncedAt?: string | null
+  sessionsOnServer?: number | null
 }
 const settingsFile = () => join(app.getPath('userData'), 'settings.json')
 function readSettings(): Settings {
@@ -82,6 +87,7 @@ function createWindow(): void {
       spellcheck: true,
     },
   })
+  sessions?.attach(win.webContents)
   win.once('ready-to-show', () => win?.show())
   // never an invisible app: show the window even if the page is slow or failed
   setTimeout(() => win?.show(), 4000)
@@ -189,6 +195,7 @@ app.on('will-quit', (e) => {
   if (stopped || !local) return
   e.preventDefault()
   stopped = true
+  sessions?.stop()
   const done = () => app.quit()
   void Promise.race([local.stop(), new Promise((r) => setTimeout(r, 8000))]).finally(done)
 })
@@ -222,6 +229,20 @@ void app.whenReady().then(async () => {
   protocol.handle('app', (req) => serve(webRoot(), req.url, RELAY_URL, cspPort))
   // only notifications and clipboard writes (Copy buttons); no camera, mic, location
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'notifications' || perm === 'clipboard-sanitized-write'))
+  // the Mac's Claude Code and Codex sessions, sent to the VM as text digests (session-sync.ts)
+  sessions = startSessionSync({
+    ipcMain,
+    origin: ORIGIN,
+    workerFile: join(__dirname, 'session-worker.cjs'),
+    memoFile: join(app.getPath('userData'), 'session-sync.json'),
+    home: app.getPath('home'),
+    env: process.env,
+    // "This Mac" agents' worktrees and files (their sessions are that server's, not the owner's)
+    exclude: [join(app.getPath('appData'), 'Principia 2')],
+    initial: { lastSyncAt: settings.sessionsSyncedAt ?? null, sessions: settings.sessionsOnServer ?? null },
+    saveStatus: (s) => writeSettings({ sessionsSyncedAt: s.lastSyncAt, sessionsOnServer: s.sessions }),
+    log: (m) => console.log(m),
+  })
   menu()
   createWindow()
   if (enabled) void local.enable()

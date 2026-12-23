@@ -7,18 +7,21 @@ import { useServers } from './lib/servers.tsx'
 import { AgentDetail } from './screens/AgentDetail.tsx'
 import { Chats } from './screens/Chats.tsx'
 import { Library } from './screens/Library.tsx'
+import { SessionDetail, Sessions } from './screens/Sessions.tsx'
+import { sessionKeyFromRoute } from './screens/sessions.ts'
 import { Connections } from './screens/Connections.tsx'
-import { ArchMark, BookIcon, Button, CalendarIcon, ErrorLine, ExitIcon, FolderIcon, HomeIcon, IconButton, LinkIcon, MenuIcon, Tile, colors } from './screens/kit.tsx'
+import { ArchMark, BookIcon, Button, CalendarIcon, ClockIcon, ErrorLine, ExitIcon, FolderIcon, HomeIcon, IconButton, LinkIcon, MenuIcon, Tile, colors } from './screens/kit.tsx'
 import { Projects } from './screens/Projects.tsx'
 import { Schedule } from './screens/Schedule.tsx'
 import { ServerSwitcher } from './screens/Servers.tsx'
 import { fromQr, loadServerInfo, saveServerInfo } from './screens/serverInfo.ts'
 
-type Place = 'chats' | 'library' | 'schedule' | 'projects' | 'connections'
+type Place = 'chats' | 'library' | 'sessions' | 'schedule' | 'projects' | 'connections'
 
 const PLACES: Array<{ id: Place; label: string; icon: ReactNode }> = [
   { id: 'chats', label: 'Chats', icon: <HomeIcon size={20} /> },
   { id: 'library', label: 'Library', icon: <BookIcon size={20} /> },
+  { id: 'sessions', label: 'Sessions', icon: <ClockIcon size={20} /> },
   { id: 'schedule', label: 'Schedule', icon: <CalendarIcon size={20} /> },
   { id: 'projects', label: 'Projects', icon: <FolderIcon size={20} /> },
   { id: 'connections', label: 'Connections', icon: <LinkIcon size={20} /> },
@@ -29,6 +32,8 @@ function placeOf(first: string | undefined): Place {
   switch (first) {
     case 'library':
       return 'library'
+    case 'sessions':
+      return 'sessions'
     case 'schedule':
     case 'routines':
       return 'schedule'
@@ -95,6 +100,7 @@ export function App({ onSignOut }: { onSignOut?: () => void }) {
   const [parts, go] = useRoute()
   const place = placeOf(parts[0])
   const agentId = parts[0] === 'agents' && parts[1] ? parts[1] : null
+  const sessionKey = parts[0] === 'sessions' ? sessionKeyFromRoute(parts[1]) : null
   const [drawer, setDrawer] = useState(false)
   const status = useQuery('status', {})
   useEvents((e) => {
@@ -127,6 +133,8 @@ export function App({ onSignOut }: { onSignOut?: () => void }) {
   let screen
   if (agentId) screen = <AgentDetail key={agentId} agentId={agentId} />
   else if (place === 'library') screen = <Library />
+  else if (sessionKey) screen = <SessionDetail key={sessionKey} sessionKey={sessionKey} go={go} />
+  else if (place === 'sessions') screen = <Sessions />
   else if (place === 'schedule') screen = <Schedule go={go} />
   else if (place === 'projects') screen = <Projects go={go} />
   else if (place === 'connections') screen = <Connections />

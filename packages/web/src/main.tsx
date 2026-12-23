@@ -7,6 +7,7 @@ import { clearToken, loadToken, saveToken } from './lib/pairing.ts'
 import { clearRelaySession, createGuestRelayClient, createRelayClient, createUnpairedRelayClient, detectHost, loadRelaySession, type AppHost, type RelaySession } from './lib/relay.ts'
 import type { GuestLink } from './lib/guest.ts'
 import { desktop, type DesktopBridge, type LocalServerState } from './lib/desktop.ts'
+import { MacSessionSync } from './lib/macSessions.tsx'
 import { chooseActive, LOCAL_NAME, loadActive, parseServerRoute, saveActive, serverEntries, ServersContext, type ServerId, type ServersApi } from './lib/servers.tsx'
 import { GuestView } from './screens/Guest.tsx'
 import { parseGuestLink } from './lib/guest.ts'
@@ -189,6 +190,7 @@ function DesktopRoot({ bridge }: { bridge: DesktopBridge }) {
     <ServersContext.Provider value={api}>
       {active === 'local' ? <LocalRoot key="local" bridge={bridge} state={local} /> : <RelayRoot key="vm" onPaired={setVmPaired} />}
       <BackgroundWatch bridge={bridge} server={active === 'local' ? 'vm' : 'local'} vmPaired={vmPaired} local={local} onNeeds={setOtherNeeds} />
+      <MacSessionSync vmPaired={vmPaired} />
     </ServersContext.Provider>
   )
 }

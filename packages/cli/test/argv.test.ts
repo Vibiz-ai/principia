@@ -20,7 +20,7 @@ describe('generated from the registry', () => {
       expect(m?.used).toBe(c.name.split('.').length)
       expect(commandHelp(c)).toContain(c.summary)
     }
-    expect(COMMANDS.length).toBe(78)
+    expect(COMMANDS.length).toBe(84)
   })
 
   it('no command field can shadow a global flag', () => {

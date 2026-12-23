@@ -11,7 +11,7 @@
  *  - messages: delivered into the terminal when the agent is idle, queued while it is busy.
  */
 import { randomUUID } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmSync, statSync, truncateSync, appendFileSync, writeFileSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmSync, statSync, truncateSync, appendFileSync, writeFileSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import {
   type Agent,
@@ -70,6 +70,12 @@ export interface LaunchSpec {
    * outside its sandbox.
    */
   sandboxSpawn?: (agentEnv: Record<string, string>) => { file: string; args: string[]; cwd: string; env: Record<string, string> }
+  /**
+   * continue an existing CLI session (session.continue): the agent takes its id and starts with `claude --resume` /
+   * `codex resume`, the prompt as its next message. transcript: the Claude Code session file, copied under the new
+   * cwd's folder when it is not there (Claude Code finds a session by its cwd).
+   */
+  resume?: { sessionId: string; transcript?: string | null } | undefined
 }
 
 export interface AgentDeps {
@@ -274,6 +280,7 @@ export class Agents {
   async launch(s: LaunchSpec): Promise<Agent> {
     const { db, clock, config } = this.core
     const project = this.d.projects.assertActive(s.projectId)
+    if (s.resume && s.sandboxed) throw new PrincipiaError('invalid_args', 'a sandboxed agent never resumes a session')
     if (this.d.queue.isPaused()) throw new PrincipiaError('paused', 'the run queue is paused; nothing new starts', { hint: 'queue.status shows why' })
     const used = this.d.diskUsedPct(config.dataDir)
     if (used >= config.diskMaxUsedPct) {
@@ -306,7 +313,7 @@ export class Agents {
     const now = iso(clock.now())
     const id = newId('agent', clock.now())
     const token = randomToken(32)
-    const sessionId = s.cli === 'claude' ? randomUUID() : null
+    const sessionId = s.resume?.sessionId ?? (s.cli === 'claude' ? randomUUID() : null)
     db.tx(() => {
       db.run(
         `INSERT INTO agents(id, project_id, worktree_id, parent_id, name, cli, model, permission_mode, state, session_id, cwd, origin, sandboxed,
@@ -356,7 +363,12 @@ export class Agents {
     this.core.bus.publish({ type: 'agent.created', agent: created })
     this.publishRun(id)
     try {
-      await this.spawn(id, token, { kind: 'new', prompt: s.prompt })
+      if (s.resume?.transcript && s.cli === 'claude') {
+        const t = placeTranscript(config.claudeProjectsDir, s.resume.transcript, cwd, s.resume.sessionId)
+        // the session's past turns are not read in again (nor priced again): only what this agent adds
+        db.run('UPDATE agents SET transcript_path = :path, transcript_offset = :size WHERE id = :id', { id, path: t.path, size: t.size })
+      }
+      await this.spawn(id, token, s.resume ? { kind: 'resume', note: s.prompt } : { kind: 'new', prompt: s.prompt })
     } catch (e) {
       const err = PrincipiaError.from(e)
       this.setState(id, 'failed', 'exit_error', `could not start: ${err.message}`)
@@ -1281,6 +1293,24 @@ export function pasteSafe(text: string): string {
 
 const CACHE_WRITE_FACTOR = 1.25
 const CACHE_READ_FACTOR = 0.1
+
+/** Claude Code's folder for a cwd under its projects dir: every character but letters and digits becomes '-' */
+export const claudeSlug = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, '-')
+
+/**
+ * Puts a Claude Code session file where `claude --resume` run in cwd looks for it (<projects>/<slug(cwd)>/<id>.jsonl),
+ * copying it there unless it is there already. Returns the file and its size now.
+ */
+function placeTranscript(projectsDir: string, from: string, cwd: string, sessionId: string): { path: string; size: number } {
+  const dir = join(projectsDir, claudeSlug(cwd))
+  const path = join(dir, `${sessionId}.jsonl`)
+  if (!existsSync(path)) {
+    if (!existsSync(from)) throw new PrincipiaError('not_found', 'the session file is gone')
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    copyFileSync(from, path)
+  }
+  return { path, size: statSync(path).size }
+}
 
 function defaultName(prompt: string): string {
   const words = prompt.replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ')

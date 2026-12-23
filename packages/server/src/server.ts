@@ -29,6 +29,7 @@ import { Projects } from './projects.ts'
 import { Queue } from './queue.ts'
 import { Redactor } from './redact.ts'
 import { Routines } from './routines.ts'
+import { Sessions } from './sessions/index.ts'
 import { type RuntimeExec, Runtimes, systemRuntimeExec } from './runtimes.ts'
 import { Stream } from './stream.ts'
 import { type LoginExec, Logins } from './logins.ts'
@@ -110,6 +111,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   const backups = new Backups(core, inbox)
   const laters = new Laters(core, { agents, inbox })
   const library = new Library(core)
+  const sessions = new Sessions(core, { agents, projects, devices })
   const runtimes = new Runtimes(core, queue, o.runtimeExec ?? systemRuntimeExec)
   const terminals = new Terminals(bus)
   const logins = new Logins(core, { claude: core.config.claudeBin, codex: core.config.codexBin, gh: core.config.ghBin, vibiz: core.config.vibizBin }, o.loginExec)
@@ -128,6 +130,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     routines,
     laters,
     library,
+    sessions,
     devices,
     backups,
     runtimes,
@@ -196,6 +199,8 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   if (o.daemon.connected()) await agents.reconcile().catch((e) => log.error('reconcile failed', { error: e }))
   // messages for later: the ones due while principiad was down go out once, now
   await laters.start().catch((e) => log.error('messages for later failed to start', { error: e }))
+  // session search: the server's own session files are read in the background (never awaited here)
+  sessions.start()
 
   let lastHourly = 0
   let ticking = false
@@ -320,6 +325,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
       logins.close()
       stream.close()
       laters.stop()
+      sessions.stop()
       agents.stop()
       // long-polls (permission hooks, agent.wait) hold requests up to 600 s: close() alone would wait for them
       const closed = Promise.all(servers.map((s) => new Promise<void>((res) => s.close(() => res()))))

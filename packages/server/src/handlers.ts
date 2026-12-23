@@ -18,6 +18,7 @@ import { type ImportMovePorts, type ImporterApi, PEOPLE_COMMANDS, type PeopleApi
 import type { Projects } from './projects.ts'
 import type { Queue } from './queue.ts'
 import type { Routines } from './routines.ts'
+import type { Sessions } from './sessions/index.ts'
 import type { Runtimes } from './runtimes.ts'
 import type { Terminals } from './terminals.ts'
 import { decodeCursor, encodeCursor, iso } from './util.ts'
@@ -36,6 +37,7 @@ export interface Services {
   routines: Routines
   laters: Laters
   library: Library
+  sessions: Sessions
   devices: Devices
   backups: Backups
   runtimes: Runtimes
@@ -183,6 +185,26 @@ export function buildHandlers(s: Services): HandlerTable {
     },
     async 'library.list'(a) {
       return s.library.list(a)
+    },
+
+    // ---- sessions
+    async 'session.search'(a) {
+      return s.sessions.search(a)
+    },
+    async 'session.get'(a) {
+      return s.sessions.get(a.key, a.limit)
+    },
+    async 'session.continue'(a, ctx) {
+      return s.sessions.continue(a, ctx.caller)
+    },
+    async 'session.machines'() {
+      return s.sessions.machines()
+    },
+    async 'session.import'(a, ctx) {
+      return s.sessions.import(a, ctx.caller)
+    },
+    async 'session.import.state'(a, ctx) {
+      return s.sessions.importState(a, ctx.caller)
     },
     async 'agent.read'(a, ctx) {
       const r = s.agents.read(a.agentId, a.after, a.limit)

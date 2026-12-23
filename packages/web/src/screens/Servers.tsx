@@ -4,6 +4,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { useConnection } from '../lib/hooks.tsx'
+import { MacSessionsStatus } from '../lib/macSessions.tsx'
 import { useServers, type ServerEntry, type ServerId } from '../lib/servers.tsx'
 import { ArchMark, Button, ChevronIcon, ErrorLine, Kicker, Switch, Tile, colors } from './kit.tsx'
 
@@ -116,6 +117,7 @@ export function ServersSection() {
           </li>
         ))}
       </ul>
+      <MacSessionsStatus />
       {servers.setLocalEnabled ? (
         <div className="row local-toggle">
           <div className="row-text">

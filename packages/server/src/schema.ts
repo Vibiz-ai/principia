@@ -133,4 +133,37 @@ CREATE TABLE laters (
 CREATE INDEX laters_pending ON laters(at) WHERE status = 'pending';
 CREATE INDEX laters_agent ON laters(agent_id);
 `,
+  /* 7 */ `
+-- Sessions (session.search): Claude Code / Codex sessions on this server's disk (machine 'server') and the ones other
+-- machines send (session.import). key = "<machine>:<cli>:<sessionId>". body: user and assistant text, newest kept.
+-- (an explicit integer id: the FTS index points at it, and VACUUM may renumber an implicit rowid)
+CREATE TABLE sessions (
+  id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, machine TEXT NOT NULL, cli TEXT NOT NULL, session_id TEXT NOT NULL,
+  path TEXT, mtime_ms REAL, size INTEGER, title TEXT NOT NULL, cwd TEXT, repo TEXT, started_at TEXT, updated_at TEXT NOT NULL,
+  turns INTEGER NOT NULL, last_user TEXT NOT NULL, body TEXT NOT NULL
+);
+CREATE INDEX sessions_updated ON sessions(updated_at);
+CREATE INDEX sessions_machine ON sessions(machine, updated_at);
+CREATE INDEX sessions_session ON sessions(session_id);
+CREATE VIRTUAL TABLE sessions_fts USING fts5(title, body, content='sessions', content_rowid='id', tokenize="unicode61 remove_diacritics 2");
+CREATE TRIGGER sessions_ai AFTER INSERT ON sessions BEGIN
+  INSERT INTO sessions_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
+END;
+CREATE TRIGGER sessions_ad AFTER DELETE ON sessions BEGIN
+  INSERT INTO sessions_fts(sessions_fts, rowid, title, body) VALUES ('delete', old.id, old.title, old.body);
+END;
+CREATE TRIGGER sessions_au AFTER UPDATE ON sessions BEGIN
+  INSERT INTO sessions_fts(sessions_fts, rowid, title, body) VALUES ('delete', old.id, old.title, old.body);
+  INSERT INTO sessions_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
+END;
+-- every session file the indexer read, with what it was then: an unchanged file is not read again, and a file with no
+-- conversation (key NULL) or whose session another file holds is not read every pass
+CREATE TABLE session_files (path TEXT PRIMARY KEY, mtime_ms REAL NOT NULL, size INTEGER NOT NULL, key TEXT);
+-- an imported session's messages (a server session's are read from its file), replaced on each import
+CREATE TABLE session_messages (key TEXT NOT NULL, seq INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, at TEXT, PRIMARY KEY (key, seq));
+-- when each machine last sent sessions
+CREATE TABLE session_machines (machine TEXT PRIMARY KEY, last_sync_at TEXT NOT NULL);
+-- a session's agent (agentId): the agent whose CLI session it is
+CREATE INDEX agents_session ON agents(session_id) WHERE session_id IS NOT NULL;
+`,
 ]

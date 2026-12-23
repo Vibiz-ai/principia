@@ -11,6 +11,8 @@ const pkgs = join(root, '..')
 const common = { bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'], logLevel: 'warning' }
 await build({ ...common, entryPoints: [join(root, 'src/main.ts')], outfile: join(root, 'out/main.cjs') })
 await build({ ...common, entryPoints: [join(root, 'src/preload.ts')], outfile: join(root, 'out/preload.cjs') })
+// the session reader's worker thread (session-sync.ts), loaded with eval from inside app.asar
+await build({ ...common, entryPoints: [join(root, 'src/session-worker.ts')], outfile: join(root, 'out/session-worker.cjs') })
 
 // ---- the local server: three ESM bundles next to node-pty (native, kept outside the bundle) ----------------------
 const out = join(root, 'out-server')
@@ -49,4 +51,4 @@ cpSync(join(ptyDir, 'package.json'), join(ptyOut, 'package.json'))
 cpSync(join(ptyDir, 'lib'), join(ptyOut, 'lib'), { recursive: true, filter: (f) => !/\.(map|test\.js)$/.test(f) && !f.endsWith('.test.js') })
 const arch = `${process.platform}-${process.arch}`
 cpSync(join(ptyDir, 'prebuilds', arch), join(ptyOut, 'prebuilds', arch), { recursive: true })
-console.log('desktop: out/main.cjs out/preload.cjs out-server/{bin/principiad.mjs,bin/daemon.mjs,bin/principia.mjs,modules/node-pty}')
+console.log('desktop: out/main.cjs out/preload.cjs out/session-worker.cjs out-server/{bin/principiad.mjs,bin/daemon.mjs,bin/principia.mjs,modules/node-pty}')

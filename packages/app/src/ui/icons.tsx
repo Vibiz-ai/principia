@@ -32,6 +32,7 @@ export const GearIcon = (p: P) => (
 export const ListIcon = (p: P) => <Icon {...p}><Path d="M4 6h16M4 12h16M4 18h10" /></Icon>
 export const KeyIcon = (p: P) => <Icon {...p}><Circle cx="8" cy="15" r="4" /><Path d="M11 12l9-9M17 6l3 3M15 8l2 2" /></Icon>
 export const ClockIcon = (p: P) => <Icon {...p}><Circle cx="12" cy="12" r="8" /><Path d="M12 8v4l3 2" /></Icon>
+export const HistoryIcon = (p: P) => <Icon {...p}><Path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9" /><Path d="M4.5 4.5V9H9" /><Path d="M12 8v4l3 2" /></Icon>
 export const BookIcon = (p: P) => <Icon {...p}><Path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" /><Path d="M5 17a3 3 0 0 1 3-3h9" /></Icon>
 export const PinIcon = (p: P) => <Icon {...p}><Path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" /></Icon>
 export const XIcon = (p: P) => <Icon {...p}><Path d="M6 6l12 12M18 6L6 18" /></Icon>
