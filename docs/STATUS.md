@@ -1,14 +1,14 @@
-# Principia v2: status (2026-12-19)
+# Principia v2: status (2026-12-23)
 
-What runs today, what is left, and what only the owner can do. Branch `v2` on Vibiz-ai/principia; `main` is still v1
-and is not touched until cutover.
+What runs today, what is left, and what only the owner can do. v2 was merged into `main` on 2026-12-22 (PR #206);
+`main` is v2 now. Setting up a new server: [SETUP.md](SETUP.md).
 
 ## Running now
 
 | Piece | Where | State |
 |---|---|---|
 | principiad + session daemon | GCP VM `principia` (vibiz-468100, europe-west8-b), systemd user units of `lautaro`, no public IP | live, real Claude agents |
-| Relay | Cloud Run `principia-relay` (europe-west8), image `relay:v4` | live; also serves the browser client at `/` |
+| Relay | Cloud Run `principia-relay` (europe-west8), image `relay:v7` | live; also serves the browser client at `/` |
 | Phone app | iPhone, bundle `ai.vibiz.principia.v2dev`, paired through the relay | installed (Release build) |
 | Mac app | `/Applications/Principia 2.app` (packages/desktop, Developer ID signed, not notarized) | installed; VM through the relay, or agents on this Mac |
 | Browser | the relay URL, paired once per browser | works; risky approvals still need the phone |
@@ -51,25 +51,22 @@ localStorage.
 
 ## Not done
 
-- **v1 routines**: trial running since 2026-12-19. On the VM: Weekly company review for Papeleoya, Llclatam and
-  Principia (Fridays 16:00 Rome). The owner switches them off in v1's own window (the installed v1 build has no
-  `principia` CLI, so `principia-import move` cannot disable them there); check hive.db read-only afterwards. The
-  other 19 ready routines, plus the 4 code reviews as one-agent reviews, move after the trial.
+- **v1 routines stay in v1** (the owner's call, 2026-12-22). The three trial copies on the VM are paused.
 - **Push to the phone needs an APNs key (owner only).** At developer.apple.com → Certificates, IDs & Profiles →
   Keys → **+**, name it, tick **Apple Push Notifications service (APNs)**, Continue → Register, then **Download** the
   `AuthKey_<KEYID>.p8` (Apple lets you download it once; keep it safe) and note the 10-character Key ID. Then, from the
   repo root: `packages/relay/deploy/set-apns.sh ~/Downloads/AuthKey_<KEYID>.p8 <KEYID>` (stores it in Secret Manager
   `principia-relay-apns-key`, lets the service account read it, sets `APNS_KEY_P8` + `APNS_KEY_ID` on
-  `principia-relay`). The relay also needs the image with the APNs sender (next tag `v5`, see Deploying). Until then
-  the relay logs `apns not configured` and sends nothing.
+  `principia-relay`). The relay image (v7) already has the APNs sender; until the key is set it logs
+  `apns not configured` and sends nothing.
 - Codex login on the VM (owner's call).
 - Mac app notarization (needed only to give the app to other Macs).
-- Cutover (`main` becomes v2, v1 retired): only on the owner's explicit go.
+- Phone app on TestFlight, so others install it from a link (needs an App Store Connect app record).
 
 ## Deploying
 
-- Server: export branch `v2` to the VM's `~/principia-v2`, `pnpm install && pnpm build`, then
+- Server: export `main` to the VM's `~/principia-v2`, `pnpm install && pnpm build`, then
   `systemctl --user restart principiad` as `lautaro`.
-- Relay: `packages/relay/README.md` (Cloud Build + `gcloud run deploy`, next tag `v5`).
+- Relay: `packages/relay/README.md` (Cloud Build + `gcloud run deploy`, next tag `v8`).
 - Mac app: `pnpm --filter @principia/desktop dist && node packages/desktop/scripts/install.mjs`.
 - Phone: `expo prebuild --clean`, `pod install`, `xcodebuild` Release, `devicectl device install app`.
