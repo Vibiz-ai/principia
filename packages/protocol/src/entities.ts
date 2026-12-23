@@ -242,6 +242,59 @@ export const TranscriptItem = z.object({
 export type TranscriptItem = z.infer<typeof TranscriptItem>
 
 // ---------------------------------------------------------------------------------------------------------------
+// Sessions: the Claude Code and Codex sessions on the server's disk, and the ones other machines send it
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * One CLI session, found by session.search. `key` names it everywhere: "<machine>:<cli>:<sessionId>".
+ *  machine    'server' for a session on this server's disk; else the name of the device that sent it (session.import),
+ *             e.g. the owner's Mac. Only a server session can be resumed exactly; another machine's is continued from
+ *             its text (session.continue hands it to a new agent).
+ *  repo       the git remote of its cwd, normalized ("github.com/owner/repo"), when known
+ *  projectId  the project it belongs to: by cwd (server) or by repo, when one matches
+ *  agentId    the Principia agent that ran it, when one did (open that agent instead of continuing)
+ *  snippet    for a query: the matching text with the hits in [[...]]; for no query: the last user message
+ */
+export const SessionHit = z.object({
+  key: z.string().min(1),
+  machine: z.string().min(1),
+  cli: AgentCli,
+  sessionId: z.string().min(1),
+  title: z.string(),
+  cwd: z.string().nullable(),
+  repo: z.string().nullable(),
+  projectId: ProjectId.nullable(),
+  agentId: AgentId.nullable(),
+  startedAt: Timestamp.nullable(),
+  updatedAt: Timestamp,
+  /** user + assistant text messages */
+  turns: z.number().int().min(0),
+  snippet: z.string(),
+  resumable: z.boolean(),
+})
+export type SessionHit = z.infer<typeof SessionHit>
+
+/** A session's conversation as clients show it: user and assistant text only (tools left out), oldest first. */
+export const SessionMessage = z.object({ role: z.enum(['user', 'assistant']), text: z.string(), at: Timestamp.nullable() })
+export type SessionMessage = z.infer<typeof SessionMessage>
+
+/** What another machine sends for one of its sessions (session.import): its metadata and text, no tool output. */
+export const SessionDigest = z.object({
+  cli: AgentCli,
+  sessionId: z.string().min(1).max(200),
+  title: z.string().max(500),
+  cwd: z.string().max(4096).nullable(),
+  repo: z.string().max(500).nullable(),
+  startedAt: Timestamp.nullable(),
+  updatedAt: Timestamp,
+  /** user and assistant text messages, oldest first; the sender keeps the total under SESSION_DIGEST_MAX_CHARS */
+  messages: z.array(SessionMessage).max(5000),
+})
+export type SessionDigest = z.infer<typeof SessionDigest>
+/** the most text one digest carries (the sender keeps the newest messages and drops the oldest past it) */
+export const SESSION_DIGEST_MAX_CHARS = 200_000
+
+// ---------------------------------------------------------------------------------------------------------------
 // Runs and routines
 // ---------------------------------------------------------------------------------------------------------------
 

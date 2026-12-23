@@ -99,6 +99,8 @@ export interface Action {
   run<N extends CommandName>(intent: string, name: N, args: ArgsIn<N>): Promise<CmdOutcome<N> | null>
   busy: (intent: string) => boolean
   error: string | null
+  /** the protocol error code of the last failure (conflict, invalid_args, …) */
+  errorCode: string | null
   clearError: () => void
 }
 
@@ -108,6 +110,7 @@ export function useAction(): Action {
   const [busySet, setBusySet] = useState<ReadonlySet<string>>(new Set())
   const inflight = useRef(new Set<string>())
   const [error, setError] = useState<string | null>(null)
+  const [errorCode, setErrorCode] = useState<string | null>(null)
 
   const setBusy = (intent: string, on: boolean) => {
     if (on) inflight.current.add(intent)
@@ -125,6 +128,7 @@ export function useAction(): Action {
       }
       setBusy(intent, true)
       setError(null)
+      setErrorCode(null)
       try {
         const r = await client.cmd(name, args, { idempotencyKey: key })
         keys.current.delete(intent)
@@ -133,6 +137,7 @@ export function useAction(): Action {
         const pe = PrincipiaError.from(e)
         if (!isRetryable(pe.code)) keys.current.delete(intent)
         setError(errorText(pe))
+        setErrorCode(pe.code)
         return null
       } finally {
         setBusy(intent, false)
@@ -140,7 +145,7 @@ export function useAction(): Action {
     },
     [client],
   )
-  return { run, busy: (i) => busySet.has(i), error, clearError: () => setError(null) }
+  return { run, busy: (i) => busySet.has(i), error, errorCode, clearError: () => (setError(null), setErrorCode(null)) }
 }
 
 /** Hash routes: #/inbox, #/agents, #/agents/<id>, #/projects, #/routines, #/people. */

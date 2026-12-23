@@ -91,6 +91,13 @@ export interface Config {
   approvalTtlS: number
   /** Claude Code's transcripts (<dir>/<project>/<session>.jsonl): the only files a hook's transcript_path may name */
   claudeProjectsDir: string
+  /** Codex's home (PRINCIPIA_CODEX_HOME, default ~/.codex): its sessions/ and archived_sessions/ are indexed for search */
+  codexHome: string
+  /**
+   * index this server's own Claude Code and Codex sessions for session.search (PRINCIPIA_INDEX_SESSIONS=0 turns it
+   * off; off under vitest unless a test turns it on: a test must not read the developer's own sessions)
+   */
+  indexSessions: boolean
   /**
    * Claude Code's own config file (~/.claude.json). principiad marks each project's repo as trusted there, so a new
    * worktree never stops at the folder-trust prompt. null: never written (tests).
@@ -148,6 +155,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     defaultDailyBudgetUsd: env.PRINCIPIA_DAILY_BUDGET_USD ? num(env.PRINCIPIA_DAILY_BUDGET_USD, 0) : null,
     approvalTtlS: num(env.PRINCIPIA_APPROVAL_TTL_S, 24 * 3600),
     claudeProjectsDir: join(env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects'),
+    codexHome: env.PRINCIPIA_CODEX_HOME ?? join(homedir(), '.codex'),
+    indexSessions: env.PRINCIPIA_INDEX_SESSIONS ? env.PRINCIPIA_INDEX_SESSIONS !== '0' : !process.env.VITEST,
     // under vitest it is never the real file: a test must not trust folders in the developer's own Claude config
     claudeJsonPath: env.PRINCIPIA_CLAUDE_JSON ?? (process.env.VITEST ? null : join(env.CLAUDE_CONFIG_DIR ?? homedir(), '.claude.json')),
     permissionMode: PermissionMode.safeParse(env.PRINCIPIA_PERMISSION_MODE).success ? (env.PRINCIPIA_PERMISSION_MODE as PermissionMode) : null,
