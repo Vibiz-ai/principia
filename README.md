@@ -4,7 +4,9 @@ A lean, server-first agent workspace. One Linux server runs real `claude` and `c
 crashes and reboots. You drive it from your phone, a web client or the `principia` CLI. You can work with
 coworkers' servers through signed, end-to-end encrypted messages. Routines run on cron in their own time zone.
 
-This branch (`v2`) is a rewrite. Principia v1 (the Electron app) lives on `main` and in this branch's history.
+**Get started: [docs/SETUP.md](docs/SETUP.md)** (a relay, a server with one install command, then pair an app).
+
+v2 is a rewrite; Principia v1 (the Electron app) lives in this repo's history (last release 0.4.13).
 
 - Spec and design: [docs/V2.md](docs/V2.md)
 - The contract every part codes against: [packages/protocol](packages/protocol)
