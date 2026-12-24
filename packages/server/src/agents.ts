@@ -112,6 +112,10 @@ interface ProcLog {
   markTimer: NodeJS.Timeout | null
 }
 
+/** what every Claude agent is told about how its owner reaches it */
+export const CHAT_NOTE =
+  'The owner talks to you through a chat on their phone, not this terminal: to ask them something, write the question (with the options, if any) in your reply and end your turn; their answer comes as the next message.'
+
 export class Agents {
   private readonly core: Core
   private readonly d: AgentDeps
@@ -404,7 +408,9 @@ export class Agents {
       const hook = { type: 'command', command: `${shellWord(this.core.config.hookBin)} hook ${name}`, ...(name === 'PermissionRequest' ? { timeout: PERMISSION_HOOK_WAIT_S + 30 } : {}) }
       hooks[name] = [{ ...(tool ? { matcher: '*' } : {}), hooks: [hook] }]
     }
-    return JSON.stringify({ hooks }, null, 2)
+    // Claude's multiple-choice question tool only draws in a terminal nobody watches: the agent would wait there
+    // until the stuck check ends it. Denied, the agent asks in its reply and ends its turn, and the owner answers in chat.
+    return JSON.stringify({ hooks, permissions: { deny: ['AskUserQuestion'] } }, null, 2)
   }
 
   /** the settings file (in the agent's own dir, 0600) */
@@ -469,7 +475,7 @@ export class Agents {
       '--settings',
       settingsPath,
       '--append-system-prompt',
-      `Project notes live in ${notes}: read them first, and add what the next agent should know.`,
+      `Project notes live in ${notes}: read them first, and add what the next agent should know. ${CHAT_NOTE}`,
       ...(model ? ['--model', model] : []),
       ...(permissionMode ? ['--permission-mode', permissionMode] : []),
     ]

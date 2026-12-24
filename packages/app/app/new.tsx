@@ -11,6 +11,7 @@ import { paired } from '../src/ui/Paired.tsx'
 import { colors, fonts } from '../src/ui/theme.ts'
 import { lastProject, rememberProject } from '../src/native/prefs.ts'
 import { NewProject } from '../src/ui/NewProject.tsx'
+import { projectNamedIn } from '../src/lib/newProject.ts'
 
 function NewAgent() {
   const { client } = useReady()
@@ -18,6 +19,8 @@ function NewAgent() {
   const projects = useQuery(async () => (await client.cmd('project.list', {})).items, ['project'])
   const [prompt, setPrompt] = useState('')
   const [projectId, setProjectId] = useState<string | null>(null)
+  // a project the owner tapped is never changed for them
+  const [picked, setPicked] = useState(false)
   const [where, setWhere] = useState<'new' | 'main'>('new')
   const [cli, setCli] = useState<AgentCli>('claude')
   const [mode, setMode] = useState<PermissionMode>('auto')
@@ -33,6 +36,13 @@ function NewAgent() {
       setProjectId(list.find((p) => p.id === id)?.id ?? list[0]!.id)
     })
   }, [projects.data, projectId])
+
+  // the task names a project ("…in principia"): start there instead of the last one used
+  useEffect(() => {
+    if (picked) return
+    const named = projectNamedIn(prompt, [...(projects.data ?? []), ...added])
+    if (named && named.id !== projectId) setProjectId(named.id)
+  }, [prompt, picked, projects.data, added, projectId])
 
   const start = async () => {
     if (!projectId || !prompt.trim()) return
@@ -52,11 +62,13 @@ function NewAgent() {
   const onAdded = (p: Project) => {
     setAdded((a) => [...a, p])
     setProjectId(p.id)
+    setPicked(true)
     setAdding(false)
   }
 
   const loaded: Project[] = projects.data ?? []
   const list: Project[] = [...loaded, ...added.filter((a) => !loaded.some((p) => p.id === a.id))]
+  const current = list.find((p) => p.id === projectId) ?? null
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.panel }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={{ alignItems: 'center', paddingTop: 8 }}>
@@ -92,7 +104,7 @@ function NewAgent() {
                 key={p.id}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: on }}
-                onPress={() => setProjectId(p.id)}
+                onPress={() => (setProjectId(p.id), setPicked(true))}
                 style={{ height: 40, paddingHorizontal: 16, borderRadius: 20, justifyContent: 'center', ...(on ? { backgroundColor: colors.ink } : { backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.glassLine }) }}
               >
                 <Text style={{ fontSize: 14, fontWeight: on ? '600' : '500', color: on ? colors.bg : colors.soft }}>{p.name}</Text>
@@ -149,7 +161,7 @@ function NewAgent() {
         ) : null}
       </ScrollView>
       <View style={{ paddingHorizontal: 18, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16), gap: 8 }}>
-        <Button title="Start agent" onPress={() => void start()} busy={busy} disabled={!prompt.trim() || !projectId} />
+        <Button title={current ? `Start in ${current.name}` : 'Start agent'} onPress={() => void start()} busy={busy} disabled={!prompt.trim() || !projectId} />
         <Text style={[s.muted, { textAlign: 'center', fontSize: 12 }]}>Runs on your server: your Mac can be off.</Text>
       </View>
     </KeyboardAvoidingView>
