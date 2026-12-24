@@ -26,3 +26,12 @@ export function offers(repos: GitHubRepo[], text: string, max = 8): Offer[] {
   if (t && !typed && t.length <= 80) out.push({ kind: 'empty', name: t })
   return out
 }
+
+/** The one project whose name (or repo name) the text mentions as a word; null when none or several. */
+export function projectNamedIn<P extends { id: string; name: string; repoUrl: string | null }>(text: string, projects: P[]): P | null {
+  const t = ` ${text.toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `
+  const names = (p: P) => [p.name, (p.repoUrl ?? '').split('/').pop()?.replace(/\.git$/, '') ?? ''].map((n) => n.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()).filter((n) => n.length >= 3)
+  const hits = projects.filter((p) => names(p).some((n) => t.includes(` ${n} `)))
+  const unique = [...new Map(hits.map((p) => [p.id, p])).values()]
+  return unique.length === 1 ? unique[0]! : null
+}

@@ -1,6 +1,6 @@
 import type { GitHubRepo } from '@principia/protocol'
 import { describe, expect, it } from 'vitest'
-import { offers, repoName } from '../src/lib/newProject.ts'
+import { offers, projectNamedIn, repoName } from '../src/lib/newProject.ts'
 
 const r = (fullName: string, description: string | null = null): GitHubRepo => ({ fullName, url: `https://github.com/${fullName}.git`, description, private: true, pushedAt: null, projectId: null })
 const repos = [r('Vibiz-ai/vibiz', 'thelastapi'), r('lausuarez02/papeleoya'), r('Vibiz-ai/principia')]
@@ -19,5 +19,23 @@ describe('new project offers', () => {
   })
   it('names a project after the repo part', () => {
     expect(repoName('Vibiz-ai/principia')).toBe('principia')
+  })
+})
+
+describe('projectNamedIn', () => {
+  const ps = [
+    { id: 'a', name: 'Papeleoya', repoUrl: 'https://github.com/lausuarez02/papeleoya.git' },
+    { id: 'b', name: 'Vibiz stack', repoUrl: 'https://github.com/Vibiz-ai/vibiz-stack.git' },
+    { id: 'c', name: 'Principia', repoUrl: null },
+  ]
+  it('finds the one project the task names, by name or repo', () => {
+    expect(projectNamedIn('Check the Vibiz stack repo for /live', ps)?.id).toBe('b')
+    expect(projectNamedIn('fix vibiz-stack feed', ps)?.id).toBe('b')
+    expect(projectNamedIn('in Principia, add a button', ps)?.id).toBe('c')
+  })
+  it('stays out when none or several are named, or only part of a word matches', () => {
+    expect(projectNamedIn('check the numbers', ps)).toBeNull()
+    expect(projectNamedIn('papeleoya and principia', ps)).toBeNull()
+    expect(projectNamedIn('principiaX', ps)).toBeNull()
   })
 })

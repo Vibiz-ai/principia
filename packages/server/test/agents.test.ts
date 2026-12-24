@@ -365,6 +365,15 @@ describe('worktrees for agents', () => {
     const { a } = await launch(h)
     expect(existsSync(join(h.dir, 'agents', a.id, 'settings.json'))).toBe(true)
   })
+
+  it('denies the terminal-only question tool and tells the agent to ask in chat', async () => {
+    const { readFileSync } = await import('node:fs')
+    h = await harness()
+    const { a } = await launch(h)
+    const settings = JSON.parse(readFileSync(join(h.dir, 'agents', a.id, 'settings.json'), 'utf8'))
+    expect(settings.permissions.deny).toContain('AskUserQuestion')
+    expect(h.daemon.last().args.join(' ')).toContain('write the question')
+  })
 })
 
 describe('claude trust and permission mode', () => {
