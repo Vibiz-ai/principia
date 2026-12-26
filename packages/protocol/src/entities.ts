@@ -100,8 +100,8 @@ export const AgentLimits = z.object({
   stuckAfterMin: z.number().int().min(1).max(24 * 60).default(20),
   /** daily spend ceiling in USD measured from hook/transcript usage; null = the server default */
   dailyBudgetUsd: z.number().min(0).nullable().default(null),
-  /** systemd-run --scope -p MemoryMax for this agent's process tree */
-  memoryMaxMb: z.number().int().min(256).max(65536).default(4096),
+  /** systemd-run --scope -p MemoryMax for this agent's process tree (12 GB: real repos' builds and tests need it) */
+  memoryMaxMb: z.number().int().min(256).max(65536).default(12288),
 })
 export type AgentLimits = z.infer<typeof AgentLimits>
 

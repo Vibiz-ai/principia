@@ -23,7 +23,7 @@ export const ids = {
   backup: newId('backup'),
 }
 
-export const limits = { wallTimeMin: 240, stuckAfterMin: 20, dailyBudgetUsd: null, memoryMaxMb: 4096 }
+export const limits = { wallTimeMin: 240, stuckAfterMin: 20, dailyBudgetUsd: null, memoryMaxMb: 12288 }
 
 export const project = {
   id: ids.project,
