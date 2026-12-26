@@ -166,4 +166,9 @@ CREATE TABLE session_machines (machine TEXT PRIMARY KEY, last_sync_at TEXT NOT N
 -- a session's agent (agentId): the agent whose CLI session it is
 CREATE INDEX agents_session ON agents(session_id) WHERE session_id IS NOT NULL;
 `,
+  // 8: the old 4 GB default memory cap killed agents building real repos: agents and routines on it get 12 GB
+  `
+UPDATE agents SET limits = json_set(limits, '$.memoryMaxMb', 12288) WHERE json_extract(limits, '$.memoryMaxMb') = 4096;
+UPDATE routines SET limits = json_set(limits, '$.memoryMaxMb', 12288) WHERE json_extract(limits, '$.memoryMaxMb') = 4096;
+`,
 ]
