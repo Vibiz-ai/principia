@@ -163,7 +163,7 @@ describe('markdown', () => {
     expect(parseMarkdown('a\n```sh\nls')).toEqual([{ t: 'p', children: [{ t: 'text', text: 'a' }] }, { t: 'code', lang: 'sh', text: 'ls' }])
   })
   it('stays fast on long text', () => {
-    const many = ['**a `b [c *d _e ~~f ', '[', '[\\', '`_', '`', '**a ', '__a ', '*', '_a', '![', '[a](https://b ', 'https://a.b!!!!'].map((x) => x.repeat(100_000 / x.length))
+    const many = ['**a `b [c *d _e ~~f ', '[', '[\\', '`_', '`', '**a ', '__a ', '*', '_a', '![', '[a](https://b ', '[a](http://', '[a](mailto:', 'https://a.b!!!!'].map((x) => x.repeat(100_000 / x.length))
     many.push(`# a${' '.repeat(100_000)}b`, `a|b\n-${' '.repeat(100_000)}x|-`, `https://a.b/${'!'.repeat(100_000)}x`, `**${'a** '.repeat(20_000)}`)
     for (const m of many) {
       const t = Date.now()

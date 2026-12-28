@@ -28,7 +28,9 @@ function headingText(s: string): string {
   return e < t.length && (e === 0 || /\s/.test(t[e - 1]!)) ? t.slice(0, e).trimEnd() : t
 }
 
-const LINK_TARGET = /\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/y
+const LINK_START = /^(https?:\/\/|mailto:)./
+/** longer than any address worth a link; keeps the look ahead for its end short */
+const HREF_MAX = 2_000
 const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+/y
 const PAIRS = [
   ['**', 'bold'],
@@ -105,10 +107,10 @@ export function parseInline(s: string, depth = 0): Inline[] {
     } else if (c === '[') {
       const end = next(']', i + 1, () => all(']'))
       if (end > i + 1 && end !== badBracket) {
-        LINK_TARGET.lastIndex = end + 1
-        const m = LINK_TARGET.exec(s)
-        if (m && !s.slice(i, end).includes('\n')) {
-          push(LINK_TARGET.lastIndex, { t: 'link', href: m[1]!, children: parseInline(s.slice(i + 1, end), depth + 1) })
+        const ahead = s[end + 1] === '(' ? s.slice(end + 2, end + 2 + HREF_MAX) : ''
+        const stop = ahead.search(/[\s)]/)
+        if (stop > 0 && ahead[stop] === ')' && LINK_START.test(ahead) && !s.slice(i, end).includes('\n')) {
+          push(end + 3 + stop, { t: 'link', href: ahead.slice(0, stop), children: parseInline(s.slice(i + 1, end), depth + 1) })
           continue
         }
         // every other [ before the same ] fails the same way
