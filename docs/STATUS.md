@@ -26,7 +26,7 @@ Connections → Logins.
 - **Voice**: the microphone in the message box records, the server writes it down in the language spoken (Spanish and
   English mixed is fine), and the text lands in the box to read before sending. Needs `PRINCIPIA_GOOGLE_API_KEY`
   (Gemini on Vertex) in `principiad.env`, else the server's vibiz login is used; `PRINCIPIA_VOICE_WORDS` adds names
-  to spell right (project and agent names are always given).
+  to spell right (project names are always given).
 - **Chat menu** (long-press, or the header): rename, picture (a routine's picture carries to its next runs),
   stop / resume.
 - **Pin** a chat (own section under "Needs you"); **Later**: send a message at a time (clock by Send);
