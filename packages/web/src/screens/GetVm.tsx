@@ -70,7 +70,7 @@ export function GetVm({ relayUrl }: { relayUrl: string }) {
           <a className="link" href="https://shell.cloud.google.com/?show=terminal" target="_blank" rel="noreferrer">
             Google Cloud Shell
           </a>
-          , paste it and press Enter. It takes about 8 minutes.
+          , paste it and press Enter. It takes about 5 minutes.
         </li>
         <li>It ends with a pairing link. Paste that link at the top of this page and press Pair.</li>
       </ol>

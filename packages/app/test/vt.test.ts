@@ -38,4 +38,25 @@ describe('terminal screen', () => {
     s.write('\x1b[1;2H\x1b[K')
     expect(s.lines()).toEqual(['a', 'ef'])
   })
+  it('keeps colors, bold and dim, and forgets them where text is erased or scrolled past', () => {
+    const plain = { color: null, bold: false, dim: false, inverse: false }
+    const s = new Screen({ cols: 20, rows: 2 })
+    s.write('a\x1b[1;38;2;215;119;87mbc\x1b[0md\x1b[38;5;196me\x1b[39;2mf\x1b[22;7m \x1b[m')
+    expect(s.styled(10)).toEqual([
+      [
+        { ...plain, text: 'a' },
+        { ...plain, color: '#d77757', bold: true, text: 'bc' },
+        { ...plain, text: 'd' },
+        { ...plain, color: '#ff0000', text: 'e' },
+        { ...plain, dim: true, text: 'f' },
+        { ...plain, inverse: true, text: ' ' },
+      ],
+    ])
+    s.write('\x1b[2Kx\r\n\x1b[31my\x1b[0m\r\nz')
+    expect(s.styled(10).map((l) => l.map((r) => [r.text, r.color]))).toEqual([[['      x', null]], [['y', '#e3868f']], [['z', null]]].map((l, i) => (i === 0 ? [[' '.repeat(7) + 'x', null]] : l)))
+    expect(s.styled(1).map((l) => l[0]!.text)).toEqual(['z'])
+    // a keyboard mode is not a color
+    s.write('\x1b[>4;2mw')
+    expect(s.styled(1)[0]).toEqual([{ ...plain, text: 'zw' }])
+  })
 })

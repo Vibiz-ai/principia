@@ -27,6 +27,10 @@ Connections → Logins.
   English mixed is fine), and the text lands in the box to read before sending. Needs `PRINCIPIA_GOOGLE_API_KEY`
   (a key limited to the Gemini API) in `principiad.env`, else the server's vibiz login is used; `PRINCIPIA_VOICE_WORDS` adds names
   to spell right (project names are always given).
+- **Pictures**: attach, paste or drop them in the message box; on the phone from the library, the camera or the
+  clipboard. They are kept on the VM for 90 days (`~/.principia/images`) and the agent opens the file.
+- **Terminal or chat**: a running chat opens in its terminal; Connections (Settings on the phone) can make it open as
+  chat, per device. The device in front sets the terminal's size.
 - **Chat menu** (long-press, or the header): rename, picture (a routine's picture carries to its next runs),
   stop / resume.
 - **Pin** a chat (own section under "Needs you"); **Later**: send a message at a time (clock by Send);

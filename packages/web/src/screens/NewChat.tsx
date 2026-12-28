@@ -4,6 +4,7 @@ import type { PermissionMode } from '@principia/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { useAction, useQuery } from '../lib/hooks.tsx'
 import { ErrorLine, IconButton, SendIcon } from './kit.tsx'
+import { AttachButton, imageHandlers, ImageTray, useImages } from './Images.tsx'
 import { MicButton, useVoice, VoiceBar } from './Voice.tsx'
 
 const KEY = 'principia.newChat'
@@ -59,11 +60,14 @@ export function NewChat({ go }: { go: (path: string) => void }) {
     if (voice.state === 'idle') box.current?.focus()
   }, [voice.state])
 
+  const [error, setError] = useState<string | null>(null)
+  const images = useImages(setError)
+  const ready = (!!text.trim() || images.drafts.length > 0) && !images.sending && !!project && !busy
   const launch = async () => {
-    if (!text.trim() || !project || busy) return
+    if (!ready || !project) return
     const r = await action.run(intent, 'agent.launch', {
       projectId: project.id,
-      prompt: text.trim(),
+      prompt: images.message(text),
       cli: choice.cli,
       ...(choice.model ? { model: choice.model } : {}),
       ...(permission && choice.cli === 'claude' ? { permissionMode: permission } : {}),
@@ -72,6 +76,7 @@ export function NewChat({ go }: { go: (path: string) => void }) {
     if (r && r.status === 'ok') {
       n.current++
       setText('')
+      images.clear()
       go(`agents/${r.result.id}`)
     }
   }
@@ -101,6 +106,7 @@ export function NewChat({ go }: { go: (path: string) => void }) {
       <p className="muted new-sub">{projects.data && !project ? <a href="#/projects">Add a project first</a> : <a href="#/projects">or add another project</a>}</p>
       <form
         className="composer composer-big"
+        {...imageHandlers(images)}
         onSubmit={(e) => {
           e.preventDefault()
           void launch()
@@ -110,6 +116,7 @@ export function NewChat({ go }: { go: (path: string) => void }) {
           <VoiceBar voice={voice} />
         ) : (
           <>
+            <ImageTray images={images} />
             <textarea
               ref={box}
               aria-label="Task"
@@ -134,8 +141,9 @@ export function NewChat({ go }: { go: (path: string) => void }) {
                 ))}
               </select>
             </span>
+            <AttachButton images={images} />
             <MicButton voice={voice} />
-            <IconButton label="Start" filled size={40} type="submit" disabled={!text.trim() || !project || busy}>
+            <IconButton label="Start" filled size={40} type="submit" disabled={!ready}>
               <SendIcon size={18} width={2.4} />
             </IconButton>
           </>
@@ -161,7 +169,7 @@ export function NewChat({ go }: { go: (path: string) => void }) {
           </label>
         ) : null}
       </div>
-      <ErrorLine text={action.error ?? projects.error} onClose={action.error ? action.clearError : undefined} />
+      <ErrorLine text={error ?? action.error ?? projects.error} onClose={error || action.error ? () => (setError(null), action.clearError()) : undefined} />
     </div>
   )
 }

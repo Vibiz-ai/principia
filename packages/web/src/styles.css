@@ -295,7 +295,7 @@ select.input { width: auto; padding-right: 32px; }
 .stop-square { width: 12px; height: 12px; border-radius: 2px; background: var(--bg); display: block; }
 .term-wrap { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 0; min-height: 0; }
 .term-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.terminal { flex: 1; min-height: 320px; background: var(--term); border: 1px solid var(--line); border-radius: 18px; padding: 8px; overflow: hidden; }
+.term-wrap > .terminal { flex: 1; min-height: 320px; background: var(--term); border: 1px solid var(--line); border-radius: 18px; padding: 8px; overflow: hidden; }
 
 /* ---- schedule ------------------------------------------------------------------------------------------------ */
 .days { display: flex; gap: 6px; margin-top: 14px; }
@@ -462,3 +462,17 @@ html.desktop button, html.desktop a, html.desktop input, html.desktop textarea {
 .get-vm { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
 .steps { margin: 4px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 16px; color: var(--soft); }
 .steps .code { margin: 8px 0 10px; font-size: 12px; word-break: break-all; }
+
+/* ---- pictures in messages, the terminal's notes ------------------------------------------------------------------ */
+.tray { flex: 1 0 100%; list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 2px 0 8px; }
+.tray li { position: relative; }
+.tray img { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line-2); }
+.tray-sending img { opacity: 0.4; }
+.tray button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid var(--line-2); background: #30373a; color: var(--ink); cursor: pointer; }
+.composer:has(.tray) { flex-wrap: wrap; }
+.sent-images { display: flex; flex-wrap: wrap; gap: 6px; }
+.sent-images:not(:last-child) { margin-bottom: 8px; }
+.sent-image { display: block; max-width: min(320px, 100%); max-height: 320px; border-radius: 12px; }
+.sent-image-wait { width: 160px; height: 110px; background: var(--glass-2); }
+.term-notes { flex: none; max-height: 45%; overflow-y: auto; }
+@media (min-width: 900px) { .main .term-wrap { padding-left: 20px; padding-right: 20px; } }

@@ -46,7 +46,7 @@ export function agent(over: Partial<Agent> = {}): Agent {
     stateReason: null,
     stateDetail: null,
     sessionId: null,
-    procId: null,
+    procId: 'proc_1',
     origin: { kind: 'owner', deviceId: null },
     sandboxed: false,
     limits,

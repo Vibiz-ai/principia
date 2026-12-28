@@ -6,6 +6,7 @@
  *
  * Adding a command is a minor protocol bump; renaming or removing one is a major one.
  */
+import { IMAGE_ID, IMAGE_MAX_PARTS, IMAGE_PART_CHARS } from './images.ts'
 import { z } from 'zod'
 import {
   AccountInfo,
@@ -146,6 +147,31 @@ export const COMMANDS = [
     }),
     /** null until every part arrived; '' when nothing was said */
     result: z.object({ text: z.string().nullable() }),
+    scope: 'owner',
+    ...read,
+  }),
+  cmd({
+    name: 'image.upload',
+    summary: 'Keep a picture for a message. Sent in parts; the last part answers with its path (see withImages)',
+    args: z.object({
+      /** one per picture; sending a part again (a retry) is safe */
+      uploadId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+      part: z.number().int().min(0).max(IMAGE_MAX_PARTS - 1),
+      parts: z.number().int().min(1).max(IMAGE_MAX_PARTS),
+      mime: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/gif']),
+      /** base64 of this slice of the file */
+      data: z.base64().min(1).max(IMAGE_PART_CHARS),
+    }),
+    /** null until every part arrived */
+    result: z.object({ path: z.string().nullable() }),
+    scope: 'owner',
+    ...read,
+  }),
+  cmd({
+    name: 'image.get',
+    summary: 'A picture sent in a message, in parts',
+    args: z.object({ id: z.string().regex(IMAGE_ID), part: z.number().int().min(0).default(0) }),
+    result: z.object({ mime: z.string(), part: z.number().int(), parts: z.number().int(), data: z.string() }),
     scope: 'owner',
     ...read,
   }),

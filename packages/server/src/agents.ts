@@ -34,6 +34,7 @@ import {
   TERMINAL_AGENT_STATES,
   type LiveMessage,
   type TranscriptItem,
+  splitImages,
 } from '@principia/protocol'
 import { type AccountProblem, DEFAULT_USAGE_RETRY_MS, detectAccountProblem, stripAnsi } from './account.ts'
 import type { Approvals } from './approvals.ts'
@@ -464,7 +465,7 @@ export class Agents {
   }
 
   /** Claude Code settings whose hooks report state: `principia hook` for every Claude Code hook */
-  private settingsJson(): string {
+  private settingsJson(allow: string[] = []): string {
     const hooks: Record<string, unknown[]> = {}
     for (const name of CLAUDE_HOOK_NAMES) {
       const tool = name === 'PreToolUse' || name === 'PostToolUse' || name === 'PermissionRequest'
@@ -474,13 +475,16 @@ export class Agents {
     }
     // Claude's multiple-choice question tool only draws in a terminal nobody watches: the agent would wait there
     // until the stuck check ends it. Denied, the agent asks in its reply and ends its turn, and the owner answers in chat.
-    return JSON.stringify({ hooks, permissions: { deny: ['AskUserQuestion'] } }, null, 2)
+    return JSON.stringify({ hooks, permissions: { deny: ['AskUserQuestion'], ...(allow.length ? { allow } : {}) } }, null, 2)
   }
 
   /** the settings file (in the agent's own dir, 0600) */
   private writeSettings(agentId: string): string {
     const path = join(this.agentDir(agentId), 'settings.json')
-    writeFileSync(path, this.settingsJson(), { mode: 0o600 })
+    // opening a picture from a message, or the notes every agent is told to read, never asks. Rules, not --add-dir:
+    // that one stops at a trust question
+    const notes = this.d.projects.get(String(this.row(agentId).project_id)).notesPath
+    writeFileSync(path, this.settingsJson([`Read(/${this.core.config.imagesDir}/**)`, `Read(/${notes})`]), { mode: 0o600 })
     return path
   }
 
@@ -1415,7 +1419,8 @@ function placeTranscript(projectsDir: string, from: string, cwd: string, session
 }
 
 function defaultName(prompt: string): string {
-  const words = prompt.replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ')
+  const { text, images } = splitImages(prompt)
+  const words = (text || (images.length ? 'A picture' : '')).replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ')
   return (words.length > 60 ? `${words.slice(0, 57)}...` : words) || 'agent'
 }
 

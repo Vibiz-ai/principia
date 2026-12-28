@@ -8,7 +8,7 @@ import { isIdleNotice, mergeLive, visibleLive } from '@principia/link/live'
 import { TERMINAL_AGENT_STATES, isRetryable, PrincipiaError, writerId, type Agent, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { newIdempotencyKey } from '../lib/client.ts'
-import { errorText, useAction, useClient, useEvents, useQuery, useWide } from '../lib/hooks.tsx'
+import { errorText, useAction, useClient, useEvents, useQuery, useWide, useConnection } from '../lib/hooks.tsx'
 import { ApprovalCard } from './Approval.tsx'
 import { fileToAvatar } from './avatar.ts'
 import {
@@ -30,6 +30,8 @@ import {
 } from './kit.tsx'
 import { laterLabel, quickPicks } from './later.ts'
 import { shortModel } from './ChatSidebar.tsx'
+import { useChatView, type ChatView } from '../lib/prefs.ts'
+import { AttachButton, imageHandlers, ImageTray, MessageBody, useImages } from './Images.tsx'
 import { Markdown } from './Markdown.tsx'
 import { pendingOutgoing, type Outgoing } from './outbox.ts'
 import { RepeatDialog } from './Repeat.tsx'
@@ -82,7 +84,9 @@ export function Thread({ items, live = [] }: { items: TranscriptItem[]; live?: L
       {blocks.map((b) =>
         b.kind === 'user' ? (
           <div key={b.key} className="bubble-row">
-            <div className="bubble">{b.text}</div>
+            <div className="bubble">
+              <MessageBody text={b.text} />
+            </div>
           </div>
         ) : b.kind === 'text' ? (
           <Markdown key={b.key} text={b.text} />
@@ -202,7 +206,9 @@ function LaterMenu({ disabled, busy, onPick }: { disabled: boolean; busy: boolea
 function LaterBubble({ l, busy, onCancel }: { l: Later; busy: boolean; onCancel: () => void }) {
   return (
     <div className="bubble-row outgoing">
-      <div className="bubble bubble-later">{l.text}</div>
+      <div className="bubble bubble-later">
+        <MessageBody text={l.text} />
+      </div>
       <span className="bubble-status">
         Later · {laterLabel(l.at)}
         {l.status === 'pending' ? (
@@ -226,7 +232,11 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const action = useAction()
   const [agent, setAgent] = useState<Agent | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [view, setView] = useState<'chat' | 'terminal'>('chat')
+  const [pref] = useChatView()
+  /** what the header button chose for this chat, over the setting */
+  const [picked, setView] = useState<ChatView | null>(null)
+  // an agent that is not running has no terminal to show
+  const view: ChatView = picked ?? (agent?.procId ? pref : 'chat')
   const [text, setText] = useState('')
   const [outbox, setOutbox] = useState<Outgoing[]>([])
   const keys = useRef(new Map<string, string>())
@@ -314,22 +324,26 @@ export function AgentDetail({ agentId }: { agentId: string }) {
       patch(localId, { status: 'failed', error: errorText(e) })
     }
   }
+  const images = useImages(setError)
+  const ready = (!!text.trim() || images.drafts.length > 0) && !images.sending
   const send = () => {
-    const body = text.trim()
-    if (!body) return
+    if (!ready) return
+    const body = images.message(text)
     const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     setOutbox((o) => [...o, { localId, text: body, at: Date.now(), status: 'sending' }])
     setText('')
+    images.clear()
     follow.current = true
     void deliver(localId, body)
   }
 
   const later = async (at: Date) => {
-    const body = text.trim()
-    if (!body) return
+    if (!ready) return
+    const body = images.message(text)
     const r = await action.run(`later:${agentId}:${at.getTime()}:${body.length}`, 'agent.later', { agentId, at: at.toISOString(), text: body })
     if (r && r.status === 'ok') {
       setText('')
+      images.clear()
       laters.reload()
     }
   }
@@ -373,6 +387,25 @@ export function AgentDetail({ agentId }: { agentId: string }) {
     if (r && r.status === 'ok') setWriter(r.result.writer)
   }
 
+  // the window in front drives the terminal: typing works at once and the text fits this window
+  const connected = useConnection() === 'open'
+  const showsTerminal = view === 'terminal' && !!agent?.procId
+  useEffect(() => {
+    if (!showsTerminal || !connected) return
+    const grab = () => {
+      const connId = client.stream.connId()
+      if (!connId || !document.hasFocus()) return
+      client.cmd('terminal.take', { agentId, connId }, { idempotencyKey: newIdempotencyKey() }).then(
+        (r) => r.status === 'ok' && setWriter(r.result.writer),
+        // Take over is still there
+        () => undefined,
+      )
+    }
+    grab()
+    globalThis.addEventListener('focus', grab)
+    return () => globalThis.removeEventListener('focus', grab)
+  }, [client, agentId, showsTerminal, connected])
+
   // close the menu on Escape or a click elsewhere
   useEffect(() => {
     if (!menu) return
@@ -394,6 +427,26 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const working = agent?.state === 'busy' || agent?.state === 'compacting'
   const asks = agent?.state === 'needs_input' && !isIdleNotice(agent.stateDetail)
   const asksInTerminal = asks && approvals.length === 0 && !!agent?.procId
+
+  const bubble = (o: Outgoing) => (
+    <div key={o.localId} className="bubble-row outgoing">
+      <div className={`bubble${o.status === 'failed' ? ' bubble-failed' : ''}${o.status === 'sending' ? ' bubble-sending' : ''}`}><MessageBody text={o.text} /></div>
+      {o.status === 'failed' ? (
+        <span className="bubble-status fail">
+          Not sent{o.error ? ` (${o.error.slice(0, 80)})` : ''} ·{' '}
+          <button type="button" className="link" onClick={() => void deliver(o.localId, o.text)}>
+            Retry
+          </button>{' '}
+          ·{' '}
+          <button type="button" className="link" onClick={() => setOutbox((l) => l.filter((x) => x.localId !== o.localId))}>
+            Remove
+          </button>
+        </span>
+      ) : (
+        <span className="bubble-status">{o.status === 'sending' ? 'Sending…' : o.status === 'queued' ? 'Queued · goes in when its turn ends' : 'Sent'}</span>
+      )}
+    </div>
+  )
 
   return (
     <div className="chat">
@@ -446,7 +499,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
             Resume
           </Button>
         ) : null}
-        <IconButton label={view === 'chat' ? 'Show terminal' : 'Show chat'} aria-pressed={view === 'terminal'} onClick={() => setView((v) => (v === 'chat' ? 'terminal' : 'chat'))}>
+        <IconButton label={view === 'chat' ? 'Show terminal' : 'Show chat'} aria-pressed={view === 'terminal'} onClick={() => setView(view === 'chat' ? 'terminal' : 'chat')}>
           {view === 'chat' ? <TerminalIcon size={18} /> : <ChatIcon size={18} />}
         </IconButton>
         {agent ? (
@@ -504,25 +557,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
         >
           <Thread items={items} live={live} />
           {agent && items.length === 0 && unsent.length === 0 ? <p className="empty">No messages yet.</p> : null}
-          {unsent.map((o) => (
-            <div key={o.localId} className="bubble-row outgoing">
-              <div className={`bubble${o.status === 'failed' ? ' bubble-failed' : ''}${o.status === 'sending' ? ' bubble-sending' : ''}`}>{o.text}</div>
-              {o.status === 'failed' ? (
-                <span className="bubble-status fail">
-                  Not sent{o.error ? ` (${o.error.slice(0, 80)})` : ''} ·{' '}
-                  <button type="button" className="link" onClick={() => void deliver(o.localId, o.text)}>
-                    Retry
-                  </button>{' '}
-                  ·{' '}
-                  <button type="button" className="link" onClick={() => setOutbox((l) => l.filter((x) => x.localId !== o.localId))}>
-                    Remove
-                  </button>
-                </span>
-              ) : (
-                <span className="bubble-status">{o.status === 'sending' ? 'Sending…' : o.status === 'queued' ? 'Queued · goes in when its turn ends' : 'Sent'}</span>
-              )}
-            </div>
-          ))}
+          {unsent.map(bubble)}
           {(laters.data?.items ?? []).map((l) => (
             <LaterBubble key={l.id} l={l} busy={action.busy(`later-cancel:${l.id}`)} onCancel={() => void cancelLater(l)} />
           ))}
@@ -560,8 +595,8 @@ export function AgentDetail({ agentId }: { agentId: string }) {
       ) : (
         <div className="term-wrap">
           <div className="term-bar">
-            <span className="muted small">{isWriter ? 'You are typing in this terminal' : writer ? 'Someone else is the writer; you are watching' : 'Watching'}</span>
-            {!isWriter ? (
+            <span className="muted small">{!agent?.procId ? 'Not running. A message starts it again.' : isWriter ? 'Click the terminal to type in it' : writer ? 'Open on another device; you are watching' : 'Watching'}</span>
+            {!isWriter && agent?.procId ? (
               <Button small onClick={() => void take()}>
                 Take over
               </Button>
@@ -570,10 +605,19 @@ export function AgentDetail({ agentId }: { agentId: string }) {
           <Suspense fallback={<p className="empty">Loading terminal…</p>}>
             <TerminalView agentId={agentId} isWriter={isWriter} />
           </Suspense>
+          {approvals.length || unsent.some((o) => o.status !== 'sent') ? (
+            <div className="term-notes">
+              {approvals.map((a) => (
+                <ApprovalCard key={a.id} approval={a} onDone={pending.reload} />
+              ))}
+              {unsent.filter((o) => o.status !== 'sent').map(bubble)}
+            </div>
+          ) : null}
         </div>
       )}
       <form
         className="composer"
+        {...imageHandlers(images)}
         onSubmit={(e) => {
           e.preventDefault()
           send()
@@ -581,6 +625,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
       >
         {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : (
         <>
+        <ImageTray images={images} />
         <textarea
           aria-label="Message"
           placeholder={ended ? 'Message (resumes it)' : working ? 'Message (sent when its turn ends)' : `Message ${agent?.name ?? ''}`}
@@ -597,10 +642,11 @@ export function AgentDetail({ agentId }: { agentId: string }) {
         <span className="composer-meta composer-info" aria-hidden="true">
           {agent ? `${agent.cli}${agent.model ? `/${shortModel(agent.model)}` : ''}${agent.permissionMode ? ` · ${agent.permissionMode}` : ''}` : ''}
         </span>
+        <AttachButton images={images} />
         <MicButton voice={voice} />
-        {text.trim() ? <LaterMenu disabled={!text.trim()} busy={false} onPick={(at) => void later(at)} /> : null}
-        {text.trim() || !working ? (
-          <IconButton label="Send" filled size={40} type="submit" disabled={!text.trim()}>
+        {text.trim() || images.drafts.length ? <LaterMenu disabled={!ready} busy={false} onPick={(at) => void later(at)} /> : null}
+        {text.trim() || images.drafts.length || !working ? (
+          <IconButton label="Send" filled size={40} type="submit" disabled={!ready}>
             <SendIcon size={18} width={2.4} />
           </IconButton>
         ) : (

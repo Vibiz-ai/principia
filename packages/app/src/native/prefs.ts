@@ -16,3 +16,21 @@ export async function rememberProject(id: string): Promise<void> {
     await SecureStore.setItemAsync(LAST_PROJECT, id)
   } catch {}
 }
+
+/** How a running chat opens: the agent's own terminal, or the messages. */
+export type ChatView = 'terminal' | 'chat'
+const CHAT_VIEW = 'principia.ui.chatView'
+
+export async function chatView(): Promise<ChatView> {
+  try {
+    return (await SecureStore.getItemAsync(CHAT_VIEW)) === 'chat' ? 'chat' : 'terminal'
+  } catch {
+    return 'terminal'
+  }
+}
+
+export async function rememberChatView(v: ChatView): Promise<void> {
+  try {
+    await SecureStore.setItemAsync(CHAT_VIEW, v)
+  } catch {}
+}

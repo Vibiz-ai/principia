@@ -7,6 +7,7 @@ import type { AccountInfo, AccountTool, Contact, Device, Invite, LoginSession, P
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { machineFacts, meters } from '@principia/link/machine'
 import { useAction, useConnection, useEvents, useQuery } from '../lib/hooks.tsx'
+import { useChatView } from '../lib/prefs.ts'
 import { useWhere } from '../lib/servers.tsx'
 import { Button, CopyButton, Empty, ErrorLine, Kicker, Tile, Title, ago, colors, relative } from './kit.tsx'
 import { QrCode } from './Qr.tsx'
@@ -556,6 +557,24 @@ function ThisServer({ info }: { info: ServerInfo }) {
   )
 }
 
+/** How a running chat opens on this device. */
+function ChatViewSection() {
+  const [view, setView] = useChatView()
+  return (
+    <section aria-labelledby="k-view">
+      <Kicker id="k-view" text="Chats open as" />
+      <div className="chips" role="radiogroup" aria-labelledby="k-view">
+        {(['terminal', 'chat'] as const).map((v) => (
+          <button key={v} type="button" role="radio" aria-checked={view === v} className={`chip${view === v ? ' chip-strong' : ''}`} onClick={() => setView(v)}>
+            {v === 'terminal' ? 'Terminal' : 'Chat'}
+          </button>
+        ))}
+      </div>
+      <p className="muted small">For this device. The button at the top of a chat switches just that one.</p>
+    </section>
+  )
+}
+
 export function Connections() {
   const where = useWhere()
   const [info, setInfo] = useState<ServerInfo>(() => loadServerInfo())
@@ -563,6 +582,7 @@ export function Connections() {
     <div className="page">
       <Title sub={`Logins, devices and coworkers: what ${where} is connected to, and where to add more.`}>Connections</Title>
       <ServersSection />
+      <ChatViewSection />
       <Machine />
       <Logins />
       <Devices info={info} onInfo={setInfo} />

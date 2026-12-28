@@ -241,6 +241,7 @@ export const ListIcon = (p: P) => <Icon {...p}><path d="M4 6h16M4 12h16M4 18h10"
 export const KeyIcon = (p: P) => <Icon {...p}><circle cx="8" cy="15" r="4" /><path d="M11 12l9-9M17 6l3 3M15 8l2 2" /></Icon>
 export const ClockIcon = (p: P) => <Icon {...p}><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></Icon>
 export const BookIcon = (p: P) => <Icon {...p}><path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" /><path d="M5 17a3 3 0 0 1 3-3h9" /></Icon>
+export const ImageIcon = (p: P) => <Icon {...p}><rect x="4" y="5" width="16" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="M5 18l5-5 3 3 3-3 4 4" /></Icon>
 export const PencilIcon = (p: P) => <Icon {...p}><path d="M12 5H5v14h14v-7M10 14l1-4 8-8 3 3-8 8z" /></Icon>
 export const MicIcon = (p: P) => <Icon {...p}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></Icon>
 export const CheckIcon = (p: P) => <Icon {...p}><path d="M5 12.5l4.5 4.5L19 7.5" /></Icon>

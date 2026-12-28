@@ -24,6 +24,7 @@ import type { Sessions } from './sessions/index.ts'
 import type { Runtimes } from './runtimes.ts'
 import type { Terminals } from './terminals.ts'
 import { decodeCursor, encodeCursor, iso } from './util.ts'
+import type { Images } from './images.ts'
 import type { Voice } from './voice.ts'
 import type { Worktrees } from './worktrees.ts'
 
@@ -48,6 +49,7 @@ export interface Services {
   logins: Logins
   github: GitHubRepos
   voice: Voice
+  images: Images
   importer: ImporterApi | null
   people: PeopleApi | null
   startedAt: number
@@ -93,6 +95,12 @@ export function buildHandlers(s: Services): HandlerTable {
 
     async 'server.machine'() {
       return machineInfo(core.config.dataDir)
+    },
+    async 'image.upload'(a, ctx) {
+      return { path: await s.images.part(ctx.caller.kind === 'owner' ? (ctx.caller.deviceId ?? 'server') : 'server', a) }
+    },
+    async 'image.get'(a) {
+      return s.images.get(a.id, a.part)
     },
     async 'voice.transcribe'(a, ctx) {
       const words = [...s.projects.list(false).map((p) => p.name), ...core.config.voiceWords]

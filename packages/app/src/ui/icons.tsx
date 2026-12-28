@@ -36,6 +36,7 @@ export const HistoryIcon = (p: P) => <Icon {...p}><Path d="M4.5 12a7.5 7.5 0 1 0
 export const BookIcon = (p: P) => <Icon {...p}><Path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" /><Path d="M5 17a3 3 0 0 1 3-3h9" /></Icon>
 export const PinIcon = (p: P) => <Icon {...p}><Path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" /></Icon>
 export const MicIcon = (p: P) => <Icon {...p}><Rect x="9" y="3" width="6" height="11" rx="3" /><Path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></Icon>
+export const ImageIcon = (p: P) => <Icon {...p}><Rect x="4" y="5" width="16" height="14" rx="2" /><Circle cx="9" cy="10" r="1.6" /><Path d="M5 18l5-5 3 3 3-3 4 4" /></Icon>
 export const CheckIcon = (p: P) => <Icon {...p}><Path d="M5 12.5l4.5 4.5L19 7.5" /></Icon>
 export const XIcon = (p: P) => <Icon {...p}><Path d="M6 6l12 12M18 6L6 18" /></Icon>
 

@@ -33,6 +33,7 @@ import { Sessions } from './sessions/index.ts'
 import { type RuntimeExec, Runtimes, systemRuntimeExec } from './runtimes.ts'
 import { Stream } from './stream.ts'
 import { GitHubRepos } from './github.ts'
+import { Images } from './images.ts'
 import { Voice, voiceEngines } from './voice.ts'
 import { type LoginExec, Logins, systemLoginExec } from './logins.ts'
 import { Terminals } from './terminals.ts'
@@ -144,6 +145,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     logins,
     github,
     voice,
+    images: new Images(core.config.imagesDir),
     importer: o.importer ?? null,
     people: null,
     startedAt,
