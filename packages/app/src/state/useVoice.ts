@@ -61,6 +61,13 @@ export function useVoice(onText: (text: string) => void): VoiceApi {
     }
     uri.current = null
   }
+  /** starting, stopping and canceling touch the same recorder: one after the other */
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const inTurn = <T,>(fn: () => Promise<T>): Promise<T> => {
+    const p = queue.current.then(fn, fn)
+    queue.current = p.catch(() => undefined)
+    return p
+  }
   const stop = useCallback(async () => {
     if (!recording.current) return
     recording.current = false
@@ -75,8 +82,7 @@ export function useVoice(onText: (text: string) => void): VoiceApi {
     setState('failed')
   }
 
-  const transcribe = async () => {
-    const mine = run.current
+  const transcribe = async (mine = run.current) => {
     setState('working')
     setError(null)
     try {
@@ -97,45 +103,59 @@ export function useVoice(onText: (text: string) => void): VoiceApi {
 
   const start = async () => {
     const mine = ++run.current
-    forget()
     setError(null)
     setSeconds(0)
     setLevel(0)
     peak.current = null
     setState('starting')
     try {
-      const perm = await requestRecordingPermissionsAsync()
-      if (!perm.granted) throw new Error('Principia may not use the microphone. Allow it in Settings → Principia.')
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true })
-      await recorder.prepareToRecordAsync()
-      if (mine !== run.current) return
-      recorder.record()
-      recording.current = true
-      setState('recording')
+      await inTurn(async () => {
+        if (mine !== run.current) return
+        forget()
+        const perm = await requestRecordingPermissionsAsync()
+        if (!perm.granted) throw new Error('Principia may not use the microphone. Allow it in Settings → Principia.')
+        try {
+          await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true })
+          await recorder.prepareToRecordAsync()
+          if (mine !== run.current) return
+          recorder.record()
+          recording.current = true
+          setState('recording')
+        } finally {
+          // canceled or failed on the way: hand the speaker back
+          if (!recording.current) await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined)
+        }
+      })
     } catch (e) {
       if (mine === run.current) fail(e)
     }
   }
   const finish = async () => {
     if (!recording.current) return
+    const mine = run.current
     setState('working')
     try {
-      await stop()
+      await inTurn(stop)
     } catch (e) {
-      return fail(e)
+      if (mine === run.current) fail(e)
+      return
     }
+    // discarded meanwhile: cancel() removes the file
+    if (mine !== run.current) return
     if (peak.current !== null && peak.current < VOICE_SILENCE_DB) {
       forget()
       return fail(new Error(VOICE_NOTHING_HEARD))
     }
-    await transcribe()
+    await transcribe(mine)
   }
   const cancel = async () => {
     run.current++
     setState('idle')
     setError(null)
-    await stop().catch(() => undefined)
-    forget()
+    await inTurn(async () => {
+      await stop().catch(() => undefined)
+      forget()
+    })
   }
 
   const finishRef = useRef(finish)

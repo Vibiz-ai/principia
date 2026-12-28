@@ -54,6 +54,33 @@ describe('a reply as it is written', () => {
     expect(seen.at(-1)).toBe('key: [redacted]!')
   })
 
+  it('stops at a lost piece, keeps no more than its limit, and ends with the turn', async () => {
+    const { h, a } = await launched()
+    const seen: LiveMessage[] = []
+    h.srv.services.agents.onLive((l) => seen.push(l))
+    await hook(h, a.id, display(1, 'tail without a start'))
+    expect(seen).toEqual([])
+    await hook(h, a.id, display(0, 'one ', false, { message_id: 'm9' }))
+    await hook(h, a.id, display(2, 'three', false, { message_id: 'm9' }))
+    expect(seen.at(-1)!.text).toBe('one ')
+    await hook(h, a.id, display(1, 'two ', false, { message_id: 'm9' }))
+    expect(seen.at(-1)!.text).toBe('one two three')
+    for (let i = 3; i < 9; i++) await hook(h, a.id, display(i, 'x'.repeat(20_000), false, { message_id: 'm9' }))
+    expect(seen.at(-1)!.text).toHaveLength(32_000)
+    expect(h.srv.services.agents.liveNow()).toHaveLength(1)
+    await hook(h, a.id, { hook_event_name: 'Stop' })
+    expect(h.srv.services.agents.liveNow()).toEqual([])
+  })
+
+  it('reads past a transcript line longer than one read', async () => {
+    const { h, a } = await launched()
+    const file = transcriptFile(h, a.id)
+    const line = (text: string, more = {}) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] }, ...more }) + '\n'
+    writeFileSync(file, line('before') + line('big one', { pad: 'p'.repeat(9 * 1024 * 1024) }) + line('after'))
+    await hook(h, a.id, { hook_event_name: 'UserPromptSubmit', prompt: 'go', transcript_path: file, session_id: a.sessionId })
+    await vi.waitFor(async () => expect((await h.ok('agent.read', { agentId: a.id })).items.map((i: any) => i.text)).toEqual(expect.arrayContaining(['before', 'big one', 'after'])), { timeout: 5000 })
+  })
+
   it('follows the transcript file between hooks', async () => {
     const { h, a } = await launched()
     const file = transcriptFile(h, a.id)

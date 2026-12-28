@@ -272,6 +272,7 @@ export function createTransportStream(transport: Transport, live: boolean): Stre
   let retry = 0
   let timer: ReturnType<typeof setTimeout> | null = null
   let pong: ReturnType<typeof setTimeout> | null = null
+  let pongBy = 0
 
   const alive = () => {
     if (pong) clearTimeout(pong)
@@ -373,8 +374,8 @@ export function createTransportStream(transport: Transport, live: boolean): Stre
    * A laptop or phone that slept can hold a socket that is gone without a close: the chat would just stop updating.
    * Ask for a pong; none in time means a new connection. While waiting to retry, retry now.
    */
-  function check() {
-    if (closed || !live || pong) return
+  function check(pongMs = 8_000) {
+    if (closed || !live) return
     if (state === 'closed' && timer) {
       clearTimeout(timer)
       timer = null
@@ -383,6 +384,10 @@ export function createTransportStream(transport: Transport, live: boolean): Stre
       return
     }
     if (state !== 'open') return
+    const by = Date.now() + pongMs
+    if (pong && pongBy <= by) return
+    alive()
+    pongBy = by
     send({ t: 'ping', id: Date.now() })
     pong = setTimeout(() => {
       pong = null
@@ -394,12 +399,14 @@ export function createTransportStream(transport: Transport, live: boolean): Stre
       transport.close()
       setState('closed')
       connect()
-    }, 5_000)
+    }, pongMs)
   }
-  const heartbeat = live ? setInterval(() => state === 'open' && check(), 20_000) : undefined
+  // patient: the answer may wait behind an upload
+  const heartbeat = live ? setInterval(() => state === 'open' && check(30_000), 20_000) : undefined
   const onVisible = () => globalThis.document?.visibilityState === 'visible' && check()
   globalThis.document?.addEventListener('visibilitychange', onVisible)
-  globalThis.window?.addEventListener?.('online', check)
+  const onOnline = () => check()
+  globalThis.window?.addEventListener?.('online', onOnline)
 
   connect()
 
@@ -449,7 +456,7 @@ export function createTransportStream(transport: Transport, live: boolean): Stre
       alive()
       clearInterval(heartbeat)
       globalThis.document?.removeEventListener('visibilitychange', onVisible)
-      globalThis.window?.removeEventListener?.('online', check)
+      globalThis.window?.removeEventListener?.('online', onOnline)
       const c = conn
       conn = null
       connId = null

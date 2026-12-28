@@ -82,9 +82,8 @@ export function useVoice(onText: (text: string) => void): VoiceApi {
     setState('failed')
   }
 
-  const transcribe = useCallback(async () => {
-    const mine = run.current
-    if (!saved.current) return
+  const transcribe = useCallback(async (mine = run.current) => {
+    if (!saved.current || mine !== run.current) return
     setState('working')
     setError(null)
     try {
@@ -125,10 +124,12 @@ export function useVoice(onText: (text: string) => void): VoiceApi {
         if (mine !== run.current) return
         if (peak.current !== null && peak.current < VOICE_SILENCE_DB) return fail(new Error(VOICE_NOTHING_HEARD))
         try {
-          saved.current = { base64: await toBase64(new Blob(chunks, { type: r.mimeType })), mime: voiceMime(r.mimeType) }
-          await transcribe()
+          const base64 = await toBase64(new Blob(chunks, { type: r.mimeType }))
+          if (mine !== run.current) return
+          saved.current = { base64, mime: voiceMime(r.mimeType) }
+          await transcribe(mine)
         } catch (e) {
-          fail(e)
+          if (mine === run.current) fail(e)
         }
       }
       rec.current = r

@@ -123,8 +123,8 @@ const read = { mutates: false, idempotent: true, approval: 'none' } as const
 export const WorktreeChoice = z.union([z.literal('new'), z.literal('main'), WorktreeId])
 
 /** base64 characters per part: a part must fit one relay frame (1 MiB) after two more base64 passes */
-export const VOICE_PART_CHARS = 480_000
-export const VOICE_MAX_PARTS = 24
+export const VOICE_PART_CHARS = 96_000
+export const VOICE_MAX_PARTS = 120
 
 export const COMMANDS = [
   // ---- status ------------------------------------------------------------------------------------------------

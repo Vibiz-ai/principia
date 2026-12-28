@@ -22,9 +22,11 @@ export interface EventStreamOptions {
   backoffMs?: (attempt: number) => number
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (t: unknown) => void
-  /** how often a quiet connection is checked, and how long the server has to answer */
+  /** how often a quiet connection is checked */
   heartbeatMs?: number
+  /** how long the server has to answer: after the app came back, and to a routine check (it may wait behind an upload) */
   pongMs?: number
+  heartbeatPongMs?: number
 }
 
 export class EventStream {
@@ -36,6 +38,7 @@ export class EventStream {
   private timer: unknown = null
   private heartbeat: ReturnType<typeof setInterval> | undefined
   private pong: ReturnType<typeof setTimeout> | null = null
+  private pongBy = 0
   /** last event seq seen; 0 before the first hello */
   lastSeq = 0
   /** this connection's id from the server's hello (for terminal.take); null while disconnected */
@@ -55,7 +58,7 @@ export class EventStream {
   start(): void {
     if (!this.stopped) return
     this.stopped = false
-    this.heartbeat = setInterval(() => this.connected && this.check(), this.o.heartbeatMs ?? 20_000)
+    this.heartbeat = setInterval(() => this.connected && this.check(this.o.heartbeatPongMs ?? 30_000), this.o.heartbeatMs ?? 20_000)
     this.open()
   }
 
@@ -64,8 +67,8 @@ export class EventStream {
    * would just stop updating. Call it when the app comes back; no answer in time means a new connection, and a wait
    * between retries is cut short.
    */
-  check(): void {
-    if (this.stopped || this.pong !== null) return
+  check(pongMs = this.o.pongMs ?? 8_000): void {
+    if (this.stopped) return
     if (!this.connected) {
       if (this.timer === null) return
       ;(this.o.clearTimer ?? clearTimeout)(this.timer as ReturnType<typeof setTimeout>)
@@ -74,6 +77,11 @@ export class EventStream {
       this.open()
       return
     }
+    const by = Date.now() + pongMs
+    if (this.pong !== null && this.pongBy <= by) return
+    // a routine check is waiting: the app coming back wants to know sooner
+    this.alive()
+    this.pongBy = by
     this.send({ t: 'ping', id: Date.now() })
     this.pong = setTimeout(() => {
       this.pong = null
@@ -84,7 +92,7 @@ export class EventStream {
       this.setConnected(false)
       this.o.transport.close()
       this.open()
-    }, this.o.pongMs ?? 5_000)
+    }, pongMs)
   }
 
   private alive(): void {

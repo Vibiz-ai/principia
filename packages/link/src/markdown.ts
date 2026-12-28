@@ -16,34 +16,124 @@ export type Block =
   | { t: 'hr' }
 
 const FENCE = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)/
-const HEADING = /^(#{1,6})\s+(.+?)\s*#*$/
+const HEADING = /^(#{1,6})\s+(\S.*)$/
 const ITEM = /^(\s*)([-*+•]|\d{1,4}[.)])\s+(.*)$/
-const HR = /^\s*([-*_])(\s*\1){2,}\s*$/
-const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
+const isRule = (line: string): boolean => /^(-{3,}|\*{3,}|_{3,})$/.test(line.replace(/\s/g, ''))
 
-const INLINE =
-  /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)|(https?:\/\/[^\s<>()[\]"'`]+)|\*\*(?=\S)([\s\S]*?\S)\*\*|(?<![\w_])__(?=\S)([\s\S]*?\S)__(?![\w_])|~~(?=\S)([\s\S]*?\S)~~|(?<![\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])|(?<![\w_])_(?=[^\s_])([^_\n]*?[^\s_])_(?![\w_])/g
+/** "Title ##" → "Title", but "C#" stays */
+function headingText(s: string): string {
+  const t = s.trimEnd()
+  let e = t.length
+  while (e > 0 && t[e - 1] === '#') e--
+  return e < t.length && (e === 0 || /\s/.test(t[e - 1]!)) ? t.slice(0, e).trimEnd() : t
+}
 
+const LINK_TARGET = /\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/y
+const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+/y
+const PAIRS = [
+  ['**', 'bold'],
+  ['__', 'bold'],
+  ['~~', 'strike'],
+  ['*', 'italic'],
+  ['_', 'italic'],
+] as const
+const space = (c: string | undefined): boolean => c === undefined || /\s/.test(c)
+const word = (c: string | undefined): boolean => c !== undefined && /\w/.test(c)
+
+/**
+ * One pass from left to right. Everything a marker looks ahead for is found once per text and only moves forward, so
+ * time grows with the length of the text whatever it holds (it is redrawn on every line an agent writes).
+ */
 export function parseInline(s: string, depth = 0): Inline[] {
   if (depth > 4) return [{ t: 'text', text: s }]
   const out: Inline[] = []
-  let at = 0
-  const text = (x: string) => x && out.push({ t: 'text', text: x })
-  for (const m of s.matchAll(INLINE)) {
-    text(s.slice(at, m.index))
-    at = m.index + m[0].length
-    const sub = (x: string) => parseInline(x, depth + 1)
-    if (m[2] !== undefined) out.push({ t: 'code', text: m[2] })
-    else if (m[3] !== undefined) out.push({ t: 'link', href: m[4]!, children: sub(m[3]) })
-    else if (m[5] !== undefined) {
-      const href = m[5].replace(/[.,;:!?*_]+$/, '')
-      out.push({ t: 'link', href, children: [{ t: 'text', text: href }] })
-      at = m.index + href.length
-    } else if (m[6] !== undefined || m[7] !== undefined) out.push({ t: 'bold', children: sub((m[6] ?? m[7])!) })
-    else if (m[8] !== undefined) out.push({ t: 'strike', children: sub(m[8]) })
-    else out.push({ t: 'italic', children: sub((m[9] ?? m[10])!) })
+  let from = 0
+  let i = 0
+  const push = (end: number, node: Inline) => {
+    if (i > from) out.push({ t: 'text', text: s.slice(from, i) })
+    out.push(node)
+    i = from = end
   }
-  text(s.slice(at))
+  const lists = new Map<string, { at: number[]; k: number }>()
+  /** the first position >= min in a list made once; min never goes down for one key */
+  const next = (key: string, min: number, make: () => number[]): number => {
+    let l = lists.get(key)
+    if (!l) lists.set(key, (l = { at: make(), k: 0 }))
+    while (l.k < l.at.length && l.at[l.k]! < min) l.k++
+    return l.at[l.k] ?? -1
+  }
+  const all = (needle: string): number[] => {
+    const at: number[] = []
+    for (let k = s.indexOf(needle); k >= 0; k = s.indexOf(needle, k + 1)) at.push(k)
+    return at
+  }
+  const ticks = (n: number) => () => [...s.matchAll(/`+/g)].filter((m) => m[0].length === n).map((m) => m.index)
+  let badBracket = -1
+
+  const emphasis = (): boolean => {
+    for (const [mark, t] of PAIRS) {
+      if (!s.startsWith(mark, i)) continue
+      const n = mark.length
+      const before = s[i - 1]
+      if (space(s[i + n]) || (mark[0] === '_' && word(before)) || (n === 1 && (word(before) || before === mark || s[i + 1] === mark))) continue
+      let end: number
+      if (n === 2) {
+        // __init__.py is a file, not bold
+        end = next(mark, i + n + 1, () => all(mark).filter((k) => !space(s[k - 1]) && !(mark === '__' && /^(\w|\.\w)/.test(s.slice(k + 2, k + 4)))))
+        // ***both***: the outer pair closes last
+        if (end >= 0 && s[i + n] === mark[0] && s[end + n] === mark[0]) end++
+      } else {
+        // one marker: the very next one closes it, on the same line
+        end = next(mark, i + 1, () => all(mark))
+        if (end >= 0 && (space(s[end - 1]) || word(s[end + 1]) || s[end + 1] === mark || s.slice(i, end).includes('\n'))) end = -1
+      }
+      if (end < 0) continue
+      push(end + n, { t, children: parseInline(s.slice(i + n, end), depth + 1) })
+      return true
+    }
+    return false
+  }
+
+  while (i < s.length) {
+    const c = s[i]!
+    if (c === '`') {
+      let n = 1
+      while (s[i + n] === '`') n++
+      const end = next(`tick${n}`, i + n, ticks(n))
+      if (end >= 0) push(end + n, { t: 'code', text: s.slice(i + n, end) })
+      else i += n
+    } else if (c === '[') {
+      const end = next(']', i + 1, () => all(']'))
+      if (end > i + 1 && end !== badBracket) {
+        LINK_TARGET.lastIndex = end + 1
+        const m = LINK_TARGET.exec(s)
+        if (m && !s.slice(i, end).includes('\n')) {
+          push(LINK_TARGET.lastIndex, { t: 'link', href: m[1]!, children: parseInline(s.slice(i + 1, end), depth + 1) })
+          continue
+        }
+        // every other [ before the same ] fails the same way
+        badBracket = end
+      }
+      i++
+    } else if (c === 'h' && (s.startsWith('https://', i) || s.startsWith('http://', i))) {
+      BARE_URL.lastIndex = i
+      const m = BARE_URL.exec(s)
+      if (!m) {
+        i++
+        continue
+      }
+      let n = m[0].length
+      while ('.,;:!?*_'.includes(m[0][n - 1]!)) n--
+      const href = m[0].slice(0, n)
+      push(i + n, { t: 'link', href, children: [{ t: 'text', text: href }] })
+    } else if (c === '*' || c === '_' || c === '~') {
+      if (emphasis()) continue
+      // a run that opens nothing is plain text as a whole
+      do i++
+      while (s[i] === c)
+    } else i++
+  }
+  if (from < s.length) out.push({ t: 'text', text: s.slice(from) })
   return out
 }
 
@@ -53,6 +143,11 @@ function cells(line: string): string[] {
     .replace(/^\||(?<!\\)\|$/g, '')
     .split(/(?<!\\)\|/)
     .map((c) => c.trim().replace(/\\\|/g, '|'))
+}
+
+const isTableRule = (line: string, columns: number): boolean => {
+  const c = cells(line)
+  return c.length === columns && c.every((x) => /^:?-+:?$/.test(x))
 }
 
 export function parseMarkdown(src: string): Block[] {
@@ -81,10 +176,10 @@ export function parseMarkdown(src: string): Block[] {
     const h = HEADING.exec(line)
     if (h) {
       flush()
-      out.push({ t: 'heading', level: h[1]!.length, children: parseInline(h[2]!) })
+      out.push({ t: 'heading', level: h[1]!.length, children: parseInline(headingText(h[2]!)) })
       continue
     }
-    if (line.includes('|') && lines[i + 1]?.includes('-') && TABLE_RULE.test(lines[i + 1]!) && cells(lines[i + 1]!).length === cells(line).length) {
+    if (line.includes('|') && lines[i + 1]?.includes('-') && isTableRule(lines[i + 1]!, cells(line).length)) {
       flush()
       const head = cells(line)
       const rows: Inline[][][] = []
@@ -96,7 +191,7 @@ export function parseMarkdown(src: string): Block[] {
       out.push({ t: 'table', head: head.map((c) => parseInline(c)), rows })
       continue
     }
-    if (HR.test(line)) {
+    if (isRule(line)) {
       flush()
       out.push({ t: 'hr' })
       continue
@@ -114,7 +209,7 @@ export function parseMarkdown(src: string): Block[] {
       for (; i < lines.length; i++) {
         const l = lines[i]!
         const m = ITEM.exec(l)
-        if (m && !HR.test(l)) raw.push({ indent: m[1]!.replace(/\t/g, '    ').length, marker: /\d/.test(m[2]!) ? m[2]!.replace(')', '.') : '•', text: m[3]! })
+        if (m && !isRule(l)) raw.push({ indent: m[1]!.replace(/\t/g, '    ').length, marker: /\d/.test(m[2]!) ? m[2]!.replace(')', '.') : '•', text: m[3]! })
         // a wrapped line belongs to its item; a blank line inside a list does not end it
         else if (l.trim() && /^\s{2,}/.test(l) && !FENCE.test(l)) raw[raw.length - 1]!.text += `\n${l.trim()}`
         else if (!l.trim() && lines[i + 1] !== undefined && (ITEM.test(lines[i + 1]!) || (/^\s{2,}\S/.test(lines[i + 1]!) && !FENCE.test(lines[i + 1]!)))) continue
