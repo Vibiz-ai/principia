@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PrincipiaClient } from './lib/client.ts'
 import { errorText, useConnection, useEvents, useQuery, useRoute, useWide } from './lib/hooks.tsx'
 import { desktop } from './lib/desktop.ts'
@@ -108,9 +108,41 @@ function Sidebar({ place, needs, wide, agentId, onSignOut, onNavigate }: { place
   )
 }
 
+/** Signing out needs a new pairing link to undo, so it asks first. Cancel has the focus: Enter keeps you in. */
+function SignOutDialog({ onClose, onSignOut }: { onClose: () => void; onSignOut: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    box.current?.querySelector('button')?.focus()
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [])
+  return (
+    <div className="dialog-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={box} className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="signout-title" aria-describedby="signout-text">
+        <h2 id="signout-title" className="dialog-title">
+          Sign out?
+        </h2>
+        <p id="signout-text" className="muted">
+          Your agents keep running. To get back in you need a new pairing link: Connections → Pair a new device on your phone or another paired device, or{' '}
+          <code>principia device pair start</code> on the server.
+        </p>
+        <div className="actions">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="danger" disabled={busy} onClick={() => (setBusy(true), onSignOut())}>
+            Sign out
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function App({ onSignOut }: { onSignOut?: () => void }) {
   const [parts, go] = useRoute()
   const wide = useWide()
+  const [leaving, setLeaving] = useState(false)
   const place = placeOf(parts[0])
   const agentId = parts[0] === 'agents' && parts[1] ? parts[1] : null
   const sessionKey = parts[0] === 'sessions' ? sessionKeyFromRoute(parts[1]) : null
@@ -168,7 +200,7 @@ export function App({ onSignOut }: { onSignOut?: () => void }) {
       </header>
       {drawer ? <button type="button" className="scrim" aria-label="Close menu" onClick={() => setDrawer(false)} /> : null}
       <aside id="sidebar" className="sidebar" aria-label="Menu">
-        <Sidebar place={place} needs={needs} wide={wide} agentId={agentId} onSignOut={onSignOut} onNavigate={() => setDrawer(false)} />
+        <Sidebar place={place} needs={needs} wide={wide} agentId={agentId} onSignOut={onSignOut ? () => (setDrawer(false), setLeaving(true)) : undefined} onNavigate={() => setDrawer(false)} />
       </aside>
       <main id="main" className="main" tabIndex={-1}>
         {(status.errorCode === 'unauthorized' || status.errorCode === 'revoked') && onSignOut ? (
@@ -176,6 +208,7 @@ export function App({ onSignOut }: { onSignOut?: () => void }) {
         ) : null}
         {screen}
       </main>
+      {leaving && onSignOut ? <SignOutDialog onClose={() => setLeaving(false)} onSignOut={onSignOut} /> : null}
     </div>
   )
 }
@@ -215,7 +248,7 @@ export function Connect({ client, onToken }: { client: PrincipiaClient; onToken:
       <ArchMark size={52} />
       <h1 className="display">Principia</h1>
       <p className="soft">
-        Pair this browser with your server. On the server run <code>principia device pair.start</code>, or use Connections → Pair a new device on a browser that is already paired, and
+        Pair this browser with your server. On the server run <code>principia device pair start</code>, or use Connections → Pair a new device on your phone or another paired device, and
         paste the link.
       </p>
       <form
