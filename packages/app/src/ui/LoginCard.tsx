@@ -1,4 +1,4 @@
-/** A login running on the server: its link, its code (copy), and for Claude the code to paste back. */
+/** A login running on the VM: its link, its code (copy), and for Claude the code to paste back. */
 import type { AccountTool, LoginSession } from '@principia/protocol'
 import * as Clipboard from 'expo-clipboard'
 import { useState } from 'react'
@@ -45,7 +45,7 @@ export function LoginCard({ login, onClose }: { login: LoginSession; onClose: ()
       ) : login.state === 'failed' || login.state === 'canceled' ? (
         <Text style={{ fontSize: 15, color: colors.fail }}>{login.state === 'canceled' ? 'Canceled.' : 'The login did not finish.'}</Text>
       ) : !login.url ? (
-        <Text style={{ fontSize: 15, color: colors.soft }}>Starting the login on the server…</Text>
+        <Text style={{ fontSize: 15, color: colors.soft }}>Starting the login on the VM…</Text>
       ) : (
         <>
           <Text style={{ fontSize: 15, lineHeight: 22, color: colors.soft }}>

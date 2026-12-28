@@ -47,6 +47,8 @@ export const DEFAULT_PRICES: Record<string, Price> = {
 
 export interface Config {
   dataDir: string
+  /** pictures sent in messages; agents may read it */
+  imagesDir: string
   /** shared with the session daemon: $PRINCIPIA_RUN_DIR or /run/principia */
   runDir: string
   serverName: string
@@ -135,6 +137,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
   }
   return {
     dataDir,
+    imagesDir: join(dataDir, 'images'),
     runDir,
     serverName: env.PRINCIPIA_SERVER_NAME ?? 'principia',
     host: '127.0.0.1',

@@ -166,6 +166,8 @@ describe('Agent chat', () => {
   })
 
   it('shows the live terminal; input goes through only after taking over, and stops when someone else takes it', async () => {
+    // a window in the back does not take the terminal by itself
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
     written.length = 0
     const { m } = setup()
     renderWith(m.client, <AgentDetail agentId={ids.agent} />)
@@ -192,7 +194,7 @@ describe('Agent chat', () => {
 
     act(() => m.emit({ type: 'terminal.writer', agentId: ids.agent, writer: 'conn:c_phone', deviceId: ids.device }))
     await waitFor(() => expect(term.getAttribute('data-writer')).toBe('no'))
-    expect(screen.getByText(/Someone else is the writer/)).toBeTruthy()
+    expect(screen.getByText(/Open on another device/)).toBeTruthy()
     act(() => onDataFn!('z'))
     expect(m.termSent.filter((s) => s.kind === 'input')).toHaveLength(1)
 

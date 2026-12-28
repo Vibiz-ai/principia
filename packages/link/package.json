@@ -13,6 +13,7 @@
     "./stream": "./src/stream.ts",
     "./live": "./src/live.ts",
     "./voice": "./src/voice.ts",
+    "./images": "./src/images.ts",
     "./markdown": "./src/markdown.ts",
     "./machine": "./src/machine.ts"
   },

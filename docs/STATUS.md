@@ -8,7 +8,7 @@ What runs today, what is left, and what only the owner can do. v2 was merged int
 | Piece | Where | State |
 |---|---|---|
 | principiad + session daemon | GCP VM `principia` (vibiz-468100, europe-west8-b), systemd user units of `lautaro`, no public IP | live, real Claude agents |
-| Relay | Cloud Run `principia-relay` (europe-west8), image `relay:v9` | live; also serves the browser client at `/` |
+| Relay | Cloud Run `principia-relay` (europe-west8), image `relay:v11` | live; also serves the browser client at `/` |
 | Phone app | iPhone, bundle `ai.vibiz.principia.v2dev`, paired through the relay | installed (Release build) |
 | Mac app | `/Applications/Principia 2.app` (packages/desktop, Developer ID signed, not notarized) | installed; VM through the relay, or agents on this Mac |
 | Browser | the relay URL, paired once per browser | works; risky approvals still need the phone |
@@ -27,6 +27,10 @@ Connections → Logins.
   English mixed is fine), and the text lands in the box to read before sending. Needs `PRINCIPIA_GOOGLE_API_KEY`
   (a key limited to the Gemini API) in `principiad.env`, else the server's vibiz login is used; `PRINCIPIA_VOICE_WORDS` adds names
   to spell right (project names are always given).
+- **Pictures**: attach, paste or drop them in the message box; on the phone from the library, the camera or the
+  clipboard. They are kept on the VM for 90 days (`~/.principia/images`) and the agent opens the file.
+- **Terminal or chat**: a running chat opens in its terminal; Connections (Settings on the phone) can make it open as
+  chat, per device. The device in front sets the terminal's size.
 - **Chat menu** (long-press, or the header): rename, picture (a routine's picture carries to its next runs),
   stop / resume.
 - **Pin** a chat (own section under "Needs you"); **Later**: send a message at a time (clock by Send);
@@ -76,6 +80,6 @@ localStorage.
 
 - Server: export `main` to the VM's `~/principia-v2`, `pnpm install && pnpm build`, then
   `systemctl --user restart principiad` as `lautaro`.
-- Relay: `packages/relay/README.md` (Cloud Build + `gcloud run deploy`, next tag `v10`).
+- Relay: `packages/relay/README.md` (Cloud Build + `gcloud run deploy`, next tag `v12`).
 - Mac app: `pnpm --filter @principia/desktop dist && node packages/desktop/scripts/install.mjs`.
 - Phone: `expo prebuild --clean`, `pod install`, `xcodebuild` Release, `devicectl device install app`.

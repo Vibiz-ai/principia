@@ -57,7 +57,8 @@ export default function Pair() {
             Principia
           </Text>
           <Text style={[s.body, { textAlign: 'center', color: colors.soft }]}>
-            On the server, run <Text style={s.mono}>principia device pair</Text> and scan the code.
+            Pair with your VM: scan the code in Connections → Pair a new device on your Mac, or run{' '}
+            <Text style={s.mono}>principia device pair start</Text> on the VM.
           </Text>
         </View>
         {scanning && perm?.granted ? (
@@ -99,6 +100,7 @@ export default function Pair() {
           <Button title="Pair" onPress={() => void submit(text)} busy={busy} disabled={!text.trim()} style={{ marginTop: 10 }} />
         </Card>
         <ErrorLine text={error} />
+        <Text style={[s.muted, { textAlign: 'center', marginHorizontal: 24, marginTop: 18 }]}>No VM yet? Open Principia on a computer and choose “Get a VM”.</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   )

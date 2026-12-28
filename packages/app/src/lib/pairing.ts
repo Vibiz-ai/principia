@@ -39,12 +39,12 @@ export function parsePairingLink(link: string, now: number = Date.now()): Pairin
   try {
     json = JSON.parse(fromUtf8(fromB64u(d)))
   } catch {
-    throw new PairingError('The pairing code is damaged. Show a new one on the server.')
+    throw new PairingError('The pairing code is damaged. Show a new one on the VM.')
   }
   const parsed = PairingQr.safeParse(json)
   if (!parsed.success) throw new PairingError('The pairing code is from a different Principia version or is damaged.')
   if (Date.parse(parsed.data.expiresAt) <= now) throw new PairingError('The pairing code expired. Run the pairing command again.')
-  if (!parsed.data.relayUrl && !parsed.data.tailnetUrl) throw new PairingError('The server gave no address to connect to.')
+  if (!parsed.data.relayUrl && !parsed.data.tailnetUrl) throw new PairingError('The VM gave no address to connect to.')
   return parsed.data
 }
 

@@ -8,6 +8,7 @@ import { AgentDetail } from './screens/AgentDetail.tsx'
 import { Chats } from './screens/Chats.tsx'
 import { ChatSidebar } from './screens/ChatSidebar.tsx'
 import { NewChat } from './screens/NewChat.tsx'
+import { GetVm } from './screens/GetVm.tsx'
 import { Library } from './screens/Library.tsx'
 import { SessionDetail, Sessions } from './screens/Sessions.tsx'
 import { sessionKeyFromRoute } from './screens/sessions.ts'
@@ -126,7 +127,7 @@ function SignOutDialog({ onClose, onSignOut }: { onClose: () => void; onSignOut:
         </h2>
         <p id="signout-text" className="muted">
           Your agents keep running. To get back in you need a new pairing link: Connections → Pair a new device on your phone or another paired device, or{' '}
-          <code>principia device pair start</code> on the server.
+          <code>principia device pair start</code> on the VM.
         </p>
         <div className="actions">
           <Button onClick={onClose}>Cancel</Button>
@@ -214,7 +215,7 @@ export function App({ onSignOut }: { onSignOut?: () => void }) {
 }
 
 /** First run: pair this browser with a pairing link from `principia device pair.start` (or paste a device token). */
-export function Connect({ client, onToken }: { client: PrincipiaClient; onToken: (token: string) => void }) {
+export function Connect({ relayUrl, client, onToken }: { client: PrincipiaClient; relayUrl?: string; onToken: (token: string) => void }) {
   // the Mac app: a pairing link already on the clipboard fills itself in (and again whenever the window gets focus)
   const [uri, setUri] = useState(() => desktop?.clipboardPairLink() ?? '')
   const [name, setName] = useState(desktop ? 'Mac' : 'Browser')
@@ -248,8 +249,7 @@ export function Connect({ client, onToken }: { client: PrincipiaClient; onToken:
       <ArchMark size={52} />
       <h1 className="display">Principia</h1>
       <p className="soft">
-        Pair this browser with your server. On the server run <code>principia device pair start</code>, or use Connections → Pair a new device on your phone or another paired device, and
-        paste the link.
+        Pair {desktop ? 'this Mac' : 'this browser'} with your VM: paste a pairing link. To get one, open Connections → Pair a new device on your phone or another paired device, or run <code>principia device pair start</code> on the VM.
       </p>
       <form
         className="form"
@@ -280,6 +280,7 @@ export function Connect({ client, onToken }: { client: PrincipiaClient; onToken:
         </form>
       </details>
       <ErrorLine text={error} />
+      {relayUrl ? <GetVm relayUrl={relayUrl} /> : null}
       <LocalOffer />
     </main>
   )
@@ -293,7 +294,7 @@ function LocalOffer() {
   const on = servers.local?.enabled === true
   return (
     <div className="local-offer">
-      <p className="muted small">No server yet? Agents can run right here on this Mac.</p>
+      <p className="muted small">Or run agents on this Mac, while it is on.</p>
       <Button
         disabled={busy}
         onClick={() => {

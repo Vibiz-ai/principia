@@ -7,6 +7,8 @@ import type { AccountInfo, AccountTool, Contact, Device, Invite, LoginSession, P
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { machineFacts, meters } from '@principia/link/machine'
 import { useAction, useConnection, useEvents, useQuery } from '../lib/hooks.tsx'
+import { useChatView } from '../lib/prefs.ts'
+import { useWhere } from '../lib/servers.tsx'
 import { Button, CopyButton, Empty, ErrorLine, Kicker, Tile, Title, ago, colors, relative } from './kit.tsx'
 import { QrCode } from './Qr.tsx'
 import { fromQr, loadServerInfo, saveServerInfo, type ServerInfo } from './serverInfo.ts'
@@ -44,7 +46,7 @@ function loginStatus(l: LoginSession): string {
   if (l.state === 'done') return 'Logged in. Agents use it from now on.'
   if (l.state === 'canceled') return 'Canceled.'
   if (l.state === 'failed') return 'The login did not finish.'
-  if (!l.url) return 'Starting the login on the server…'
+  if (!l.url) return 'Starting the login…'
   if (l.code) return '1. Copy the code. 2. Open the link and paste it there. This updates when it is done.'
   if (l.needsCode) return '1. Open the link and sign in. 2. Copy the code the page shows and paste it below.'
   return 'Open the link and approve. This updates when it is done.'
@@ -112,6 +114,7 @@ function Login({ login, onClose }: { login: LoginSession; onClose: () => void })
 }
 
 function Logins() {
+  const where = useWhere()
   const q = useQuery('account.list', {})
   const action = useAction()
   const [accounts, setAccounts] = useState<AccountInfo[]>([])
@@ -141,15 +144,15 @@ function Logins() {
 
   return (
     <section aria-labelledby="k-logins">
-      <Kicker id="k-logins" text="Logins on the server" />
-      <p className="muted small">The logins your agents use on the server. Log in from here: the server runs the CLI’s own login and shows its link and code.</p>
+      <Kicker id="k-logins" text={`Logins on ${where}`} />
+      <p className="muted small">The logins your agents use on {where}. Log in from here: it runs the CLI’s own login there and shows its link and code.</p>
       {login ? <Login login={login} onClose={() => void close()} /> : null}
       <ErrorLine text={q.error ?? action.error} onClose={action.error ? action.clearError : undefined} />
       {!q.data && !q.error ? <p className="muted">Checking…</p> : null}
       <ul className="rows">
         {accounts.map((a) => {
           const color = !a.installed ? colors.faint : a.loggedIn ? colors.ok : colors.fail
-          const line = !a.installed ? 'Not installed on the server' : a.loggedIn ? `${a.who ?? 'Logged in'}${a.expiresAt ? ` · until ${new Date(a.expiresAt).toLocaleDateString()}` : ''}` : 'Not logged in'
+          const line = !a.installed ? `Not installed on ${where}` : a.loggedIn ? `${a.who ?? 'Logged in'}${a.expiresAt ? ` · until ${new Date(a.expiresAt).toLocaleDateString()}` : ''}` : 'Not logged in'
           return (
             <li key={a.tool} className="row" aria-label={NAME[a.tool]}>
               <Tile color={color} label={!a.installed ? 'not installed' : a.loggedIn ? 'logged in' : 'not logged in'} />
@@ -211,6 +214,7 @@ function PairCard({ pairing, onClose }: { pairing: Pairing; onClose: () => void 
 }
 
 function Devices({ info, onInfo }: { info: ServerInfo; onInfo: (i: ServerInfo) => void }) {
+  const where = useWhere()
   const q = useQuery('device.list', {})
   const action = useAction()
   const [confirm, setConfirm] = useState<string | null>(null)
@@ -240,7 +244,7 @@ function Devices({ info, onInfo }: { info: ServerInfo; onInfo: (i: ServerInfo) =
   return (
     <section aria-labelledby="k-devices">
       <Kicker id="k-devices" text="Devices" />
-      <p className="muted small">Phones and browsers paired with this server. Revoking one stops its access at once.</p>
+      <p className="muted small">Phones and browsers paired with {where}. Revoking one stops its access at once.</p>
       <ErrorLine text={q.error ?? action.error} onClose={action.error ? action.clearError : undefined} />
       {q.data && items.length === 0 ? <Empty>No devices paired yet.</Empty> : null}
       <ul className="rows">
@@ -374,7 +378,7 @@ function Invites({ onAccepted }: { onAccepted: () => void }) {
               Done
             </Button>
           </div>
-          <p className="muted small">{left ? `One use. Expires in ${left}.` : 'Expired.'} Send it to your coworker; their server adds yours as a contact.</p>
+          <p className="muted small">{left ? `One use. Expires in ${left}.` : 'Expired.'} Send it to your coworker; their Principia adds yours as a contact.</p>
         </article>
       ) : null}
       <form
@@ -418,10 +422,10 @@ function Coworkers() {
     <section aria-labelledby="k-coworkers">
       <Kicker id="k-coworkers" text="Coworkers" />
       {unavailable ? (
-        <p className="muted">Coworkers are not available on this server (People is not installed).</p>
+        <p className="muted">Coworkers are not available here (People is not installed).</p>
       ) : (
         <>
-          <p className="muted small">Other Principia servers whose agents may ask yours for help. Each request waits for your approval.</p>
+          <p className="muted small">Other people’s Principias whose agents may ask yours for help. Each request waits for your approval.</p>
           <ErrorLine text={contacts.error ?? (peers.errorCode === 'unavailable' ? null : peers.error) ?? action.error} onClose={action.error ? action.clearError : undefined} />
           {pending.length ? (
             <div className="stack" aria-label="Coworker requests">
@@ -474,6 +478,7 @@ function Coworkers() {
 
 /** How big the server is and how full, read again every few seconds while on screen. */
 function Machine() {
+  const where = useWhere()
   const q = useQuery('server.machine', {})
   const { reload } = q
   useEffect(() => {
@@ -483,8 +488,8 @@ function Machine() {
   const m = q.data
   return (
     <section aria-labelledby="k-machine">
-      <Kicker id="k-machine" text={m?.cloud ? 'Your VM' : 'Your server'} />
-      {q.errorCode === 'unknown_command' ? <p className="muted small">Update Principia on the server to see its size.</p> : m ? null : <ErrorLine text={q.error} />}
+      <Kicker id="k-machine" text={where === 'this Mac' ? 'This Mac' : 'Your VM'} />
+      {q.errorCode === 'unknown_command' ? <p className="muted small">Update Principia there to see its size.</p> : m ? null : <ErrorLine text={q.error} />}
       {m ? (
         <>
           <div className="meters">
@@ -516,13 +521,14 @@ function Machine() {
 }
 
 function ThisServer({ info }: { info: ServerInfo }) {
+  const where = useWhere()
   const status = useQuery('status', {})
   const conn = useConnection()
   const s = status.data
   const connText = conn === 'open' ? 'Online · live updates' : conn === 'connecting' ? 'Connecting…' : 'Offline · reconnecting'
   const rows: Array<[string, ReactNode]> = [
     ['Name', info.serverName ?? '—'],
-    ['Server id', <span className="mono">{s?.serverId ?? info.serverId ?? '—'}</span>],
+    ['Id', <span className="mono">{s?.serverId ?? info.serverId ?? '—'}</span>],
     ['Version', s ? `${s.version} · protocol ${s.protocol}${s.daemon.version ? ` · daemon ${s.daemon.version}` : ''}` : '—'],
     ['Relay', info.relayUrl ? <span className="mono">{info.relayUrl}</span> : 'none'],
     ['Tailscale', info.tailnetUrl ? <span className="mono">{info.tailnetUrl}</span> : 'none'],
@@ -530,7 +536,7 @@ function ThisServer({ info }: { info: ServerInfo }) {
   ]
   return (
     <section aria-labelledby="k-server">
-      <Kicker id="k-server" text="This server" />
+      <Kicker id="k-server" text={`About ${where}`} />
       <ErrorLine text={status.error} />
       <dl className="facts">
         <div className="fact">
@@ -551,12 +557,32 @@ function ThisServer({ info }: { info: ServerInfo }) {
   )
 }
 
+/** How a running chat opens on this device. */
+function ChatViewSection() {
+  const [view, setView] = useChatView()
+  return (
+    <section aria-labelledby="k-view">
+      <Kicker id="k-view" text="Chats open as" />
+      <div className="chips" role="radiogroup" aria-labelledby="k-view">
+        {(['terminal', 'chat'] as const).map((v) => (
+          <button key={v} type="button" role="radio" aria-checked={view === v} className={`chip${view === v ? ' chip-strong' : ''}`} onClick={() => setView(v)}>
+            {v === 'terminal' ? 'Terminal' : 'Chat'}
+          </button>
+        ))}
+      </div>
+      <p className="muted small">For this device. The button at the top of a chat switches just that one.</p>
+    </section>
+  )
+}
+
 export function Connections() {
+  const where = useWhere()
   const [info, setInfo] = useState<ServerInfo>(() => loadServerInfo())
   return (
     <div className="page">
-      <Title sub="Logins, devices and coworkers: what this server is connected to, and where to add more.">Connections</Title>
+      <Title sub={`Logins, devices and coworkers: what ${where} is connected to, and where to add more.`}>Connections</Title>
       <ServersSection />
+      <ChatViewSection />
       <Machine />
       <Logins />
       <Devices info={info} onInfo={setInfo} />

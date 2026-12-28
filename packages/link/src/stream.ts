@@ -151,6 +151,11 @@ export class EventStream {
     return true
   }
 
+  /** The size of the terminal, from the connection that holds it (others are ignored). */
+  termResize(agentId: string, cols: number, rows: number): void {
+    if (this.connected && this.conn) this.send({ t: 'term.resize', agentId, cols, rows })
+  }
+
   private send(msg: StreamClientMsg): void {
     this.conn?.send(msg)
   }

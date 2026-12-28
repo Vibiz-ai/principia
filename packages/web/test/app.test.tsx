@@ -124,6 +124,19 @@ describe('App shell', () => {
 })
 
 describe('Connect', () => {
+  it('offers one command that makes a VM, through this relay', async () => {
+    const writeText = vi.fn(async (_: string) => {})
+    vi.stubGlobal('navigator', { ...globalThis.navigator, clipboard: { writeText } })
+    const { client } = mockClient({})
+    renderWith(client, <Connect client={client} relayUrl="https://relay.test" onToken={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Get a VM' }))
+    fireEvent.change(screen.getByLabelText('Size'), { target: { value: 'large' } })
+    fireEvent.change(screen.getByLabelText('Where'), { target: { value: 'europe-west1-b' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Copy command' }))
+    await screen.findByRole('button', { name: 'Copied' })
+    expect(writeText.mock.calls[0]![0]).toMatch(/scripts\/vm\.sh\) --relay https:\/\/relay\.test --size large --zone europe-west1-b$/)
+  })
+
   it('pairs this browser from a pairing link with real public keys', async () => {
     const qr = {
       v: 1,

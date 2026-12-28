@@ -74,3 +74,8 @@ export const ServersContext = createContext<ServersApi | null>(null)
 export function useServers(): ServersApi | null {
   return useContext(ServersContext)
 }
+
+/** Where the agents on screen run, in words: "the VM", or "this Mac" when the Mac app shows its own. */
+export function useWhere(): string {
+  return useServers()?.active === 'local' ? 'this Mac' : 'the VM'
+}

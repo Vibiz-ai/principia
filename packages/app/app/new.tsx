@@ -10,6 +10,7 @@ import { Button, ErrorLine, Kicker, s, Segments } from '../src/ui/kit.tsx'
 import { paired } from '../src/ui/Paired.tsx'
 import { colors, fonts } from '../src/ui/theme.ts'
 import { lastProject, rememberProject } from '../src/native/prefs.ts'
+import { AttachButton, ImageTray, useImages } from '../src/ui/Images.tsx'
 import { NewProject } from '../src/ui/NewProject.tsx'
 import { projectNamedIn } from '../src/lib/newProject.ts'
 
@@ -44,11 +45,13 @@ function NewAgent() {
     if (named && named.id !== projectId) setProjectId(named.id)
   }, [prompt, picked, projects.data, added, projectId])
 
+  const images = useImages()
+  const ready = (!!prompt.trim() || images.drafts.length > 0) && !images.sending
   const start = async () => {
-    if (!projectId || !prompt.trim()) return
+    if (!projectId || !ready) return
     setBusy(true)
     try {
-      const agent = await client.cmd('agent.launch', { projectId, prompt: prompt.trim(), cli, worktree: where, ...(cli === 'claude' ? { permissionMode: mode } : {}) })
+      const agent = await client.cmd('agent.launch', { projectId, prompt: images.message(prompt), cli, worktree: where, ...(cli === 'claude' ? { permissionMode: mode } : {}) })
       void rememberProject(projectId)
       router.dismiss()
       router.push(`/agent/${agent.id}`)
@@ -94,6 +97,10 @@ function NewAgent() {
           accessibilityLabel="What should it do?"
           style={{ minHeight: 130, maxHeight: 260, marginTop: 8, padding: 16, paddingTop: 14, borderRadius: 18, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: colors.bg, color: colors.ink, fontSize: 16, lineHeight: 23, textAlignVertical: 'top' }}
         />
+        <ImageTray images={images} />
+        <View style={{ alignSelf: 'flex-start' }}>
+          <AttachButton images={images} />
+        </View>
         <Kicker text="Project" />
         <ErrorLine text={projects.error} />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} keyboardShouldPersistTaps="handled">
@@ -161,8 +168,8 @@ function NewAgent() {
         ) : null}
       </ScrollView>
       <View style={{ paddingHorizontal: 18, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16), gap: 8 }}>
-        <Button title={current ? `Start in ${current.name}` : 'Start agent'} onPress={() => void start()} busy={busy} disabled={!prompt.trim() || !projectId} />
-        <Text style={[s.muted, { textAlign: 'center', fontSize: 12 }]}>Runs on your server: your Mac can be off.</Text>
+        <Button title={current ? `Start in ${current.name}` : 'Start agent'} onPress={() => void start()} busy={busy} disabled={!ready || !projectId} />
+        <Text style={[s.muted, { textAlign: 'center', fontSize: 12 }]}>Runs on your VM: your Mac can be off.</Text>
       </View>
     </KeyboardAvoidingView>
   )

@@ -113,7 +113,7 @@ function Repeat() {
           <Text style={[s.muted, { paddingTop: 4 }]}>
             {base.data?.project.name} · {agent.cli}
             {agent.model ? ` · ${agent.model}` : ''}
-            {agent.cli === 'claude' ? ` · ${agent.permissionMode ? MODE_LABEL[agent.permissionMode] : 'server default'} permissions` : ''}
+            {agent.cli === 'claude' ? ` · ${agent.permissionMode ? MODE_LABEL[agent.permissionMode] : 'default'} permissions` : ''}
             {agent.worktreeId ? ' · new worktree each run' : ' · main checkout'}
           </Text>
         ) : null}

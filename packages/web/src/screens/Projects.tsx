@@ -2,6 +2,7 @@
 import { TERMINAL_AGENT_STATES, type Project } from '@principia/protocol'
 import { useMemo, useRef, useState } from 'react'
 import { useAction, useEvents, useQuery } from '../lib/hooks.tsx'
+import { useWhere } from '../lib/servers.tsx'
 import { offers, type Offer, repoName } from '../lib/newProject.ts'
 import { Avatar, Button, Empty, ErrorLine, Kicker, Title } from './kit.tsx'
 
@@ -81,12 +82,12 @@ function AddProject({ onAdded }: { onAdded: () => void }) {
       <input
         className="input"
         aria-label="Search repos or name a project"
-        placeholder={repos.data?.loggedIn === false ? 'Name a new project, owner/repo, or /path on the server' : 'Search your repos, or name a new project'}
+        placeholder={repos.data?.loggedIn === false ? 'Name a new project, owner/repo, or a /path that is already there' : 'Search your repos, or name a new project'}
         value={text}
         onChange={(e) => setText(e.target.value)}
         autoFocus
       />
-      {repos.data?.loggedIn === false ? <p className="small muted">Sign in to GitHub on the server (Connections → Logins) to pick from your repos.</p> : null}
+      {repos.data?.loggedIn === false ? <p className="small muted">Sign in to GitHub first (Connections → Logins) to pick from your repos.</p> : null}
       {repos.loading && !repos.data ? <p className="small muted">Loading your repos…</p> : null}
       <ul className="rows">
         {list.map((o) => {
@@ -98,8 +99,8 @@ function AddProject({ onAdded }: { onAdded: () => void }) {
               : o.kind === 'clone'
                 ? o.url
                 : o.kind === 'path'
-                  ? 'A folder already on the server'
-                  : 'A new folder on the server, no GitHub needed'
+                  ? 'A folder that is already there'
+                  : 'A new folder, no GitHub needed'
           return (
             <li key={k}>
               <button type="button" className="row-main-btn row-link" disabled={busy} onClick={() => void pick(o)} aria-label={title}>
@@ -119,6 +120,7 @@ function AddProject({ onAdded }: { onAdded: () => void }) {
 }
 
 export function Projects({ go }: { go: (path: string) => void }) {
+  const where = useWhere()
   const projects = useQuery('project.list', {})
   const agents = useQuery('agent.list', { limit: 200 })
   const routines = useQuery('routine.list', {})
@@ -153,7 +155,7 @@ export function Projects({ go }: { go: (path: string) => void }) {
       <ErrorLine text={projects.error} />
       {adding ? <AddProject onAdded={() => (setAdding(false), projects.reload())} /> : null}
       <section aria-labelledby="k-projects">
-        <Kicker id="k-projects" text={`${items.length} on this server`} />
+        <Kicker id="k-projects" text={`${items.length} on ${where}`} />
         {items.length === 0 && !projects.loading ? <Empty>No projects yet. Add one above, or with principia project add.</Empty> : null}
         <ul className="rows">
           {items.map((p) => {

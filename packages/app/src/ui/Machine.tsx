@@ -19,8 +19,8 @@ export function Machine() {
   )
   return (
     <View>
-      <Kicker text={m?.cloud ? 'Your VM' : 'Your server'} style={{ paddingTop: 18 }} />
-      {m ? null : <ErrorLine text={error && /no command|unknown command/.test(error) ? 'Update Principia on the server to see its size.' : error} />}
+      <Kicker text={'Your VM'} style={{ paddingTop: 18 }} />
+      {m ? null : <ErrorLine text={error && /no command|unknown command/.test(error) ? 'Update Principia on the VM to see its size.' : error} />}
       {m ? (
         <>
           {meters(m).map((x) => (

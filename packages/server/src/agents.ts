@@ -34,6 +34,7 @@ import {
   TERMINAL_AGENT_STATES,
   type LiveMessage,
   type TranscriptItem,
+  splitImages,
 } from '@principia/protocol'
 import { type AccountProblem, DEFAULT_USAGE_RETRY_MS, detectAccountProblem, stripAnsi } from './account.ts'
 import type { Approvals } from './approvals.ts'
@@ -464,7 +465,7 @@ export class Agents {
   }
 
   /** Claude Code settings whose hooks report state: `principia hook` for every Claude Code hook */
-  private settingsJson(): string {
+  private settingsJson(allow: string[] = []): string {
     const hooks: Record<string, unknown[]> = {}
     for (const name of CLAUDE_HOOK_NAMES) {
       const tool = name === 'PreToolUse' || name === 'PostToolUse' || name === 'PermissionRequest'
@@ -474,13 +475,16 @@ export class Agents {
     }
     // Claude's multiple-choice question tool only draws in a terminal nobody watches: the agent would wait there
     // until the stuck check ends it. Denied, the agent asks in its reply and ends its turn, and the owner answers in chat.
-    return JSON.stringify({ hooks, permissions: { deny: ['AskUserQuestion'] } }, null, 2)
+    return JSON.stringify({ hooks, permissions: { deny: ['AskUserQuestion'], ...(allow.length ? { allow } : {}) } }, null, 2)
   }
 
   /** the settings file (in the agent's own dir, 0600) */
   private writeSettings(agentId: string): string {
     const path = join(this.agentDir(agentId), 'settings.json')
-    writeFileSync(path, this.settingsJson(), { mode: 0o600 })
+    // opening a picture from a message, or the notes every agent is told to read, never asks. Rules, not --add-dir:
+    // that one stops at a trust question
+    const notes = this.d.projects.get(String(this.row(agentId).project_id)).notesPath
+    writeFileSync(path, this.settingsJson([`Read(/${this.core.config.imagesDir}/**)`, `Read(/${notes})`]), { mode: 0o600 })
     return path
   }
 
@@ -1415,7 +1419,8 @@ function placeTranscript(projectsDir: string, from: string, cwd: string, session
 }
 
 function defaultName(prompt: string): string {
-  const words = prompt.replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ')
+  const { text, images } = splitImages(prompt)
+  const words = (text || (images.length ? 'A picture' : '')).replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ')
   return (words.length > 60 ? `${words.slice(0, 57)}...` : words) || 'agent'
 }
 
@@ -1441,16 +1446,27 @@ interface ClaudeLine {
 
 const clip = (s: string, n = 4000): string => (s.length > n ? `${s.slice(0, n)}…` : s)
 
+/** Claude Code labels a message of several lines as pasted (that is how typeInto sends it): the message without it. */
+export function unwrapPaste(text: string): string {
+  const t = text.trim()
+  const open = /^<pasted_content id="([\w-]{1,40})">/.exec(t)
+  if (!open) return text
+  const close = `</pasted_content id="${open[1]}">`
+  const body = t.slice(open[0].length)
+  // only when it is around the whole message: a label inside is something the owner pasted in the terminal
+  return body.endsWith(close) && body.split(close).length === 2 ? body.slice(0, -close.length).trim() : text
+}
+
 export function parseClaudeLine(o: ClaudeLine): { items: Omit<TranscriptItem, 'seq' | 'at'>[] } {
   const items: Omit<TranscriptItem, 'seq' | 'at'>[] = []
   if (o.type !== 'user' && o.type !== 'assistant') return { items }
   const c = o.message?.content
   if (typeof c === 'string') {
-    items.push({ role: o.type, text: c, toolName: null })
+    items.push({ role: o.type, text: o.type === 'user' ? unwrapPaste(c) : c, toolName: null })
     return { items }
   }
   for (const b of c ?? []) {
-    if (b.type === 'text' && b.text) items.push({ role: o.type, text: b.text, toolName: null })
+    if (b.type === 'text' && b.text) items.push({ role: o.type, text: o.type === 'user' ? unwrapPaste(b.text) : b.text, toolName: null })
     else if (b.type === 'tool_use') items.push({ role: 'tool_use', text: clip(JSON.stringify(b.input ?? null), 2000), toolName: b.name ?? null })
     else if (b.type === 'tool_result') {
       const t = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? (b.content as ClaudeBlock[]).map((x) => x.text ?? '').join('\n') : ''

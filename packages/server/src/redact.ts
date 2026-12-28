@@ -15,6 +15,7 @@ export const SECRET_ARG_FIELDS: Record<string, readonly string[]> = {
   'invite.accept': ['invite'],
   // a recording never goes to the audit log
   'voice.transcribe': ['audio'],
+  'image.upload': ['data'],
 }
 
 /** Values shorter than this are not substituted (a secret "1" would redact every digit). */

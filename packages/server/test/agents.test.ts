@@ -372,6 +372,8 @@ describe('worktrees for agents', () => {
     const { a } = await launch(h)
     const settings = JSON.parse(readFileSync(join(h.dir, 'agents', a.id, 'settings.json'), 'utf8'))
     expect(settings.permissions.deny).toContain('AskUserQuestion')
+    // pictures in messages and the project's notes open without asking, and only for reading
+    expect(settings.permissions.allow).toEqual([expect.stringMatching(/^Read\(\/\/.+\/images\/\*\*\)$/), expect.stringMatching(/^Read\(\/\/.+\.md\)$/)])
     expect(h.daemon.last().args.join(' ')).toContain('write the question')
   })
 })

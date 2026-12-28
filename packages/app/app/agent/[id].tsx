@@ -5,7 +5,7 @@
  * shows as a "Later · Tomorrow 9:00" bubble with Cancel until it goes out.
  */
 import { isIdleNotice, mergeLive, visibleLive } from '@principia/link/live'
-import { TERMINAL_AGENT_STATES, type Agent, type Approval, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
+import { TERMINAL_AGENT_STATES, writerId, type Agent, type Approval, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
 import { router, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
@@ -24,6 +24,8 @@ import { Avatar, Button, Chip, ErrorLine, IconButton, Kicker, s, StateTile, Tile
 import { Markdown } from '../../src/ui/Markdown.tsx'
 import { paired } from '../../src/ui/Paired.tsx'
 import { TerminalView } from '../../src/ui/TerminalView.tsx'
+import { AttachButton, ImageTray, MessageBody, useImages } from '../../src/ui/Images.tsx'
+import { chatView, type ChatView } from '../../src/native/prefs.ts'
 import { VoiceBar } from '../../src/ui/VoiceBar.tsx'
 import { ago, colors, fonts, STATE_COLOR, STATE_LABEL } from '../../src/ui/theme.ts'
 
@@ -302,7 +304,12 @@ function AgentScreen() {
   const project = useQuery(async () => (agent ? await client.cmd('project.get', { projectId: agent.projectId }) : null), ['project'], [agent?.projectId])
   const laters = useQuery(async () => (await client.cmd('agent.later.list', { agentId: id })).items, ['later'], [id])
   const [laterOpen, setLaterOpen] = useState(false)
-  const [view, setView] = useState<'chat' | 'terminal'>('chat')
+  const [pref, setPref] = useState<ChatView | null>(null)
+  useEffect(() => void chatView().then(setPref), [])
+  /** what the header button chose for this chat, over the setting */
+  const [picked, setView] = useState<ChatView | null>(null)
+  // an agent that is not running has no terminal to show
+  const view: ChatView = picked ?? (agent?.procId && pref ? pref : 'chat')
   const [text, setText] = useState('')
   const [outbox, setOutbox] = useState<Outgoing[]>([])
   const [now, setNow] = useState(() => Date.now())
@@ -334,24 +341,29 @@ function AgentScreen() {
     }
   }
 
+  const images = useImages()
+  const something = !!text.trim() || images.drafts.length > 0
+  const ready = something && !images.sending
   const send = () => {
-    const body = text.trim()
-    if (!body) return
+    if (!ready) return
+    const body = images.message(text)
     const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     setOutbox((o) => [...o, { localId, text: body, at: Date.now(), status: 'sending' }])
     setText('')
+    images.clear()
     follow.current = true
     list.current?.scrollToEnd({ animated: true })
     void deliver(localId, body)
   }
 
   const later = async (at: Date) => {
-    const body = text.trim()
     setLaterOpen(false)
-    if (!body) return
+    if (!ready) return
+    const body = images.message(text)
     try {
       await client.cmd('agent.later', { agentId: id, at: at.toISOString(), text: body })
       setText('')
+      images.clear()
       void laters.reload()
     } catch (e) {
       Alert.alert('Not scheduled', e instanceof Error ? e.message : String(e))
@@ -365,7 +377,7 @@ function AgentScreen() {
       Alert.alert('Not canceled', e instanceof Error ? e.message : String(e))
     }
   }
-  const openLater = () => (text.trim() ? setLaterOpen(true) : Alert.alert('Send later', 'Type the message first, then pick when it goes.'))
+  const openLater = () => (ready ? setLaterOpen(true) : Alert.alert('Send later', 'Type the message first, then pick when it goes.'))
 
   const act = async (what: 'stop' | 'resume') => {
     try {
@@ -375,20 +387,48 @@ function AgentScreen() {
     }
   }
 
+  /** makes this phone the one that types in the terminal and sets its size */
+  const take = async () => {
+    const conn = stream.connId
+    if (!conn) throw new Error('Offline: reconnecting')
+    await client.cmd('terminal.take', { agentId: id, connId: conn })
+    writerConn.current = conn
+  }
+  useEffect(
+    () =>
+      stream.on(['terminal'], (b) => {
+        // another device took it: the next key takes it back
+        if (b.type === 'terminal.writer' && b.agentId === id && stream.connId && b.writer !== writerId.conn(stream.connId)) writerConn.current = null
+      }),
+    [stream, id],
+  )
   const key = async (data: string) => {
     try {
-      const conn = stream.connId
-      if (!conn) throw new Error('Offline: reconnecting')
-      if (writerConn.current !== conn) {
-        await client.cmd('terminal.take', { agentId: id, connId: conn })
-        writerConn.current = conn
-      }
+      if (!stream.connId || writerConn.current !== stream.connId) await take()
       if (!stream.termInput(id, data)) throw new Error('Offline: reconnecting')
     } catch (e) {
       writerConn.current = null
       Alert.alert('Key not sent', e instanceof Error ? e.message : String(e))
     }
   }
+
+  const bubble = (o: Outgoing) => (
+    <Pressable
+      key={o.localId}
+      disabled={o.status !== 'failed'}
+      onPress={() => void deliver(o.localId, o.text)}
+      onLongPress={() => setOutbox((list) => list.filter((x) => x.localId !== o.localId))}
+      accessibilityHint={o.status === 'failed' ? 'Tap to send again, hold to remove' : undefined}
+      style={{ alignSelf: 'flex-end', maxWidth: '84%', marginTop: 14, alignItems: 'flex-end', gap: 4 }}
+    >
+      <View style={{ paddingVertical: 11, paddingHorizontal: 15, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: o.status === 'failed' ? colors.fail : colors.glassLine, opacity: o.status === 'sending' ? 0.6 : 1 }}>
+        <MessageBody text={o.text} />
+      </View>
+      <Text style={[s.muted, { fontSize: 11, color: o.status === 'failed' ? colors.fail : colors.muted }]}>
+        {o.status === 'sending' ? 'Sending…' : o.status === 'queued' ? 'Queued · goes in when its turn ends' : o.status === 'sent' ? 'Sent' : `Not sent · tap to retry${o.error ? ` (${o.error.slice(0, 60)})` : ''}`}
+      </Text>
+    </Pressable>
+  )
 
   const chatMenu = useChatMenu(setAgent)
   const more = () => (agent ? chatMenu(agent) : undefined)
@@ -420,7 +460,7 @@ function AgentScreen() {
             {agent ? ` · ${agent.cli}` : ''}
           </Text>
         </Pressable>
-        <IconButton label={view === 'chat' ? 'Show terminal' : 'Show chat'} onPress={() => setView((v) => (v === 'chat' ? 'terminal' : 'chat'))}>
+        <IconButton label={view === 'chat' ? 'Show terminal' : 'Show chat'} onPress={() => setView(view === 'chat' ? 'terminal' : 'chat')}>
           {view === 'chat' ? <TerminalIcon size={18} /> : <ChatIcon size={18} />}
         </IconButton>
       </View>
@@ -444,9 +484,7 @@ function AgentScreen() {
           renderItem={({ item: b }) =>
             b.kind === 'user' ? (
               <View style={{ alignSelf: 'flex-end', maxWidth: '84%', marginTop: 14, paddingVertical: 11, paddingHorizontal: 15, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: colors.glassLine }}>
-                <Text style={{ fontSize: 15, lineHeight: 21, color: colors.ink }} selectable>
-                  {b.text}
-                </Text>
+                <MessageBody text={b.text} />
               </View>
             ) : b.kind === 'text' ? (
               <View style={{ marginTop: 14 }}>
@@ -464,23 +502,7 @@ function AgentScreen() {
                   <Markdown text={l.text} />
                 </View>
               ))}
-              {unsent.map((o) => (
-                <Pressable
-                  key={o.localId}
-                  disabled={o.status !== 'failed'}
-                  onPress={() => void deliver(o.localId, o.text)}
-                  onLongPress={() => setOutbox((list) => list.filter((x) => x.localId !== o.localId))}
-                  accessibilityHint={o.status === 'failed' ? 'Tap to send again, hold to remove' : undefined}
-                  style={{ alignSelf: 'flex-end', maxWidth: '84%', marginTop: 14, alignItems: 'flex-end', gap: 4 }}
-                >
-                  <View style={{ paddingVertical: 11, paddingHorizontal: 15, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: o.status === 'failed' ? colors.fail : colors.glassLine, opacity: o.status === 'sending' ? 0.6 : 1 }}>
-                    <Text style={{ fontSize: 15, lineHeight: 21, color: colors.ink }}>{o.text}</Text>
-                  </View>
-                  <Text style={[s.muted, { fontSize: 11, color: o.status === 'failed' ? colors.fail : colors.muted }]}>
-                    {o.status === 'sending' ? 'Sending…' : o.status === 'queued' ? 'Queued · goes in when its turn ends' : o.status === 'sent' ? 'Sent' : `Not sent · tap to retry${o.error ? ` (${o.error.slice(0, 60)})` : ''}`}
-                  </Text>
-                </Pressable>
-              ))}
+              {unsent.map(bubble)}
               {(laters.data ?? []).map((l) => (
                 <LaterBubble key={l.id} l={l} onCancel={() => void cancelLater(l)} />
               ))}
@@ -511,7 +533,23 @@ function AgentScreen() {
           }
         />
       ) : (
-        <TerminalView agentId={id} />
+        <>
+          {agent?.procId ? (
+            <TerminalView agentId={id} take={take} />
+          ) : (
+            <View style={{ flex: 1, justifyContent: 'center' }}>
+              <Text style={[s.muted, { textAlign: 'center' }]}>Not running. A message starts it again.</Text>
+            </View>
+          )}
+          {approvals.length || unsent.some((o) => o.status !== 'sent') ? (
+            <ScrollView style={{ flexGrow: 0, maxHeight: '45%' }} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
+              {approvals.map((a) => (
+                <ApprovalCard key={a.id} a={a} onDone={() => void pending.reload()} />
+              ))}
+              {unsent.filter((o) => o.status !== 'sent').map(bubble)}
+            </ScrollView>
+          ) : null}
+        </>
       )}
       <View style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: typing ? 8 : Math.max(insets.bottom, 10), gap: 8 }}>
         {asksInTerminal || view === 'terminal' ? (
@@ -529,6 +567,7 @@ function AgentScreen() {
             ))}
           </ScrollView>
         ) : null}
+        <ImageTray images={images} />
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, padding: 6, paddingLeft: 16, borderRadius: 26, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: 'rgba(29,34,37,0.92)' }}>
           {voice.state !== 'idle' ? (
             <VoiceBar voice={voice} />
@@ -537,21 +576,22 @@ function AgentScreen() {
           <TextInput
             value={text}
             onChangeText={setText}
-            placeholder={ended ? 'Message (resumes it)' : working ? 'Message (sent when its turn ends)' : `Message ${agent?.name ?? ''}`}
+            placeholder={ended ? 'Message (resumes it)' : working ? 'Message (sent when its turn ends)' : 'Message'}
             placeholderTextColor={colors.faint}
             accessibilityLabel="Message"
             multiline
             style={{ flex: 1, maxHeight: 130, minHeight: 40, paddingTop: 10, paddingBottom: 10, color: colors.ink, fontSize: 16 }}
           />
+          <AttachButton images={images} />
           <IconButton label="Record a voice message" size={40} onPress={voice.start}>
             <MicIcon size={18} />
           </IconButton>
-          {text.trim() ? (
+          {something ? (
             <IconButton label="Send later" size={40} onPress={openLater}>
               <ClockIcon size={18} />
             </IconButton>
           ) : null}
-          {text.trim() || !working ? (
+          {something || !working ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Send"
@@ -559,7 +599,7 @@ function AgentScreen() {
               hitSlop={4}
               onPress={send}
               onLongPress={openLater}
-              style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, opacity: pressed ? 0.7 : 1 })}
+              style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, opacity: pressed || !ready ? 0.5 : 1 })}
             >
               <SendIcon size={18} color={colors.bg} width={2.4} />
             </Pressable>
@@ -572,7 +612,7 @@ function AgentScreen() {
           )}
         </View>
       </View>
-      {laterOpen ? <LaterSheet text={text.trim()} onPick={(at) => void later(at)} onClose={() => setLaterOpen(false)} /> : null}
+      {laterOpen ? <LaterSheet text={text.trim() || 'A picture'} onPick={(at) => void later(at)} onClose={() => setLaterOpen(false)} /> : null}
     </KeyboardAvoidingView>
   )
 }

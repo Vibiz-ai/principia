@@ -37,7 +37,7 @@ function Projects() {
           Projects
         </Text>
         <ErrorLine text={q.error} />
-        <Kicker text={`${q.data?.length ?? 0} on this server`} />
+        <Kicker text={`${q.data?.length ?? 0} on the VM`} />
         {q.data?.length === 0 ? <Empty text="No projects yet. Add one with principia project add." /> : null}
         {q.data?.map(({ p, live, routines }) => (
           <View key={p.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderColor: 'rgba(255,255,255,0.06)' }}>

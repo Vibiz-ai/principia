@@ -1,9 +1,9 @@
 /**
- * Everything this server is connected to, and where new connections are made:
- *  - Logins on the server (Claude Code, Codex, GitHub, vibiz): status, log in from here
+ * Everything the VM is connected to, and where new connections are made:
+ *  - Logins on the VM (Claude Code, Codex, GitHub, vibiz): status, log in from here
  *  - Devices (phones, browsers): pair a new one with a QR or link, revoke
  *  - Coworkers (other people's Principia servers): invite, join with their invite, revoke
- *  - This server: how this phone reaches it
+ *  - About the VM: how this phone reaches it
  */
 import type { AccountInfo, AccountTool, Contact, Device, Invite, LoginSession } from '@principia/protocol'
 import * as Clipboard from 'expo-clipboard'
@@ -145,7 +145,7 @@ function Connections() {
 
   const account = (a: AccountInfo) => {
     const color = !a.installed ? colors.faint : a.loggedIn ? colors.ok : colors.fail
-    const line = !a.installed ? 'Not installed on the server' : a.loggedIn ? `${a.who ?? 'Logged in'}${a.expiresAt ? ` · until ${new Date(a.expiresAt).toLocaleDateString()}` : ''}` : 'Not logged in'
+    const line = !a.installed ? 'Not installed on the VM' : a.loggedIn ? `${a.who ?? 'Logged in'}${a.expiresAt ? ` · until ${new Date(a.expiresAt).toLocaleDateString()}` : ''}` : 'Not logged in'
     return (
       <View key={a.tool} style={rowStyle}>
         <Tile color={color} />
@@ -218,11 +218,11 @@ function Connections() {
         <Text accessibilityRole="header" style={s.display}>
           Connections
         </Text>
-        <Text style={[s.muted, { paddingTop: 2 }]}>Everything this server is linked to, and where to add more.</Text>
+        <Text style={[s.muted, { paddingTop: 2 }]}>Everything the VM is linked to, and where to add more.</Text>
 
         <Machine />
 
-        <Kicker text="Logins on the server" style={{ paddingTop: 18 }} />
+        <Kicker text="Logins on the VM" style={{ paddingTop: 18 }} />
         {login ? <LoginCard login={login} onClose={() => void closeLogin()} /> : null}
         <ErrorLine text={accounts.error} />
         {accounts.data?.map(account)}
@@ -258,7 +258,7 @@ function Connections() {
         <Kicker text="Coworkers" style={{ paddingTop: 22 }} />
         <ErrorLine text={contacts.error} />
         {people === 'off' ? (
-          <Text style={[s.muted, { marginTop: 6 }]}>Coworkers are not set up on this server.</Text>
+          <Text style={[s.muted, { marginTop: 6 }]}>Coworkers are not set up on the VM.</Text>
         ) : (
           <>
             {people?.length === 0 ? <Text style={[s.muted, { marginTop: 6 }]}>No coworkers yet. Invite one: their agents can then ask yours for help, with your approval.</Text> : null}
@@ -321,7 +321,7 @@ function Connections() {
           </>
         )}
 
-        <Kicker text="This server" style={{ paddingTop: 22 }} />
+        <Kicker text="About the VM" style={{ paddingTop: 22 }} />
         <Line label="Name" value={pairing.serverName} />
         <Line label="This phone reaches it" value={`${connected ? 'Online' : 'Offline'} · ${client.transport.kind === 'relay' ? 'through the relay, end-to-end encrypted' : 'over Tailscale'}`} />
         <Line label="Relay" value={pairing.relayUrl ?? 'none'} mono />

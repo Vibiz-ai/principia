@@ -129,7 +129,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           : qr.tailnetUrl
             ? new DirectTransport({ baseUrl: qr.tailnetUrl, token: null, fetch: fetcher, ws })
             : null
-      if (!transport) throw new PairingError('This code has no way to reach the server. Show a new code on the server.')
+      if (!transport) throw new PairingError('This code has no way to reach the VM. Show a new code on the VM.')
       const client = new PrincipiaClient({ transport })
       const platform = Platform.OS === 'android' ? 'android' : 'ios'
       let paired: { device: import('@principia/protocol').Device; token: string }

@@ -41,7 +41,7 @@ export class DirectTransport implements Transport {
       status = res.status
       text = await res.text()
     } catch (e) {
-      throw new TransportError(`cannot reach the server: ${e instanceof Error ? e.message : String(e)}`)
+      throw new TransportError(`cannot reach the VM: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
       clearTimeout(timer)
     }

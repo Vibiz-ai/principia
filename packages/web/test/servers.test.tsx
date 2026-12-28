@@ -97,9 +97,9 @@ describe('the switcher', () => {
         <App />
       </ServersContext.Provider>,
     )
-    const btn = screen.getByRole('button', { name: /Server: principia/ })
+    const btn = screen.getByRole('button', { name: /Agents run on: principia/ })
     fireEvent.click(btn)
-    const menu = screen.getByRole('menu', { name: 'Servers' })
+    const menu = screen.getByRole('menu', { name: 'Where agents run' })
     const items = within(menu).getAllByRole('menuitemradio')
     expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining('principia'), expect.stringContaining('This Mac')])
     expect(items[0]!.getAttribute('aria-checked')).toBe('true')
@@ -114,12 +114,12 @@ describe('the switcher', () => {
         <App />
       </ServersContext.Provider>,
     )
-    expect(screen.getByRole('button', { name: /Server: This Mac/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Agents run on: This Mac/ })).toBeTruthy()
   })
   it('keeps the plain server name outside the Mac app', () => {
     const m = mockClient({ status: () => status, 'approval.list': () => ({ items: [], next: null }), 'inbox.list': () => ({ items: [], next: null }), 'queue.status': () => queueOk })
     renderWith(m.client, <App />)
-    expect(screen.queryByRole('button', { name: /Server:/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Agents run on:/ })).toBeNull()
   })
 })
 

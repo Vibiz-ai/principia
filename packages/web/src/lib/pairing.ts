@@ -37,7 +37,7 @@ export function parsePairingUri(uri: string): PairingQr {
   } catch {
     d = null
   }
-  if (!d) throw new PrincipiaError('bad_request', 'not a pairing link', { hint: 'run `principia device pair.start` on the server and paste its link' })
+  if (!d) throw new PrincipiaError('bad_request', 'not a pairing link', { hint: 'run `principia device pair start` on the VM and paste its link' })
   let json: unknown
   try {
     json = JSON.parse(b64uDecode(d))
@@ -110,7 +110,7 @@ export async function pairBrowserViaRelay(uri: string, name: string, o: RelayPai
   const qr = parsePairingUri(uri)
   if (!qr.deviceId || !qr.relayUrl) {
     throw new PrincipiaError('bad_request', 'this pairing link cannot pair through the relay', {
-      hint: 'the server needs PRINCIPIA_RELAY_URL; then run `principia device pair` again',
+      hint: 'the VM needs PRINCIPIA_RELAY_URL; then run `principia device pair` again',
     })
   }
   const relayUrl = (o.relayUrl || qr.relayUrl).replace(/\/+$/, '')
@@ -140,7 +140,7 @@ export async function pairBrowserViaRelay(uri: string, name: string, o: RelayPai
     res = await tunnel.call({ cmd: 'device.pair.complete', args, idempotencyKey: newIdempotencyKey(), wait: 0 })
   } catch (e) {
     if (e instanceof TransportError) {
-      throw new PrincipiaError('unavailable', `could not reach the server through the relay (${e.message})`, {
+      throw new PrincipiaError('unavailable', `could not reach the VM through the relay (${e.message})`, {
         hint: 'check that principiad is running and says "relay tunnel up", and that the link is fresh',
       })
     }
