@@ -3,7 +3,7 @@
  * (re-attached from the last ring offset after a reconnect). Views are read-only; `termInput` sends keys only after
  * the caller made this connection the terminal's writer (terminal.take with `connId`). Reconnects with backoff.
  */
-import { topicMatches, type EventBody, type StreamClientMsg, type StreamServerMsg } from '@principia/protocol'
+import { LIVE_TOPIC, topicMatches, type EventBody, type LiveMessage, type StreamClientMsg, type StreamServerMsg } from '@principia/protocol'
 import type { StreamConn, Transport } from './transport.ts'
 
 export type EventListener = (body: EventBody) => void
@@ -22,6 +22,11 @@ export interface EventStreamOptions {
   backoffMs?: (attempt: number) => number
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (t: unknown) => void
+  /** how often a quiet connection is checked */
+  heartbeatMs?: number
+  /** how long the server has to answer: after the app came back, and to a routine check (it may wait behind an upload) */
+  pongMs?: number
+  heartbeatPongMs?: number
 }
 
 export class EventStream {
@@ -31,11 +36,15 @@ export class EventStream {
   private stopped = true
   private attempt = 0
   private timer: unknown = null
+  private heartbeat: ReturnType<typeof setInterval> | undefined
+  private pong: ReturnType<typeof setTimeout> | null = null
+  private pongBy = 0
   /** last event seq seen; 0 before the first hello */
   lastSeq = 0
   /** this connection's id from the server's hello (for terminal.take); null while disconnected */
   connId: string | null = null
   private readonly subs = new Set<Sub>()
+  private readonly lives = new Set<(l: LiveMessage) => void>()
   private readonly terms = new Map<string, { offset: number; fns: Set<TermListener> }>()
 
   constructor(o: EventStreamOptions) {
@@ -49,11 +58,52 @@ export class EventStream {
   start(): void {
     if (!this.stopped) return
     this.stopped = false
+    this.heartbeat = setInterval(() => this.connected && this.check(this.o.heartbeatPongMs ?? 30_000), this.o.heartbeatMs ?? 20_000)
     this.open()
+  }
+
+  /**
+   * Is the connection really there? A phone's socket can die while the app sleeps without ever saying so: the chat
+   * would just stop updating. Call it when the app comes back; no answer in time means a new connection, and a wait
+   * between retries is cut short.
+   */
+  check(pongMs = this.o.pongMs ?? 8_000): void {
+    if (this.stopped) return
+    if (!this.connected) {
+      if (this.timer === null) return
+      ;(this.o.clearTimer ?? clearTimeout)(this.timer as ReturnType<typeof setTimeout>)
+      this.timer = null
+      this.attempt = 0
+      this.open()
+      return
+    }
+    const by = Date.now() + pongMs
+    if (this.pong !== null && this.pongBy <= by) return
+    // a routine check is waiting: the app coming back wants to know sooner
+    this.alive()
+    this.pongBy = by
+    this.send({ t: 'ping', id: Date.now() })
+    this.pong = setTimeout(() => {
+      this.pong = null
+      if (this.stopped || !this.connected) return
+      this.conn?.close()
+      this.conn = null
+      this.connId = null
+      this.setConnected(false)
+      this.o.transport.close()
+      this.open()
+    }, pongMs)
+  }
+
+  private alive(): void {
+    if (this.pong !== null) clearTimeout(this.pong)
+    this.pong = null
   }
 
   stop(): void {
     this.stopped = true
+    clearInterval(this.heartbeat)
+    this.alive()
     if (this.timer !== null) (this.o.clearTimer ?? clearTimeout)(this.timer as ReturnType<typeof setTimeout>)
     this.timer = null
     this.conn?.close()
@@ -66,6 +116,12 @@ export class EventStream {
     const sub = { topics, fn }
     this.subs.add(sub)
     return () => this.subs.delete(sub)
+  }
+
+  /** Replies as agents write them (whole so far). */
+  onLive(fn: (l: LiveMessage) => void): () => void {
+    this.lives.add(fn)
+    return () => this.lives.delete(fn)
   }
 
   /** Watch an agent's terminal (read-only). The first watcher attaches; the last one detaches. */
@@ -108,8 +164,12 @@ export class EventStream {
   private open(): void {
     this.conn = this.o.transport.openStream({
       onOpen: () => {},
-      onMessage: (m) => this.handle(m),
+      onMessage: (m) => {
+        this.alive()
+        this.handle(m)
+      },
       onClose: () => {
+        this.alive()
         this.conn = null
         this.connId = null
         this.setConnected(false)
@@ -131,7 +191,7 @@ export class EventStream {
         const first = this.lastSeq === 0
         this.setConnected(true)
         // the app reacts to everything it shows; replay what was missed since the last seq
-        this.send({ t: 'sub', topics: ['*'], ...(first ? {} : { since: this.lastSeq }) })
+        this.send({ t: 'sub', topics: ['*', LIVE_TOPIC], ...(first ? {} : { since: this.lastSeq }) })
         if (first) this.lastSeq = m.seq
         for (const [agentId, t] of this.terms) this.send({ t: 'term.attach', agentId, ...(t.offset >= 0 ? { from: t.offset } : {}) })
         return
@@ -145,6 +205,9 @@ export class EventStream {
       case 'resync':
         this.lastSeq = m.seq
         this.o.onResync?.()
+        return
+      case 'agent.live':
+        for (const fn of this.lives) fn(m.live)
         return
       case 'term.data': {
         const t = this.terms.get(m.agentId)

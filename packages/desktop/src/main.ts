@@ -227,8 +227,11 @@ void app.whenReady().then(async () => {
     }
   }
   protocol.handle('app', (req) => serve(webRoot(), req.url, RELAY_URL, cspPort))
-  // only notifications and clipboard writes (Copy buttons); no camera, mic, location
-  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'notifications' || perm === 'clipboard-sanitized-write'))
+  // only notifications, clipboard writes (Copy buttons) and the microphone (voice messages); no camera, no location
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb, details) => {
+    const media = perm === 'media' ? ((details as { mediaTypes?: string[] }).mediaTypes ?? []) : null
+    cb(perm === 'notifications' || perm === 'clipboard-sanitized-write' || (media !== null && media.length > 0 && media.every((t) => t === 'audio')))
+  })
   // the Mac's Claude Code and Codex sessions, sent to the VM as text digests (session-sync.ts)
   sessions = startSessionSync({
     ipcMain,

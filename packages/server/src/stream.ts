@@ -5,7 +5,7 @@
  */
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
-import { daemon, PROTOCOL_VERSION, type PrincipiaEvent, PrincipiaError, StreamClientMsg, type StreamServerMsg, topicMatches, isCompatible } from '@principia/protocol'
+import { daemon, PROTOCOL_VERSION, type PrincipiaEvent, PrincipiaError, StreamClientMsg, LIVE_TOPIC, type LiveMessage, type StreamServerMsg, topicMatches, isCompatible } from '@principia/protocol'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { Agents } from './agents.ts'
 import type { Caller } from './auth.ts'
@@ -69,6 +69,7 @@ export class Stream {
     this.d = d
     this.unsubs.push(d.core.bus.subscribe((ev) => this.onEvent(ev)))
     this.unsubs.push(d.agents.onTerminal((t) => this.onTerminal(t)))
+    this.unsubs.push(d.agents.onLive((l) => this.onLive(l)))
   }
 
   /** for http.Server 'upgrade' */
@@ -203,6 +204,8 @@ export class Stream {
     switch (msg.t) {
       case 'sub': {
         for (const t of msg.topics) conn.topics.add(t)
+        // a client that opens a chat mid-reply sees what was written so far
+        if (msg.topics.includes(LIVE_TOPIC)) for (const l of this.d.agents.liveNow()) this.sendLive(conn, l)
         if (msg.since !== undefined) {
           const missed = this.d.core.bus.since(msg.since)
           if (missed === 'resync') this.send(conn, { t: 'resync', seq: this.d.core.bus.lastSeq() })
@@ -298,6 +301,22 @@ export class Stream {
 
   private onEvent(ev: PrincipiaEvent): void {
     for (const conn of this.conns) if (this.wants(conn, ev)) this.sendEvent(conn, ev)
+  }
+
+  private onLive(l: LiveMessage): void {
+    for (const conn of this.conns) this.sendLive(conn, l)
+  }
+
+  /** the reply being written, to those who may read the agent's transcript; secrets masked for all but the owner */
+  private sendLive(conn: Conn, l: LiveMessage): void {
+    const c = conn.caller
+    if (!c || !conn.topics.has(LIVE_TOPIC)) return
+    try {
+      this.mayView(c, l.agentId)
+    } catch {
+      return
+    }
+    this.send(conn, { t: 'agent.live', live: c.kind === 'owner' ? l : { ...l, text: this.d.core.redactor.mask(l.text) } })
   }
 
   /** guests get their agent's events with the agent trimmed to what a guest may see (guest.ts) */

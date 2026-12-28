@@ -103,6 +103,15 @@ export interface Config {
    * worktree never stops at the folder-trust prompt. null: never written (tests).
    */
   claudeJsonPath: string | null
+  /**
+   * Google Cloud API key for voice notes (PRINCIPIA_GOOGLE_API_KEY, Vertex AI, so Google Cloud credits pay); null: the
+   * server's vibiz login transcribes. Agents never get it (agents.ts buildEnv is an allow list).
+   */
+  googleApiKey: string | null
+  /** the Gemini model that transcribes (PRINCIPIA_VOICE_MODEL) */
+  voiceModel: string
+  /** names the owner says often, for the transcriber (PRINCIPIA_VOICE_WORDS, comma-separated) */
+  voiceWords: string[]
   /** --permission-mode for agents launched without one (PRINCIPIA_PERMISSION_MODE); null: Claude Code's default */
   permissionMode: PermissionMode | null
 }
@@ -159,6 +168,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     indexSessions: env.PRINCIPIA_INDEX_SESSIONS ? env.PRINCIPIA_INDEX_SESSIONS !== '0' : !process.env.VITEST,
     // under vitest it is never the real file: a test must not trust folders in the developer's own Claude config
     claudeJsonPath: env.PRINCIPIA_CLAUDE_JSON ?? (process.env.VITEST ? null : join(env.CLAUDE_CONFIG_DIR ?? homedir(), '.claude.json')),
+    googleApiKey: env.PRINCIPIA_GOOGLE_API_KEY || null,
+    voiceModel: env.PRINCIPIA_VOICE_MODEL || 'gemini-3.8-flash',
+    voiceWords: (env.PRINCIPIA_VOICE_WORDS ?? '').split(',').map((x) => x.trim()).filter(Boolean),
     permissionMode: PermissionMode.safeParse(env.PRINCIPIA_PERMISSION_MODE).success ? (env.PRINCIPIA_PERMISSION_MODE as PermissionMode) : null,
     ...overrides,
   }

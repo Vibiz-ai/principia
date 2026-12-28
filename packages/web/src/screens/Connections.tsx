@@ -5,6 +5,7 @@
  */
 import type { AccountInfo, AccountTool, Contact, Device, Invite, LoginSession, PeerMessage } from '@principia/protocol'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { machineFacts, meters } from '@principia/link/machine'
 import { useAction, useConnection, useEvents, useQuery } from '../lib/hooks.tsx'
 import { Button, CopyButton, Empty, ErrorLine, Kicker, Tile, Title, ago, colors, relative } from './kit.tsx'
 import { QrCode } from './Qr.tsx'
@@ -471,6 +472,49 @@ function Coworkers() {
 
 // ---- d. this server -------------------------------------------------------------------------------------------
 
+/** How big the server is and how full, read again every few seconds while on screen. */
+function Machine() {
+  const q = useQuery('server.machine', {})
+  const { reload } = q
+  useEffect(() => {
+    const t = setInterval(() => globalThis.document.visibilityState === 'visible' && reload(), 5000)
+    return () => clearInterval(t)
+  }, [reload])
+  const m = q.data
+  return (
+    <section aria-labelledby="k-machine">
+      <Kicker id="k-machine" text={m?.cloud ? 'Your VM' : 'Your server'} />
+      {q.errorCode === 'unknown_command' ? <p className="muted small">Update Principia on the server to see its size.</p> : m ? null : <ErrorLine text={q.error} />}
+      {m ? (
+        <>
+          <div className="meters">
+            {meters(m).map((x) => (
+              <div key={x.label} className="meter">
+                <span className="muted small">{x.label}</span>
+                <span className="meter-size">{x.size}</span>
+                {x.pct !== null ? (
+                  <div className={`bar${x.pct >= 90 ? ' bar-full' : ''}`} role="meter" aria-label={`${x.label} in use`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(x.pct)}>
+                    <span style={{ width: `${Math.max(1, x.pct)}%` }} />
+                  </div>
+                ) : null}
+                {x.detail ? <span className="muted small">{x.detail}</span> : null}
+              </div>
+            ))}
+          </div>
+          <dl className="facts">
+            {[...machineFacts(m), ['Running since', relative(m.bootedAt)] as [string, string]].map(([k, v]) => (
+              <div className="fact" key={k}>
+                <dt>{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      ) : null}
+    </section>
+  )
+}
+
 function ThisServer({ info }: { info: ServerInfo }) {
   const status = useQuery('status', {})
   const conn = useConnection()
@@ -513,6 +557,7 @@ export function Connections() {
     <div className="page">
       <Title sub="Logins, devices and coworkers: what this server is connected to, and where to add more.">Connections</Title>
       <ServersSection />
+      <Machine />
       <Logins />
       <Devices info={info} onInfo={setInfo} />
       <Coworkers />

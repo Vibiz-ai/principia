@@ -48,6 +48,19 @@ const status = {
   inboxUnresolved: 0,
 }
 
+const GB = 1024 ** 3
+const machine = {
+  hostname: 'principia',
+  os: 'Ubuntu 24.04.5 LTS',
+  arch: 'x64',
+  cpu: { model: 'AMD EPYC 7B12', cores: 8, usedPct: 12.4 },
+  memory: { total: 32 * GB, used: 4 * GB },
+  swap: null,
+  disk: { total: 484 * GB, used: 28 * GB },
+  bootedAt: T,
+  cloud: { provider: 'Google Cloud', machineType: 'e2-standard-8', zone: 'europe-west8-b' },
+}
+
 function setup(over: Record<string, (a: any) => unknown> = {}) {
   return mockClient({
     'account.list': () => ({ items: [account({}), account({ tool: 'gh', loggedIn: true, who: 'octocat' }), account({ tool: 'codex', installed: false })] }),
@@ -55,6 +68,7 @@ function setup(over: Record<string, (a: any) => unknown> = {}) {
     'contact.list': () => ({ items: [] }),
     'peer.list': () => ({ items: [], next: null }),
     status: () => status,
+    'server.machine': () => machine,
     ...over,
   })
 }
@@ -228,5 +242,16 @@ describe('Connections: coworkers', () => {
     fireEvent.click(within(ana).getByRole('button', { name: 'Yes, revoke' }))
     await waitFor(() => expect(m.callsOf('contact.revoke')).toHaveLength(1))
     expect(m.callsOf('contact.revoke')[0]!.args).toEqual({ contactId: ids.contact })
+  })
+})
+
+describe('Connections: the machine', () => {
+  it('shows how big the VM is and how full', async () => {
+    renderWith(setup().client, <Connections />)
+    const s = await screen.findByRole('region', { name: /your vm/i })
+    expect(within(s).getByText('8 cores')).toBeTruthy()
+    expect(within(s).getByText('32 GB')).toBeTruthy()
+    expect(within(s).getByText('4.0 GB used · 28 GB free')).toBeTruthy()
+    expect(within(s).getByText('e2-standard-8 · Google Cloud, europe-west8-b')).toBeTruthy()
   })
 })

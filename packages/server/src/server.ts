@@ -33,6 +33,7 @@ import { Sessions } from './sessions/index.ts'
 import { type RuntimeExec, Runtimes, systemRuntimeExec } from './runtimes.ts'
 import { Stream } from './stream.ts'
 import { GitHubRepos } from './github.ts'
+import { Voice, voiceEngines } from './voice.ts'
 import { type LoginExec, Logins, systemLoginExec } from './logins.ts'
 import { Terminals } from './terminals.ts'
 import { RelayTunnel } from './tunnel.ts'
@@ -59,6 +60,8 @@ export interface PrincipiadOptions {
   runtimeExec?: RuntimeExec
   /** how logins run their CLIs (tests pass a fake) */
   loginExec?: LoginExec
+  /** tests: a transcriber double */
+  voice?: Voice
   diskUsedPct?: (path: string) => number
   logLevel?: Level
   logWrite?: (line: string) => void
@@ -117,6 +120,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   const terminals = new Terminals(bus)
   const logins = new Logins(core, { claude: core.config.claudeBin, codex: core.config.codexBin, gh: core.config.ghBin, vibiz: core.config.vibizBin }, o.loginExec)
   const github = new GitHubRepos(o.loginExec ?? systemLoginExec, core.config.ghBin, () => clock.now())
+  const voice = o.voice ?? new Voice(voiceEngines(core.config), (m, e) => log.warn(m, e))
   const startedAt = clock.now()
   devices.identity()
 
@@ -139,6 +143,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     terminals,
     logins,
     github,
+    voice,
     importer: o.importer ?? null,
     people: null,
     startedAt,

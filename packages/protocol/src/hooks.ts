@@ -31,6 +31,20 @@ export const ClaudeHookPayload = z.discriminatedUnion('hook_event_name', [
   z.looseObject({ ...base, hook_event_name: z.literal('SubagentStop'), stop_hook_active: z.boolean().optional() }),
   z.looseObject({ ...base, hook_event_name: z.literal('PreCompact'), trigger: z.enum(['manual', 'auto']).or(z.string()) }),
   z.looseObject({ ...base, hook_event_name: z.literal('SessionEnd'), reason: z.string().optional() }),
+  /**
+   * The reply as it is written: one call per batch of finished lines. `message_id` is not the transcript's id; `delta`
+   * is the new text (may be empty on the last batch); `final` marks the message's last batch.
+   */
+  z.looseObject({
+    ...base,
+    hook_event_name: z.literal('MessageDisplay'),
+    message_id: z.string().max(200),
+    index: z.number().int().min(0).max(100_000),
+    final: z.boolean(),
+    delta: z.string(),
+    /** set when a subagent wrote it */
+    agent_id: z.string().optional(),
+  }),
 ])
 export type ClaudeHookPayload = z.infer<typeof ClaudeHookPayload>
 export type ClaudeHookName = ClaudeHookPayload['hook_event_name']
@@ -45,6 +59,7 @@ export const CLAUDE_HOOK_NAMES: readonly ClaudeHookName[] = [
   'SubagentStop',
   'PreCompact',
   'SessionEnd',
+  'MessageDisplay',
 ]
 
 /** Codex `notify`: one JSON argument. Today only agent-turn-complete; other types are accepted and mapped loosely. */
@@ -119,6 +134,7 @@ export function stateFromHook(current: AgentState, hook: HookRequest): StateChan
     case 'PreCompact':
       return { state: 'compacting', reason: null, detail: null }
     case 'SessionEnd':
+    case 'MessageDisplay':
       return null
   }
 }

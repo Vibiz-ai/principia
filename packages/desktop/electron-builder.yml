@@ -18,6 +18,8 @@ mac:
   icon: build/icon.icns
   identity: "Vibiz Inc (49N6AJM729)"
   hardenedRuntime: true
+  extendInfo:
+    NSMicrophoneUsageDescription: Principia uses the microphone when you record a voice message.
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   notarize: false

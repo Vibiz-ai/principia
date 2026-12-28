@@ -1,3 +1,4 @@
+import { isIdleNotice } from '@principia/link/live'
 import { type Agent } from '@principia/protocol'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { errorText, useAction, useClient, useConnection, useEvents } from '../lib/hooks.tsx'
@@ -33,7 +34,7 @@ export function GuestView() {
     else setError(text)
   }, [])
 
-  const { items, loadMore, lastSeq } = useAgentThread(agentId, fail)
+  const { items, live, loadMore, lastSeq } = useAgentThread(agentId, fail)
 
   const loadSelf = useCallback(() => {
     client.cmd('share.self', {}).then((r) => {
@@ -102,9 +103,9 @@ export function GuestView() {
         <ErrorLine text={error ?? action.error} onClose={() => (setError(null), action.clearError())} />
         {view === 'chat' ? (
           <div className="chat-body" aria-live="polite" aria-relevant="additions">
-            <Thread items={items} />
+            <Thread items={items} live={live} />
             {agent && items.length === 0 ? <p className="empty">No messages yet.</p> : null}
-            {agent && (agent.state === 'busy' || agent.state === 'compacting' || agent.state === 'needs_input') && agent.stateDetail ? (
+            {agent && (agent.state === 'busy' || agent.state === 'compacting' || agent.state === 'needs_input') && agent.stateDetail && !isIdleNotice(agent.stateDetail) ? (
               <div className="live-step">
                 <StateTile state={agent.state} />
                 <span className="soft">{agent.stateDetail}</span>

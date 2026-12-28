@@ -8,6 +8,7 @@ import {
   API_PATHS,
   CmdResponse,
   HEADERS,
+  LIVE_TOPIC,
   PROTOCOL_VERSION,
   PrincipiaError,
   StreamServerMsg,
@@ -16,6 +17,7 @@ import {
   type ArgsIn,
   type CmdRequest,
   type CommandName,
+  type LiveMessage,
   type PrincipiaEvent,
   type ResultOf,
   type StreamClientMsg,
@@ -48,6 +50,8 @@ export type ConnectionState = 'connecting' | 'open' | 'closed'
 
 export interface StreamClient {
   onEvent(fn: (e: PrincipiaEvent) => void): () => void
+  /** replies as agents write them (whole so far) */
+  onLive(fn: (l: LiveMessage) => void): () => void
   /** the server no longer has the events we missed: refetch lists */
   onResync(fn: () => void): () => void
   onState(fn: (s: ConnectionState) => void): () => void
@@ -255,6 +259,7 @@ export function createStream(opts: StreamOptions): StreamClient {
  */
 export function createTransportStream(transport: Transport, live: boolean): StreamClient {
   const eventFns = new Set<(e: PrincipiaEvent) => void>()
+  const liveFns = new Set<(l: LiveMessage) => void>()
   const resyncFns = new Set<() => void>()
   const stateFns = new Set<(s: ConnectionState) => void>()
   /** agentId -> handlers and the ring offset seen so far */
@@ -266,7 +271,13 @@ export function createTransportStream(transport: Transport, live: boolean): Stre
   let closed = false
   let retry = 0
   let timer: ReturnType<typeof setTimeout> | null = null
+  let pong: ReturnType<typeof setTimeout> | null = null
+  let pongBy = 0
 
+  const alive = () => {
+    if (pong) clearTimeout(pong)
+    pong = null
+  }
   const setState = (s: ConnectionState) => {
     state = s
     for (const fn of stateFns) fn(s)
@@ -281,7 +292,7 @@ export function createTransportStream(transport: Transport, live: boolean): Stre
         connId = m.connId
         retry = 0
         setState('open')
-        send({ t: 'sub', topics: ['*'], ...(lastSeq !== undefined ? { since: lastSeq } : {}) })
+        send({ t: 'sub', topics: ['*', LIVE_TOPIC], ...(lastSeq !== undefined ? { since: lastSeq } : {}) })
         if (lastSeq === undefined) lastSeq = m.seq
         for (const [agentId, t] of terms) send({ t: 'term.attach', agentId, ...(t.next !== undefined ? { from: t.next } : {}) })
         break
@@ -293,6 +304,9 @@ export function createTransportStream(transport: Transport, live: boolean): Stre
       case 'resync':
         lastSeq = m.seq
         for (const fn of resyncFns) fn()
+        break
+      case 'agent.live':
+        for (const fn of liveFns) fn(m.live)
         break
       case 'term.data': {
         const t = terms.get(m.agentId)
@@ -331,11 +345,13 @@ export function createTransportStream(transport: Transport, live: boolean): Stre
     const c = transport.openStream({
       onOpen: () => {},
       onMessage: (m) => {
+        alive()
         if (!dead && conn === mine) onMessage(m)
       },
       onClose: () => {
         if (dead) return
         dead = true
+        alive()
         if (conn !== mine && mine !== null) return
         conn = null
         connId = null
@@ -343,7 +359,10 @@ export function createTransportStream(transport: Transport, live: boolean): Stre
         if (closed) return
         const delay = Math.min(30_000, 500 * 2 ** retry) * (0.5 + Math.random() / 2)
         retry++
-        timer = setTimeout(connect, delay)
+        timer = setTimeout(() => {
+          timer = null
+          connect()
+        }, delay)
       },
     })
     mine = c
@@ -351,12 +370,54 @@ export function createTransportStream(transport: Transport, live: boolean): Stre
     if (!dead) conn = c
   }
 
+  /**
+   * A laptop or phone that slept can hold a socket that is gone without a close: the chat would just stop updating.
+   * Ask for a pong; none in time means a new connection. While waiting to retry, retry now.
+   */
+  function check(pongMs = 8_000) {
+    if (closed || !live) return
+    if (state === 'closed' && timer) {
+      clearTimeout(timer)
+      timer = null
+      retry = 0
+      connect()
+      return
+    }
+    if (state !== 'open') return
+    const by = Date.now() + pongMs
+    if (pong && pongBy <= by) return
+    alive()
+    pongBy = by
+    send({ t: 'ping', id: Date.now() })
+    pong = setTimeout(() => {
+      pong = null
+      if (closed || state !== 'open') return
+      const c = conn
+      conn = null
+      connId = null
+      c?.close()
+      transport.close()
+      setState('closed')
+      connect()
+    }, pongMs)
+  }
+  // patient: the answer may wait behind an upload
+  const heartbeat = live ? setInterval(() => state === 'open' && check(30_000), 20_000) : undefined
+  const onVisible = () => globalThis.document?.visibilityState === 'visible' && check()
+  globalThis.document?.addEventListener('visibilitychange', onVisible)
+  const onOnline = () => check()
+  globalThis.window?.addEventListener?.('online', onOnline)
+
   connect()
 
   return {
     onEvent(fn) {
       eventFns.add(fn)
       return () => void eventFns.delete(fn)
+    },
+    onLive(fn) {
+      liveFns.add(fn)
+      return () => void liveFns.delete(fn)
     },
     onResync(fn) {
       resyncFns.add(fn)
@@ -392,6 +453,10 @@ export function createTransportStream(transport: Transport, live: boolean): Stre
     close() {
       closed = true
       if (timer) clearTimeout(timer)
+      alive()
+      clearInterval(heartbeat)
+      globalThis.document?.removeEventListener('visibilitychange', onVisible)
+      globalThis.window?.removeEventListener?.('online', onOnline)
       const c = conn
       conn = null
       connId = null
