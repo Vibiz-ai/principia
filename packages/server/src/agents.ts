@@ -102,6 +102,15 @@ const WORKING: readonly AgentState[] = ['busy', 'compacting']
 /** queued messages typed in at once at most (the daemon drops a connection whose line is over its MAX_LINE) */
 const DELIVER_MAX_CHARS = 256 * 1024
 const isTerminal = (s: AgentState): boolean => TERMINAL_AGENT_STATES.includes(s)
+/** Claude Code's notice a minute after a turn ended: it waits, it does not ask */
+const IDLE_NOTICE = /^Claude (Code )?is waiting for your input\.?$/i
+/** Does this change bring a chat the owner marked done back on the lists? Work and questions do; idling or ending does not. */
+function isNews(before: Agent, state: AgentState, reason: StateReason | null, detail: string | null): boolean {
+  if (WORKING.includes(state) || state === 'needs_permission') return true
+  if (state === 'failed') return before.state !== 'failed' && reason !== 'stopped'
+  if (state !== 'needs_input' || IDLE_NOTICE.test(detail?.trim() ?? '')) return false
+  return before.state !== 'needs_input' || before.stateDetail !== detail
+}
 const LOG_MARK_EVERY_MS = 1000
 const TRANSCRIPT_READ_MAX = 4 * 1024 * 1024
 const TRANSCRIPT_TEXT_MAX = 8000
@@ -267,6 +276,30 @@ export class Agents {
     const now = iso(this.core.clock.now())
     this.core.db.run('UPDATE agents SET pinned_at = :at, updated_at = :now WHERE id = :id', { id, at: pinned ? now : null, now })
     const out = this.get(id)
+    this.core.bus.publish({ type: 'agent.updated', agent: out })
+    return out
+  }
+
+  /**
+   * The owner is done with this chat: it leaves the lists, with what it asked for, until something new happens in it.
+   * It is not stopped. An approval still has to be decided.
+   */
+  clear(id: string, cleared: boolean): Agent {
+    const before = this.get(id)
+    if (cleared) {
+      if (this.core.db.get(`SELECT 1 FROM approvals WHERE agent_id = :id AND status = 'pending'`, { id })) {
+        throw new PrincipiaError('conflict', 'this chat is waiting for an approval: allow or deny it first', { hint: 'use approval.decide' })
+      }
+      this.d.inbox.resolveWhere({ agentId: id })
+    }
+    if (Boolean(before.clearedAt) === cleared) return before
+    // updated_at stays: clearing is not news from the chat
+    this.core.db.run('UPDATE agents SET cleared_at = :at WHERE id = :id', { id, at: cleared ? iso(this.core.clock.now()) : null })
+    const out = this.get(id)
+    // brought back: what it still waits for is asked again
+    if (!cleared && out.state === 'needs_input' && !this.d.inbox.hasOpen('needs_input', { agentId: id })) {
+      this.d.inbox.create({ kind: 'needs_input', title: `${out.name} needs your input`, body: out.stateDetail ?? '', agentId: id })
+    }
     this.core.bus.publish({ type: 'agent.updated', agent: out })
     return out
   }
@@ -829,9 +862,11 @@ export class Agents {
       `UPDATE agents SET state = :state, state_reason = :reason, state_detail = :detail, updated_at = :now,
          ended_at = CASE WHEN :terminal = 1 THEN :now ELSE NULL END,
          work_ms = work_ms + :addMs, active_since = :activeSince,
-         resume_pending = CASE WHEN :state IN ('done','failed') THEN 0 ELSE resume_pending END WHERE id = :id`,
+         resume_pending = CASE WHEN :state IN ('done','failed') THEN 0 ELSE resume_pending END,
+         cleared_at = CASE WHEN :news = 1 THEN NULL ELSE cleared_at END WHERE id = :id`,
       {
         id: agentId,
+        news: isNews(before, state, reason, detail) ? 1 : 0,
         state,
         reason,
         detail: detail === null ? null : redactor.string(detail).slice(0, 2000),
@@ -842,7 +877,7 @@ export class Agents {
       },
     )
     const a = this.get(agentId)
-    if (before.state === a.state && before.stateReason === a.stateReason && before.stateDetail === a.stateDetail) return a
+    if (before.state === a.state && before.stateReason === a.stateReason && before.stateDetail === a.stateDetail && before.clearedAt === a.clearedAt) return a
     bus.publish({ type: 'agent.updated', agent: a })
     if (before.state !== state) this.sideEffects(before, a)
     return a
@@ -853,7 +888,7 @@ export class Agents {
     // a question only stands while the agent is still waiting: once it works, idles or ends, the item is stale
     if (a.state !== 'needs_input' && a.state !== 'needs_permission') inbox.resolveWhere({ agentId: a.id, kind: 'needs_input' })
     if (a.state === 'busy' || a.state === 'compacting' || isTerminal(a.state)) inbox.resolveWhere({ agentId: a.id, kind: 'stuck' })
-    if (a.state === 'needs_input' && !inbox.hasOpen('needs_input', { agentId: a.id })) {
+    if (a.state === 'needs_input' && !a.clearedAt && !inbox.hasOpen('needs_input', { agentId: a.id })) {
       inbox.create({ kind: 'needs_input', title: `${a.name} needs your input`, body: a.stateDetail ?? '', agentId: a.id })
     }
     if (a.state === 'failed' && a.stateReason !== 'stopped') {

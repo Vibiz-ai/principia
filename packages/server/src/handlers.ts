@@ -239,6 +239,9 @@ export function buildHandlers(s: Services): HandlerTable {
     async 'agent.wait'(a) {
       return s.agents.wait(a.agentId, a.until, a.timeoutS)
     },
+    async 'agent.clear'(a) {
+      return s.agents.clear(a.agentId, a.cleared)
+    },
     async 'agent.stop'(a) {
       return s.agents.stopAgent(a.agentId, { state: 'done', reason: 'stopped', detail: a.reason ?? null })
     },

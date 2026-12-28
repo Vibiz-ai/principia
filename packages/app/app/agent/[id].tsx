@@ -32,7 +32,7 @@ import { ago, colors, fonts, STATE_COLOR, STATE_LABEL } from '../../src/ui/theme
 const PAGE = 500
 
 function useAgent(agentId: string) {
-  const { client, stream, resyncs } = useReady()
+  const { client, stream, resyncs, connected } = useReady()
   const [agent, setAgent] = useState<Agent | null>(null)
   const [items, setItems] = useState<TranscriptItem[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -80,8 +80,9 @@ function useAgent(agentId: string) {
     lastSeq.current = -1
     setItems([])
     setLive([])
-    void refresh()
-  }, [agentId, refresh, resyncs])
+  }, [agentId])
+  // on open, and again after a lost connection: only what is new is added, so nothing blinks
+  useEffect(() => void refresh(), [refresh, resyncs, connected])
 
   useEffect(
     () =>
@@ -535,7 +536,7 @@ function AgentScreen() {
       ) : (
         <>
           {agent?.procId ? (
-            <TerminalView agentId={id} take={take} />
+            <TerminalView key={agent.procId} agentId={id} take={take} />
           ) : (
             <View style={{ flex: 1, justifyContent: 'center' }}>
               <Text style={[s.muted, { textAlign: 'center' }]}>Not running. A message starts it again.</Text>

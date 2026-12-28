@@ -171,4 +171,8 @@ CREATE INDEX agents_session ON agents(session_id) WHERE session_id IS NOT NULL;
 UPDATE agents SET limits = json_set(limits, '$.memoryMaxMb', 12288) WHERE json_extract(limits, '$.memoryMaxMb') = 4096;
 UPDATE routines SET limits = json_set(limits, '$.memoryMaxMb', 12288) WHERE json_extract(limits, '$.memoryMaxMb') = 4096;
 `,
+  // 9: chats the owner marked done (agent.clear) stay off the chat lists until something new happens in them
+  `
+ALTER TABLE agents ADD COLUMN cleared_at TEXT;
+`,
 ]

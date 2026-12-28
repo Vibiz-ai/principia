@@ -62,12 +62,15 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
   // a worker shows under its own name only when it needs you, is pinned, or is searched for
   const top = rest.filter((a) => q || !a.parentId)
   const working = top.filter(isWorking)
-  const recent = top.filter((a) => !isWorking(a) && !TERMINAL_AGENT_STATES.includes(a.state))
-  const done = top.filter((a) => TERMINAL_AGENT_STATES.includes(a.state))
+  // marked done here or on the phone: with the finished ones until something new happens in it
+  const finishedNow = (a: Agent) => TERMINAL_AGENT_STATES.includes(a.state) || !!a.clearedAt
+  const recent = top.filter((a) => !isWorking(a) && !finishedNow(a))
+  const done = top.filter((a) => !isWorking(a) && finishedNow(a))
 
-  const clear = async (items: InboxItem[]) => {
-    for (const i of items) await action.run(`resolve:${i.id}`, 'inbox.resolve', { itemId: i.id })
+  const clear = async (a: Agent) => {
+    await action.run(`clear:${a.id}`, 'agent.clear', { agentId: a.id })
     d.inbox.reload()
+    d.list.reload()
   }
 
   const row = (a: Agent) => {
@@ -96,8 +99,8 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
             </span>
           </span>
         </a>
-        {ask && !ask.approval && ask.items.length ? (
-          <button type="button" className="tl-clear" aria-label={`Clear: ${a.name}`} title="Clear from Needs you" disabled={ask.items.some((i) => action.busy(`resolve:${i.id}`))} onClick={() => void clear(ask.items)}>
+        {!isWorking(a) && !ask?.approval && (ask || (!a.pinnedAt && !finishedNow(a))) ? (
+          <button type="button" className="tl-clear" aria-label={`Done: ${a.name}`} title="Done: moves to Finished until something new happens" disabled={action.busy(`clear:${a.id}`)} onClick={() => void clear(a)}>
             <CheckIcon size={14} width={2.2} />
           </button>
         ) : null}

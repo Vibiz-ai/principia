@@ -45,6 +45,53 @@ describe('agent.pin', () => {
   })
 })
 
+describe('agent.clear', () => {
+  const idle = { hook_event_name: 'Notification', message: 'Claude is waiting for your input', notification_type: 'idle_prompt' }
+  const asks = async (h: Harness) => (await h.ok('inbox.list', {})).items.filter((i: any) => i.kind === 'needs_input')
+
+  it('takes a chat and its ask off the lists without stopping it, and Undo asks again', async () => {
+    h = await harness()
+    const { a } = await launch(h)
+    await hook(h, a.id, { hook_event_name: 'Stop' })
+    await hook(h, a.id, idle)
+    expect(await asks(h)).toHaveLength(1)
+    const c = await h.ok('agent.clear', { agentId: a.id })
+    expect(c).toMatchObject({ state: 'needs_input', clearedAt: '2026-12-18T08:00:00.000Z' })
+    expect(c.procId).not.toBeNull()
+    expect(await asks(h)).toHaveLength(0)
+    expect((await h.ok('agent.clear', { agentId: a.id, cleared: false })).clearedAt).toBeNull()
+    expect(await asks(h)).toHaveLength(1)
+  })
+
+  it('stays off when it only idles, and comes back when it works or asks something', async () => {
+    h = await harness()
+    const { a } = await launch(h)
+    await hook(h, a.id, { hook_event_name: 'Stop' })
+    await h.ok('agent.clear', { agentId: a.id })
+    await hook(h, a.id, idle)
+    expect(state(h, a.id)).toMatchObject({ state: 'needs_input', clearedAt: '2026-12-18T08:00:00.000Z' })
+    expect(await asks(h)).toHaveLength(0)
+    await hook(h, a.id, { hook_event_name: 'UserPromptSubmit', prompt: 'go on' })
+    expect(state(h, a.id)).toMatchObject({ state: 'busy', clearedAt: null })
+    await hook(h, a.id, { hook_event_name: 'Stop' })
+    await h.ok('agent.clear', { agentId: a.id })
+    await hook(h, a.id, { ...idle, message: 'Which database?' })
+    expect(state(h, a.id).clearedAt).toBeNull()
+    expect(await asks(h)).toHaveLength(1)
+  })
+
+  it('stays off when it is stopped, and is for the owner only', async () => {
+    h = await harness()
+    const { a } = await launch(h)
+    const r = (await h.call('agent.clear', { agentId: a.id }, { caller: { kind: 'agent', agent: state(h, a.id) } })) as any
+    expect(r.error.code).toBe('forbidden')
+    await hook(h, a.id, { hook_event_name: 'Stop' })
+    await h.ok('agent.clear', { agentId: a.id })
+    await h.ok('agent.stop', { agentId: a.id })
+    expect(state(h, a.id)).toMatchObject({ state: 'done', clearedAt: '2026-12-18T08:00:00.000Z' })
+  })
+})
+
 describe('agent.later', () => {
   it('delivers at its time like agent.send (typed in when idle), once', async () => {
     h = await harness()

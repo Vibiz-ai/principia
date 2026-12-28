@@ -176,6 +176,8 @@ export const Agent = z.object({
   endedAt: Timestamp.nullable(),
   /** pinned to the top of the chat list (agent.pin); null: not pinned */
   pinnedAt: Timestamp.nullable(),
+  /** the owner marked it done (agent.clear): off the chat lists until something new happens in it */
+  clearedAt: Timestamp.nullable().default(null),
 })
 export type Agent = z.infer<typeof Agent>
 

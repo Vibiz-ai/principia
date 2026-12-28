@@ -1,6 +1,7 @@
 /**
  * Home: every agent is a chat (Grok Bot / OpenBot). "Needs you" on top with one action per item, then the pinned
- * chats, then the agents by status (Orca): working, then done. A row's preview is what the agent does right now.
+ * chats, then the agents by status (Orca): working, then the rest. A row's preview is what the agent does right now.
+ * Drag a row to the left when you are done with it: it leaves the list until something new happens in it.
  */
 import { isIdleNotice, stateNote } from '@principia/link/live'
 import { TERMINAL_AGENT_STATES, type Agent, type Approval, type InboxItem, type InboxKind } from '@principia/protocol'
@@ -8,6 +9,7 @@ import { router } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Pressable, RefreshControl, SectionList, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { canClear, hideMarked, stillMarked } from '../src/lib/cleared.ts'
 import { splitPinned } from '../src/lib/pins.ts'
 import { needsPresence } from '../src/lib/presence.ts'
 import { setBadge } from '../src/native/push.ts'
@@ -19,6 +21,7 @@ import { useDrawer } from '../src/ui/Drawer.tsx'
 import { MenuIcon, PlusIcon, SearchIcon, XIcon } from '../src/ui/icons.tsx'
 import { Avatar, Empty, ErrorLine, IconButton, Kicker, s } from '../src/ui/kit.tsx'
 import { paired } from '../src/ui/Paired.tsx'
+import { SwipeDone } from '../src/ui/SwipeDone.tsx'
 import { ago, colors, fonts, STATE_COLOR, STATE_LABEL } from '../src/ui/theme.ts'
 
 /** Inbox kinds that ask for a decision or an answer: shown with a white chip. */
@@ -56,7 +59,48 @@ function Home() {
   )
   const reload = useCallback(() => void q.reload(), [q.reload])
   const { decide, busy } = useDecide(reload)
-  const chatMenu = useChatMenu(reload)
+
+  // chats and asks marked done here: off the list at once, with a few seconds to undo
+  const [marks, setMarks] = useState<ReadonlySet<string>>(new Set())
+  const [undo, setUndo] = useState<{ id: string; name: string } | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const unmark = (id: string) => setMarks((m) => new Set([...m].filter((x) => x !== id)))
+  useEffect(() => {
+    if (q.data) setMarks((m) => (m.size ? stillMarked(m, q.data!.agents, q.data!.inbox) : m))
+  }, [q.data])
+  useEffect(() => {
+    if (!undo) return
+    const t = setTimeout(() => setUndo(null), 6000)
+    return () => clearTimeout(t)
+  }, [undo])
+  const mark = async (id: string, run: () => Promise<unknown>) => {
+    setMarks((m) => new Set(m).add(id))
+    try {
+      await run()
+      reload()
+      // the list says so itself by now; a chat that already has news must not stay hidden
+      setTimeout(() => unmark(id), 4000)
+      return true
+    } catch (e) {
+      unmark(id)
+      Alert.alert('Not cleared', e instanceof Error ? e.message : String(e))
+      return false
+    }
+  }
+  const done = async (a: Agent) => {
+    if (await mark(a.id, () => client.cmd('agent.clear', { agentId: a.id }))) setUndo({ id: a.id, name: a.name })
+  }
+  const bringBack = async (id: string) => {
+    setUndo(null)
+    try {
+      await client.cmd('agent.clear', { agentId: id, cleared: false })
+    } catch (e) {
+      Alert.alert('Not brought back', e instanceof Error ? e.message : String(e))
+    }
+    unmark(id)
+    reload()
+  }
+  const chatMenu = useChatMenu(reload, (a) => void done(a))
 
   // seen on screen = read; the badge counts what is still unresolved
   const marked = useRef(new Set<string>())
@@ -71,7 +115,7 @@ function Home() {
 
   const sections = useMemo(() => {
     if (!q.data) return []
-    const d = q.data
+    const d = { ...q.data, ...hideMarked(marks, q.data.agents, q.data.inbox, !!query) }
     const byId = new Map(d.agents.map((a) => [a.id, a]))
     const workers = new Map<string, number>()
     for (const a of d.agents) if (a.parentId && !TERMINAL_AGENT_STATES.includes(a.state)) workers.set(a.parentId, (workers.get(a.parentId) ?? 0) + 1)
@@ -89,9 +133,10 @@ function Home() {
     const asking = new Set(needs.map((n) => (n.kind === 'need' ? n.item.agentId : null)))
     const top = matching.filter((a) => !a.parentId && !a.pinnedAt && (!asking.has(a.id) || a.state === 'busy' || a.state === 'compacting'))
     const row = (a: Agent): Row => ({ kind: 'agent', agent: a, project: d.projects.get(a.projectId) ?? '', workers: workers.get(a.id) ?? 0 })
-    const live = top.filter((a) => !TERMINAL_AGENT_STATES.includes(a.state) && a.state !== 'idle').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    const isLive = (a: Agent) => a.state === 'busy' || a.state === 'compacting' || a.state === 'needs_permission'
+    const live = top.filter(isLive).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     const rest = top
-      .filter((a) => TERMINAL_AGENT_STATES.includes(a.state) || a.state === 'idle')
+      .filter((a) => !isLive(a))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, 30)
 
@@ -101,19 +146,13 @@ function Home() {
     if (live.length) out.push({ key: 'live', title: `Working · ${live.length}`, data: live.map(row) })
     if (rest.length) out.push({ key: 'rest', title: 'Earlier', data: rest.map(row) })
     return out
-  }, [q.data, query])
+  }, [q.data, query, marks])
 
   const working = q.data?.agents.filter((a) => a.state === 'busy' || a.state === 'compacting').length ?? 0
   const spent = q.data?.agents.reduce((n, a) => n + a.costUsdToday, 0) ?? 0
 
-  const resolve = async (item: InboxItem) => {
-    try {
-      await client.cmd('inbox.resolve', { itemId: item.id })
-      reload()
-    } catch (e) {
-      Alert.alert('Not cleared', e instanceof Error ? e.message : String(e))
-    }
-  }
+  /** done with what asks: its whole chat, or the item alone when it has none (or the chat works on something else) */
+  const clear = (item: InboxItem, agent: Agent | undefined) => (agent && canClear(agent) ? done(agent) : mark(item.id, () => client.cmd('inbox.resolve', { itemId: item.id })))
 
   const renderNeed = (r: Extract<Row, { kind: 'need' }>) => {
     const { item, agent, approval } = r
@@ -123,14 +162,14 @@ function Home() {
     let chip: { label: string; run: () => void; busy?: boolean }
     if (approval) chip = { label: needsPresence(approval) ? 'Approve ·  Face ID' : 'Approve', run: () => void decide(approval, 'approve'), busy: busy === approval.id }
     else if (item.kind === 'needs_input' || item.kind === 'peer_request') chip = { label: 'Answer', run: open }
-    else chip = { label: 'Clear', run: () => void resolve(item) }
+    else chip = { label: 'Clear', run: () => void clear(item, agent) }
     const strong = ASKS.includes(item.kind)
-    return (
-      <Pressable onPress={open} onLongPress={() => void resolve(item)} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]}>
+    const body = (
+      <Pressable onPress={open} onLongPress={() => (agent ? chatMenu(agent, { withOpen: true }) : undefined)} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]}>
         <Avatar name={name} image={agent?.avatar} state={agent?.state ?? (item.kind === 'failed' ? 'failed' : 'needs_input')} />
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-            <Text style={s.title} numberOfLines={1}>
+            <Text style={[s.title, { flexShrink: 1 }]} numberOfLines={1}>
               {name}
             </Text>
             <Text style={[s.muted, { fontSize: 12 }]}>{ago(item.createdAt)}</Text>
@@ -157,12 +196,19 @@ function Home() {
         </Pressable>
       </Pressable>
     )
+    // an approval is decided, not cleared
+    if (item.approvalId) return body
+    return (
+      <SwipeDone name={name} onDone={() => void clear(item, agent)} onDragging={setDragging}>
+        {body}
+      </SwipeDone>
+    )
   }
 
   const renderAgent = (r: Extract<Row, { kind: 'agent' }>) => {
     const a = r.agent
     const now = stateNote(a)
-    return (
+    const body = (
       <Pressable onPress={() => router.push(`/agent/${a.id}`)} onLongPress={() => chatMenu(a, { withOpen: true })} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]}>
         <Avatar name={a.name} image={a.avatar} state={a.state} />
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -185,6 +231,13 @@ function Home() {
           </Text>
         </View>
       </Pressable>
+    )
+    // a pinned chat is kept on purpose, a working one is not done
+    if (a.pinnedAt || a.clearedAt || !canClear(a)) return body
+    return (
+      <SwipeDone name={a.name} onDone={() => void done(a)} onDragging={setDragging}>
+        {body}
+      </SwipeDone>
     )
   }
 
@@ -227,6 +280,7 @@ function Home() {
       <SectionList
         sections={sections}
         keyExtractor={(r) => (r.kind === 'need' ? r.item.id : r.agent.id)}
+        scrollEnabled={!dragging}
         stickySectionHeadersEnabled={false}
         refreshControl={<RefreshControl refreshing={q.loading && !!q.data} onRefresh={reload} tintColor={colors.ink} />}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 24 }}
@@ -251,6 +305,16 @@ function Home() {
         }
         ListFooterComponent={q.data ? <ErrorLine text={q.error} /> : undefined}
       />
+      {undo ? (
+        <View style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 12, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 50, paddingLeft: 18, paddingRight: 6, borderRadius: 25, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.glassLine }}>
+          <Text style={{ flex: 1, fontSize: 14, color: colors.soft }} numberOfLines={1}>
+            Done: {undo.name}
+          </Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Undo: ${undo.name}`} onPress={() => void bringBack(undo.id)} style={{ paddingHorizontal: 14, height: 40, justifyContent: 'center' }}>
+            <Text style={{ fontSize: 14, fontWeight: '600', color: colors.ink }}>Undo</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   )
 }

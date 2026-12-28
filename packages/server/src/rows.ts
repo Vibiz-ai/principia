@@ -65,6 +65,7 @@ export function toAgent(r: Row): Agent {
     endedAt: ns(r.ended_at),
     avatar: ns(r.avatar),
     pinnedAt: ns(r.pinned_at),
+    clearedAt: ns(r.cleared_at),
   }
 }
 

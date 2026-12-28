@@ -15,7 +15,7 @@ describe('direct transport', () => {
     expect(res.status).toBe('ok')
     expect(calls[0]!.url).toBe('http://vm.ts.net:7433/v1/cmd')
     expect(calls[0]!.init.headers).toMatchObject({ authorization: 'Bearer tok', 'x-principia-protocol': '2.0' })
-    expect(JSON.parse(calls[0]!.init.body)).toEqual({ cmd: 'status', args: {}, wait: 0 })
+    expect(JSON.parse(calls[0]!.init.body!)).toEqual({ cmd: 'status', args: {}, wait: 0 })
   })
   it('turns network failures and non-principiad answers into TransportError', async () => {
     const down = new DirectTransport({ baseUrl: 'http://x', token: 't', fetch: async () => { throw new Error('ECONNREFUSED') }, ws: (u) => new FakeWs(u) })
