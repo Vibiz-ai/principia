@@ -61,7 +61,7 @@ export class EventStream {
   start(): void {
     if (!this.stopped) return
     this.stopped = false
-    this.heartbeat = setInterval(() => this.connected && this.check(this.o.heartbeatPongMs ?? 30_000), this.o.heartbeatMs ?? 20_000)
+    this.heartbeat = setInterval(() => this.connected && this.check(this.routinePongMs(), true), this.o.heartbeatMs ?? 10_000)
     this.open()
   }
 
@@ -70,7 +70,7 @@ export class EventStream {
    * would just stop updating. Call it when the app comes back; no answer in time means a new connection, and a wait
    * between retries is cut short.
    */
-  check(pongMs = this.o.pongMs ?? 8_000): void {
+  check(pongMs = this.o.pongMs ?? 8_000, routine = false): void {
     if (this.stopped) return
     if (!this.connected) {
       if (this.timer === null) return
@@ -89,8 +89,15 @@ export class EventStream {
     this.pong = setTimeout(() => {
       this.pong = null
       if (this.stopped || !this.connected) return
+      // an upload began meanwhile, and the answer waits behind it
+      if (routine && pongMs < this.routinePongMs()) return this.check(this.routinePongMs(), true)
       this.restart()
     }, pongMs)
+  }
+
+  /** With nothing on its way, an answer is quick or the connection is gone. */
+  private routinePongMs(): number {
+    return this.o.transport.inflight === 0 ? (this.o.pongMs ?? 8_000) : (this.o.heartbeatPongMs ?? 30_000)
   }
 
   /** Drops the connection and opens a new one now: for an app that was away long enough for its socket to be dead. */

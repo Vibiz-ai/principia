@@ -99,4 +99,24 @@ describe('failover while the app loads several things at once', () => {
     await call
     expect(lost).toHaveLength(1)
   })
+
+  it('notices a silent loss in seconds, but lets a slow upload finish', async () => {
+    const quiet = lab()
+    const s = new EventStream({ transport: quiet.f })
+    s.start()
+    quiet.streams[0]!.h.onMessage(hello)
+    await vi.advanceTimersByTimeAsync(18_500)
+    expect(quiet.streams).toHaveLength(2)
+    s.stop()
+
+    const busy = lab()
+    const s2 = new EventStream({ transport: busy.f })
+    s2.start()
+    busy.streams[0]!.h.onMessage(hello)
+    await vi.advanceTimersByTimeAsync(12_000)
+    vi.spyOn(busy.f, 'inflight', 'get').mockReturnValue(1)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(busy.streams).toHaveLength(1)
+    s2.stop()
+  })
 })

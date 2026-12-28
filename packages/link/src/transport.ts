@@ -43,6 +43,8 @@ export interface StreamHandlers {
 
 export interface Transport {
   readonly kind: 'relay' | 'direct'
+  /** commands on their way now, when it counts them: a pong may wait behind an upload */
+  readonly inflight?: number
   call(req: CmdRequest): Promise<CmdResponse>
   openStream(h: StreamHandlers): StreamConn
   close(): void
@@ -57,6 +59,7 @@ export class FailoverTransport implements Transport {
   private readonly factories: Array<() => Transport>
   private current: Transport | null = null
   private index = 0
+  private calls = 0
   /** the open stream and the transport it runs on */
   private stream: { on: Transport; lost: (reason: string) => void } | null = null
   constructor(factories: Array<() => Transport>) {
@@ -65,6 +68,9 @@ export class FailoverTransport implements Transport {
   }
   get kind(): 'relay' | 'direct' {
     return this.active().kind
+  }
+  get inflight(): number {
+    return this.calls
   }
   private active(): Transport {
     if (!this.current) this.current = this.factories[this.index]!()
@@ -81,6 +87,14 @@ export class FailoverTransport implements Transport {
     s?.lost(reason)
   }
   async call(req: CmdRequest): Promise<CmdResponse> {
+    this.calls++
+    try {
+      return await this.tryAll(req)
+    } finally {
+      this.calls--
+    }
+  }
+  private async tryAll(req: CmdRequest): Promise<CmdResponse> {
     let lastError: unknown
     for (let tried = 0; tried < this.factories.length; tried++) {
       const t = this.active()
