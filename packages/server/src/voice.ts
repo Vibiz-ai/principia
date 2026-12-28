@@ -1,7 +1,7 @@
 /**
  * Voice notes to text. A recording arrives in parts (one relay frame each), is put together in memory, and goes to the
  * first engine that answers:
- *   gemini  Vertex AI with the owner's Google Cloud API key; told the owner's project names, so they are spelled right
+ *   gemini  the Gemini API with the owner's Google Cloud API key; told the owner's project names, so they are spelled right
  *   vibiz   `vibiz transcribe`, with the server's own vibiz login
  * Audio is never logged or stored; the vibiz CLI reads a 0600 temp file that is removed right after.
  */
@@ -100,7 +100,7 @@ export function geminiEngine(o: { apiKey: string; model: string; fetch?: typeof 
   return {
     name: 'gemini',
     async transcribe(audio, mime, words) {
-      const res = await (o.fetch ?? fetch)(`https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(o.model)}:generateContent`, {
+      const res = await (o.fetch ?? fetch)(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(o.model)}:generateContent`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': o.apiKey },
         body: JSON.stringify({
