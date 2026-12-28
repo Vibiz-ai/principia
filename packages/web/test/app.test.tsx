@@ -88,6 +88,26 @@ describe('App shell', () => {
     expect(container.querySelector('.app')!.classList.contains('drawer-open')).toBe(false)
   })
 
+  it('asks before signing out', async () => {
+    const empty = () => ({ items: [], next: null })
+    const m = mockClient({ status: () => status(0), 'approval.list': empty, 'inbox.list': empty, 'agent.list': empty, 'project.list': empty, 'queue.status': () => queueOk })
+    const out = vi.fn()
+    renderWith(m.client, <App onSignOut={out} />)
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    open()
+    const dialog = screen.getByRole('alertdialog', { name: 'Sign out?' })
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    open()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(out).not.toHaveBeenCalled()
+    open()
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Sign out' }))
+    expect(out).toHaveBeenCalledTimes(1)
+  })
+
   it('tells the owner when the device token stopped working', async () => {
     const { PrincipiaError } = await import('@principia/protocol')
     const m = mockClient({
