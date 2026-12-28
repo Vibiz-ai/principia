@@ -8,7 +8,7 @@ import { isIdleNotice, mergeLive, visibleLive } from '@principia/link/live'
 import { TERMINAL_AGENT_STATES, isRetryable, PrincipiaError, writerId, type Agent, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { newIdempotencyKey } from '../lib/client.ts'
-import { errorText, useAction, useClient, useEvents, useQuery } from '../lib/hooks.tsx'
+import { errorText, useAction, useClient, useEvents, useQuery, useWide } from '../lib/hooks.tsx'
 import { ApprovalCard } from './Approval.tsx'
 import { fileToAvatar } from './avatar.ts'
 import {
@@ -29,6 +29,7 @@ import {
   TerminalIcon,
 } from './kit.tsx'
 import { laterLabel, quickPicks } from './later.ts'
+import { shortModel } from './ChatSidebar.tsx'
 import { Markdown } from './Markdown.tsx'
 import { pendingOutgoing, type Outgoing } from './outbox.ts'
 import { RepeatDialog } from './Repeat.tsx'
@@ -235,6 +236,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const [renaming, setRenaming] = useState<string | null>(null)
   const [repeat, setRepeat] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+  const wide = useWide()
   const end = useRef<HTMLDivElement>(null)
   /** follow the newest text, unless the reader scrolled up */
   const follow = useRef(true)
@@ -396,7 +398,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   return (
     <div className="chat">
       <header className="chat-head">
-        <a className="icon-btn" href="#/" aria-label="Back to chats" title="Back to chats">
+        <a className="icon-btn chat-back" href="#/" aria-label="Back to chats" title="Back to chats">
           <BackIcon size={20} width={2} />
         </a>
         {agent ? <Avatar name={agent.name} image={agent.avatar} state={agent.state} size={38} /> : null}
@@ -421,10 +423,13 @@ export function AgentDetail({ agentId }: { agentId: string }) {
             </form>
           ) : (
             <>
-              <h1 className="chat-name">{agent?.name ?? 'Agent'}</h1>
+              <div className="chat-line">
+                {wide && project.data ? <span className="crumb">{project.data.name} /</span> : null}
+                <h1 className="chat-name">{agent?.name ?? 'Agent'}</h1>
+              </div>
               <p className="muted small clip">
                 {agent ? <StateText state={agent.state} /> : null}
-                {project.data ? ` · ${project.data.name}` : ''}
+                {project.data && !wide ? ` · ${project.data.name}` : ''}
                 {agent ? ` · ${agent.cli}${agent.model ? ` · ${agent.model}` : ''}` : ''}
                 {agent && agent.costUsdToday > 0 ? ` · $${agent.costUsdToday.toFixed(2)} today` : ''}
               </p>
@@ -589,6 +594,9 @@ export function AgentDetail({ agentId }: { agentId: string }) {
             }
           }}
         />
+        <span className="composer-meta composer-info" aria-hidden="true">
+          {agent ? `${agent.cli}${agent.model ? `/${shortModel(agent.model)}` : ''}${agent.permissionMode ? ` · ${agent.permissionMode}` : ''}` : ''}
+        </span>
         <MicButton voice={voice} />
         {text.trim() ? <LaterMenu disabled={!text.trim()} busy={false} onPick={(at) => void later(at)} /> : null}
         {text.trim() || !working ? (

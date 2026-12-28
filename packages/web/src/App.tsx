@@ -1,11 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { PrincipiaClient } from './lib/client.ts'
-import { errorText, useConnection, useEvents, useQuery, useRoute } from './lib/hooks.tsx'
+import { errorText, useConnection, useEvents, useQuery, useRoute, useWide } from './lib/hooks.tsx'
 import { desktop } from './lib/desktop.ts'
 import { pairBrowser, parsePairingUri } from './lib/pairing.ts'
 import { useServers } from './lib/servers.tsx'
 import { AgentDetail } from './screens/AgentDetail.tsx'
 import { Chats } from './screens/Chats.tsx'
+import { ChatSidebar } from './screens/ChatSidebar.tsx'
+import { NewChat } from './screens/NewChat.tsx'
 import { Library } from './screens/Library.tsx'
 import { SessionDetail, Sessions } from './screens/Sessions.tsx'
 import { sessionKeyFromRoute } from './screens/sessions.ts'
@@ -49,14 +51,23 @@ function placeOf(first: string | undefined): Place {
   }
 }
 
-/** The phone's drawer as a sidebar: the server on top, then the places; Sign out at the bottom. */
-function Sidebar({ place, needs, onSignOut, onNavigate }: { place: Place; needs: number; onSignOut?: (() => void) | undefined; onNavigate: () => void }) {
+/**
+ * Narrow: the phone's drawer, the server on top, then the places. Wide: the chats themselves, with the places as a row
+ * of icons at the bottom.
+ */
+function Sidebar({ place, needs, wide, agentId, onSignOut, onNavigate }: { place: Place; needs: number; wide: boolean; agentId: string | null; onSignOut?: (() => void) | undefined; onNavigate: () => void }) {
   const conn = useConnection()
   const servers = useServers()
   const name = loadServerInfo().serverName ?? 'Principia'
   const connText = conn === 'open' ? 'Online' : conn === 'connecting' ? 'Connecting…' : 'Offline · reconnecting'
+  const signOut = onSignOut ? (
+    <button type="button" className="place" onClick={onSignOut} title={wide ? 'Sign out' : undefined}>
+      <ExitIcon size={20} />
+      <span className="place-label">Sign out</span>
+    </button>
+  ) : null
   return (
-    <div className="sidebar-inner">
+    <div className={`sidebar-inner${wide ? ' sidebar-wide' : ''}`}>
       {servers ? (
         // the Mac app: the server name is a switcher (VM / This Mac)
         <ServerSwitcher />
@@ -72,9 +83,10 @@ function Sidebar({ place, needs, onSignOut, onNavigate }: { place: Place; needs:
         </div>
       </div>
       )}
-      <nav aria-label="Sections" className="places">
-        {PLACES.map((p) => (
-          <a key={p.id} href={`#/${p.id === 'chats' ? '' : p.id}`} className={`place${place === p.id ? ' on' : ''}`} aria-current={place === p.id ? 'page' : undefined} onClick={onNavigate}>
+      {wide ? <ChatSidebar agentId={agentId} onNavigate={onNavigate} /> : null}
+      <nav aria-label="Sections" className={wide ? 'places-row' : 'places'}>
+        {PLACES.filter((p) => !wide || p.id !== 'chats').map((p) => (
+          <a key={p.id} href={`#/${p.id === 'chats' ? '' : p.id}`} className={`place${place === p.id ? ' on' : ''}`} aria-current={place === p.id ? 'page' : undefined} title={wide ? p.label : undefined} onClick={onNavigate}>
             {p.icon}
             <span className="place-label">{p.label}</span>
             {p.id === 'chats' && needs > 0 ? (
@@ -84,20 +96,21 @@ function Sidebar({ place, needs, onSignOut, onNavigate }: { place: Place; needs:
             ) : null}
           </a>
         ))}
+        {wide ? signOut : null}
       </nav>
-      <span className="grow" />
-      {onSignOut ? (
-        <button type="button" className="place" onClick={onSignOut}>
-          <ExitIcon size={20} />
-          <span className="place-label">Sign out</span>
-        </button>
-      ) : null}
+      {wide ? null : (
+        <>
+          <span className="grow" />
+          {signOut}
+        </>
+      )}
     </div>
   )
 }
 
 export function App({ onSignOut }: { onSignOut?: () => void }) {
   const [parts, go] = useRoute()
+  const wide = useWide()
   const place = placeOf(parts[0])
   const agentId = parts[0] === 'agents' && parts[1] ? parts[1] : null
   const sessionKey = parts[0] === 'sessions' ? sessionKeyFromRoute(parts[1]) : null
@@ -138,6 +151,8 @@ export function App({ onSignOut }: { onSignOut?: () => void }) {
   else if (place === 'schedule') screen = <Schedule go={go} />
   else if (place === 'projects') screen = <Projects go={go} />
   else if (place === 'connections') screen = <Connections />
+  // wide: the chats are in the sidebar, so home is a new one (#/inbox keeps the full list of what needs you)
+  else if (wide && parts[0] !== 'inbox') screen = <NewChat go={go} />
   else screen = <Chats />
 
   return (
@@ -153,7 +168,7 @@ export function App({ onSignOut }: { onSignOut?: () => void }) {
       </header>
       {drawer ? <button type="button" className="scrim" aria-label="Close menu" onClick={() => setDrawer(false)} /> : null}
       <aside id="sidebar" className="sidebar" aria-label="Menu">
-        <Sidebar place={place} needs={needs} onSignOut={onSignOut} onNavigate={() => setDrawer(false)} />
+        <Sidebar place={place} needs={needs} wide={wide} agentId={agentId} onSignOut={onSignOut} onNavigate={() => setDrawer(false)} />
       </aside>
       <main id="main" className="main" tabIndex={-1}>
         {(status.errorCode === 'unauthorized' || status.errorCode === 'revoked') && onSignOut ? (

@@ -1,4 +1,4 @@
-# Principia v2: status (2026-12-23)
+# Principia v2: status (2026-12-28)
 
 What runs today, what is left, and what only the owner can do. v2 was merged into `main` on 2026-12-22 (PR #206);
 `main` is v2 now. Setting up a new server: [SETUP.md](SETUP.md).
@@ -8,7 +8,7 @@ What runs today, what is left, and what only the owner can do. v2 was merged int
 | Piece | Where | State |
 |---|---|---|
 | principiad + session daemon | GCP VM `principia` (vibiz-468100, europe-west8-b), systemd user units of `lautaro`, no public IP | live, real Claude agents |
-| Relay | Cloud Run `principia-relay` (europe-west8), image `relay:v7` | live; also serves the browser client at `/` |
+| Relay | Cloud Run `principia-relay` (europe-west8), image `relay:v9` | live; also serves the browser client at `/` |
 | Phone app | iPhone, bundle `ai.vibiz.principia.v2dev`, paired through the relay | installed (Release build) |
 | Mac app | `/Applications/Principia 2.app` (packages/desktop, Developer ID signed, not notarized) | installed; VM through the relay, or agents on this Mac |
 | Browser | the relay URL, paired once per browser | works; risky approvals still need the phone |
@@ -40,6 +40,9 @@ Connections → Logins.
   the page, the guest reaches the server inside the same E2E tunnel as devices, and every secret stays in the
   fragment, so the relay sees routing ids and ciphertext only. `PRINCIPIA_SHARE_BASE` (a public principiad address)
   still gives direct `/guest/s/<id>#<token>` links.
+- **Wide windows** (Mac app, desktop browser): the chats are the sidebar (what needs you first; finished ones folded; ⌘K
+  searches), and the middle is the message box for a new chat (project, model, worktree, permissions) or the open chat.
+  Narrow windows keep the chat list and the drawer.
 - **Mac app only**: VM / This Mac switcher; "Run agents on this Mac" (off by default) starts a server inside the app
   that uses the Mac's own CLI logins. Dock badge and notifications cover both servers.
 
@@ -63,7 +66,7 @@ localStorage.
   `AuthKey_<KEYID>.p8` (Apple lets you download it once; keep it safe) and note the 10-character Key ID. Then, from the
   repo root: `packages/relay/deploy/set-apns.sh ~/Downloads/AuthKey_<KEYID>.p8 <KEYID>` (stores it in Secret Manager
   `principia-relay-apns-key`, lets the service account read it, sets `APNS_KEY_P8` + `APNS_KEY_ID` on
-  `principia-relay`). The relay image (v7) already has the APNs sender; until the key is set it logs
+  `principia-relay`). The relay image (since v7) already has the APNs sender; until the key is set it logs
   `apns not configured` and sends nothing.
 - Codex login on the VM (owner's call).
 - Mac app notarization (needed only to give the app to other Macs).
@@ -73,6 +76,6 @@ localStorage.
 
 - Server: export `main` to the VM's `~/principia-v2`, `pnpm install && pnpm build`, then
   `systemctl --user restart principiad` as `lautaro`.
-- Relay: `packages/relay/README.md` (Cloud Build + `gcloud run deploy`, next tag `v8`).
+- Relay: `packages/relay/README.md` (Cloud Build + `gcloud run deploy`, next tag `v10`).
 - Mac app: `pnpm --filter @principia/desktop dist && node packages/desktop/scripts/install.mjs`.
 - Phone: `expo prebuild --clean`, `pod install`, `xcodebuild` Release, `devicectl device install app`.

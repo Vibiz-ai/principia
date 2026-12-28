@@ -149,6 +149,21 @@ export function useAction(): Action {
 }
 
 /** Hash routes: #/inbox, #/agents, #/agents/<id>, #/projects, #/routines, #/people. */
+/** Room for the chat list beside the chat (the CSS breakpoint of the fixed sidebar). */
+export function useWide(): boolean {
+  const mq = () => globalThis.matchMedia?.('(min-width: 900px)')
+  const [wide, setWide] = useState(() => mq()?.matches ?? false)
+  useEffect(() => {
+    const m = mq()
+    if (!m) return
+    const on = () => setWide(m.matches)
+    on()
+    m.addEventListener('change', on)
+    return () => m.removeEventListener('change', on)
+  }, [])
+  return wide
+}
+
 export function useRoute(): [string[], (path: string) => void] {
   const read = () => (globalThis.location?.hash ?? '').replace(/^#\/?/, '').split('/').filter(Boolean)
   const [parts, setParts] = useState(read)

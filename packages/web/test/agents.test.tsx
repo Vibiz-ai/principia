@@ -67,7 +67,7 @@ describe('Agent chat', () => {
     expect(await screen.findByText('Fix the login bug')).toBeTruthy()
     expect(screen.getByText('Found it in auth.ts')).toBeTruthy()
     expect(await screen.findByRole('heading', { name: 'fix-bug' })).toBeTruthy()
-    expect(await screen.findByText(/Principia · claude/)).toBeTruthy()
+    expect(await screen.findByText(/· claude/)).toBeTruthy()
 
     // the two tool items are one line until opened
     const steps = screen.getByRole('button', { name: /1 command/ })
