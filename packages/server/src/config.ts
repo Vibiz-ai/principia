@@ -104,7 +104,7 @@ export interface Config {
    */
   claudeJsonPath: string | null
   /**
-   * Google Cloud API key for voice notes (PRINCIPIA_GOOGLE_API_KEY, Vertex AI, so Google Cloud credits pay); null: the
+   * Google Cloud API key for voice notes (PRINCIPIA_GOOGLE_API_KEY, the Gemini API, billed to the key's Google Cloud project); null: the
    * server's vibiz login transcribes. Agents never get it (agents.ts buildEnv is an allow list).
    */
   googleApiKey: string | null
