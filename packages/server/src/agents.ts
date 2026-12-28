@@ -1450,9 +1450,11 @@ const clip = (s: string, n = 4000): string => (s.length > n ? `${s.slice(0, n)}â
 export function unwrapPaste(text: string): string {
   const t = text.trim()
   const open = /^<pasted_content id="([\w-]{1,40})">/.exec(t)
-  const close = open && `</pasted_content id="${open[1]}">`
+  if (!open) return text
+  const close = `</pasted_content id="${open[1]}">`
+  const body = t.slice(open[0].length)
   // only when it is around the whole message: a label inside is something the owner pasted in the terminal
-  return open && close && t.indexOf(close) === t.length - close.length ? t.slice(open[0].length, -close.length).trim() : text
+  return body.endsWith(close) && body.split(close).length === 2 ? body.slice(0, -close.length).trim() : text
 }
 
 export function parseClaudeLine(o: ClaudeLine): { items: Omit<TranscriptItem, 'seq' | 'at'>[] } {
