@@ -40,7 +40,7 @@ export const CLI_LABEL: Record<AgentCli, string> = { claude: 'Claude', codex: 'C
 
 /** 'server' is this server's own disk; any other name is a device that sent its sessions. */
 export function machineLabel(machine: string): string {
-  return machine === 'server' ? 'Server' : machine
+  return machine === 'server' ? 'VM' : machine
 }
 
 export interface Segment {

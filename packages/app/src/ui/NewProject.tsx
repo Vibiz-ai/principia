@@ -75,7 +75,7 @@ export function NewProject({ onAdded, initialText = '' }: { onAdded: (p: Project
       {!loggedIn ? (
         <Pressable accessibilityRole="button" onPress={() => router.push('/connections')} style={{ paddingVertical: 6 }}>
           <Text style={[s.muted, { fontSize: 13 }]}>
-            Sign in to GitHub on the server to pick from your repos: <Text style={{ color: colors.ink, textDecorationLine: 'underline' }}>Connections</Text>
+            Sign in to GitHub on the VM to pick from your repos: <Text style={{ color: colors.ink, textDecorationLine: 'underline' }}>Connections</Text>
           </Text>
         </Pressable>
       ) : null}
@@ -88,7 +88,7 @@ export function NewProject({ onAdded, initialText = '' }: { onAdded: (p: Project
             ? [o.repo.projectId ? 'Already a project' : null, o.repo.private ? 'private' : null, o.repo.description, o.repo.pushedAt ? ago(o.repo.pushedAt) : null].filter(Boolean).join(' · ')
             : o.kind === 'clone'
               ? o.url
-              : 'A new folder on the server, no GitHub needed'
+              : 'A new folder on the VM, no GitHub needed'
         return (
           <Pressable
             key={k}

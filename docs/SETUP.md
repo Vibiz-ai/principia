@@ -1,41 +1,38 @@
 # Set up Principia
 
-Principia runs your Claude agents on a Linux server of your own. The agents keep working when your laptop is closed.
+Principia runs your Claude agents on a Linux VM of your own. The agents keep working when your laptop is closed.
 You talk to them from your phone, a browser or the Mac app.
 
 ```
-phone / browser / Mac app  ──(encrypted)──>  relay  ──(encrypted)──>  your server (agents run here)
+phone / browser / Mac app  ──(encrypted)──>  relay  ──(encrypted)──>  your VM (agents run here)
 ```
 
-You need three things: a **relay**, a **server**, and **an app**. It takes about 15 minutes.
+You need three things: a **relay**, a **VM**, and **an app**. It takes about 15 minutes.
 
 ## 1. A relay
 
-The relay links your devices to your server. It passes along encrypted messages it cannot read, so one relay can
+The relay links your devices to your VM. It passes along encrypted messages it cannot read, so one relay can
 serve many people.
 
 - **On the Vibiz team:** use the team relay, `https://principia-relay-549042264640.europe-west8.run.app`.
 - **Your own:** deploy `packages/relay` to Google Cloud Run (see [packages/relay/README.md](../packages/relay/README.md)).
   Any host that keeps WebSockets open works.
 
-## 2. A server
+## 2. A VM
 
-Any Linux machine with systemd: Debian or Ubuntu, 2 CPUs and 8 GB of memory or more, with no ports open to the
-internet. The server only connects out to the relay, so it needs no public IP.
-
-<details>
-<summary>Example: a Google Cloud VM with no public IP</summary>
+**The easy way: Google Cloud.** In the Mac app or at the relay's address, choose **Get a VM**: pick a size, copy the
+command and paste it into [Google Cloud Shell](https://shell.cloud.google.com). About 8 minutes later it prints a pairing
+link. The command is:
 
 ```sh
-gcloud compute instances create principia --zone europe-west8-b --machine-type e2-standard-2 \
-  --image-family debian-12 --image-project debian-cloud --boot-disk-size 50GB --no-address
-gcloud compute ssh principia --zone europe-west8-b --tunnel-through-iap
+bash <(curl -fsSL https://raw.githubusercontent.com/Vibiz-ai/principia/main/scripts/vm.sh) --relay <relay URL> --size small
 ```
 
-With no public IP, the VM needs Cloud NAT to reach the internet.
-</details>
+It needs a Google Cloud project with billing on. Google bills the VM until you delete it. Agents on it get no access to
+your Google Cloud project.
 
-On the server, as the user the agents should run as (not root), run:
+**Any other Linux machine** works too: Debian or Ubuntu with systemd, 2 CPUs and 8 GB of memory or more. It only
+connects out to the relay, so it needs no open ports. As the user the agents should run as (not root), run:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Vibiz-ai/principia/main/scripts/install.sh | bash -s -- --relay <relay URL>
@@ -60,16 +57,16 @@ Running the script again updates Principia.
 | **Mac app** | Built from `packages/desktop` (`pnpm --filter @principia/desktop dist`). It is not notarized yet, so other Macs warn. |
 
 Open the app, tap **Pair**, then scan the QR code from step 2 or paste the link. A code works once, for 5 minutes.
-To get a new one, run this on the server:
+To get a new one, run this on the VM:
 
 ```sh
 principia device pair start --name "My laptop"
 ```
 
-## 4. Sign in on the server
+## 4. Sign in on the VM
 
-Agents use the server's own logins. In the app, open **Connections → Logins** and sign in to Claude, plus GitHub if
-agents will push code. You can also sign in on the server itself with `claude` and `gh auth login`.
+Agents use the VM's own logins. In the app, open **Connections → Logins** and sign in to Claude, plus GitHub if
+agents will push code. You can also sign in on the VM itself with `claude` and `gh auth login`.
 
 Then open **New agent → + New project**, type a GitHub repo (`owner/repo`), and start your first agent.
 

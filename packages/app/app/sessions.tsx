@@ -1,5 +1,5 @@
 /**
- * Sessions: every Claude Code and Codex session the server knows (its own, and those the Mac sent), searched as you
+ * Sessions: every Claude Code and Codex session the VM knows (its own, and those the Mac sent), searched as you
  * type. Chips narrow to one CLI or one machine. Tap a row for the conversation and Continue (docs/SESSIONS.md).
  */
 import type { SessionHit } from '@principia/protocol'
@@ -104,7 +104,7 @@ function Sessions() {
       ? <Empty text={indexing ? 'Nothing yet. Still reading sessions…' : `No session matches “${query.trim()}”.`} />
       : indexing
         ? undefined
-        : <Empty text="No sessions yet. Claude Code and Codex sessions on the server, and those your Mac sends, show here." />
+        : <Empty text="No sessions yet. Claude Code and Codex sessions on the VM, and those your Mac sends, show here." />
 
   return (
     <View style={[s.screen, { paddingTop: insets.top }]}>

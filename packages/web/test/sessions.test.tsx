@@ -107,7 +107,7 @@ describe('Sessions screen', () => {
     // the snippet's markup is text, never HTML
     expect(within(row).getByText('form <b>breaks</b>', { exact: false })).toBeTruthy()
     expect(row.querySelector('b')).toBeNull()
-    expect(within(row).getByText(/acme\/app · Server · Claude · 12 turns/)).toBeTruthy()
+    expect(within(row).getByText(/acme\/app · VM · Claude · 12 turns/)).toBeTruthy()
 
     const radios = await screen.findAllByRole('radio')
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Mac' })).toBeTruthy())

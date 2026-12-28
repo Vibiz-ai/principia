@@ -82,7 +82,7 @@ describe('Connections: logins on the server', () => {
     renderWith(m.client, <Connections />)
     const gh = await screen.findByRole('listitem', { name: 'GitHub' })
     expect(within(gh).getByText('octocat')).toBeTruthy()
-    expect(within(screen.getByRole('listitem', { name: 'Codex' })).getByText('Not installed on the server')).toBeTruthy()
+    expect(within(screen.getByRole('listitem', { name: 'Codex' })).getByText('Not installed on the VM')).toBeTruthy()
     expect(within(screen.getByRole('listitem', { name: 'Claude Code' })).getByText('Not logged in')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Log in to Claude Code' }))
@@ -174,7 +174,7 @@ describe('Connections: devices', () => {
     expect(within(card).getByText(/Expires in [45]:\d\d/)).toBeTruthy()
 
     // the pairing link told this browser the server's name and addresses
-    const server = screen.getByRole('heading', { name: 'This server' }).closest('section')!
+    const server = screen.getByRole('heading', { name: 'About the VM' }).closest('section')!
     expect(within(server).getByText('studio-box')).toBeTruthy()
     expect(within(server).getByText('wss://relay.example')).toBeTruthy()
     expect(within(server).getByText('http://studio-box:7433')).toBeTruthy()
@@ -195,7 +195,7 @@ describe('Connections: coworkers', () => {
       },
     })
     renderWith(m.client, <Connections />)
-    expect(await screen.findByText(/Coworkers are not available on this server/)).toBeTruthy()
+    expect(await screen.findByText(/Coworkers are not available here/)).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByRole('button', { name: /Invite a coworker/ })).toBeNull()
   })

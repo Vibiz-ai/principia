@@ -35,7 +35,7 @@ export async function sendVoice(
       }
     }
   }
-  if (text === null) throw new PrincipiaError('internal', 'The server did not get the whole recording.')
+  if (text === null) throw new PrincipiaError('internal', 'The VM did not get the whole recording.')
   return text
 }
 

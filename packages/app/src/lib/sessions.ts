@@ -80,7 +80,7 @@ export function searchArgs(query: string, f: SessionFilter, limit = 50): { query
 
 /** 'server' is the VM itself; other machines keep their own name ("Mac"). */
 export function machineLabel(machine: string): string {
-  return machine === 'server' ? 'Server' : machine
+  return machine === 'server' ? 'VM' : machine
 }
 
 export function cliLabel(cli: AgentCli): string {

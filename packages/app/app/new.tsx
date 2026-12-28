@@ -162,7 +162,7 @@ function NewAgent() {
       </ScrollView>
       <View style={{ paddingHorizontal: 18, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16), gap: 8 }}>
         <Button title={current ? `Start in ${current.name}` : 'Start agent'} onPress={() => void start()} busy={busy} disabled={!prompt.trim() || !projectId} />
-        <Text style={[s.muted, { textAlign: 'center', fontSize: 12 }]}>Runs on your server: your Mac can be off.</Text>
+        <Text style={[s.muted, { textAlign: 'center', fontSize: 12 }]}>Runs on your VM: your Mac can be off.</Text>
       </View>
     </KeyboardAvoidingView>
   )

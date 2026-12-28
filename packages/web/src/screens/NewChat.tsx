@@ -22,7 +22,7 @@ function load(): Saved {
 }
 
 const PERMISSIONS: [PermissionMode | '', string][] = [
-  ['', 'Server default'],
+  ['', 'Default'],
   ['auto', 'Auto'],
   ['default', 'Ask first'],
   ['acceptEdits', 'Accept edits'],

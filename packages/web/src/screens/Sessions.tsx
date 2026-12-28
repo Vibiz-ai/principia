@@ -129,7 +129,7 @@ export function Sessions() {
         args.query ? (
           <Empty>No sessions match “{args.query}”.</Empty>
         ) : (
-          <Empty>No sessions yet. Claude Code and Codex sessions on the server, and those the Mac app sends, show here.</Empty>
+          <Empty>No sessions yet. Claude Code and Codex sessions on the VM, and those the Mac app sends, show here.</Empty>
         )
       ) : null}
     </div>

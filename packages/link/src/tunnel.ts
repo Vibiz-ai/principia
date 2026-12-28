@@ -104,7 +104,7 @@ export class TunnelTransport implements Transport {
         if (msg.t === 'ping') return ws.send(JSON.stringify({ t: 'pong' }))
         if (msg.t === 'pong' || msg.t === 'ready') return
         if (msg.t === 'auth') return fail('bad relay message')
-        if (msg.t === 'offline') return fail('server is offline')
+        if (msg.t === 'offline') return fail('the VM is offline')
         if (!session) {
           let hs: TunnelHandshake
           try {

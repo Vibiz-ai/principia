@@ -38,7 +38,7 @@ export function ServerSwitcher() {
   }
   return (
     <div className="server switcher" ref={ref}>
-      <button type="button" className="switcher-btn" aria-haspopup="menu" aria-expanded={open} aria-label={`Server: ${current.name}. Switch server`} onClick={() => setOpen((o) => !o)}>
+      <button type="button" className="switcher-btn" aria-haspopup="menu" aria-expanded={open} aria-label={`Agents run on: ${current.name}. Switch`} onClick={() => setOpen((o) => !o)}>
         <ArchMark size={30} />
         <span className="server-text">
           <span className="server-name">{current.name}</span>
@@ -52,7 +52,7 @@ export function ServerSwitcher() {
         </span>
       </button>
       {open ? (
-        <div className="switcher-menu" role="menu" aria-label="Servers">
+        <div className="switcher-menu" role="menu" aria-label="Where agents run">
           {servers.entries.map((e) => (
             <button key={e.id} type="button" role="menuitemradio" aria-checked={e.id === servers.active} className={`switcher-item${e.id === servers.active ? ' on' : ''}`} onClick={() => pick(e.id)}>
               <Tile color={toneColor(e.tone)} running={e.tone === 'starting'} size={7} />
@@ -95,8 +95,8 @@ export function ServersSection() {
   }
   return (
     <section aria-labelledby="k-servers">
-      <Kicker id="k-servers" text="Servers" />
-      <p className="muted small">Where agents run. Switch here or with the name at the top of the sidebar; each server keeps its own agents, projects and schedule.</p>
+      <Kicker id="k-servers" text="Where agents run" />
+      <p className="muted small">Switch here or with the name at the top of the sidebar. The VM and this Mac each keep their own agents, projects and schedule.</p>
       <ErrorLine text={error} onClose={() => setError(null)} />
       <ul className="rows">
         {servers.entries.map((e) => (
@@ -127,11 +127,11 @@ export function ServersSection() {
             <span className="row-sub small">
               {l?.enabled
                 ? l.status === 'running'
-                  ? `This Mac's own server runs while the app is open (agents that are still working keep running after you quit).`
+                  ? `This Mac runs agents while the app is open (agents that are still working keep running after you quit).`
                   : l.status === 'error'
                     ? 'It did not start; see the log below.'
                     : 'Starting…'
-                : 'Starts a Principia server on this Mac, as you, with your claude, codex and gh. Off by default.'}
+                : 'Runs agents on this Mac, as you, with your claude, codex and gh. Off by default.'}
             </span>
             {l?.enabled ? (
               <span className="row-sub small faint clip">
@@ -162,7 +162,7 @@ export function LocalWaiting() {
       <ArchMark size={52} />
       <h1 className="display">This Mac</h1>
       <p className="soft" role="status" aria-live="polite">
-        {starting ? 'Starting the server on this Mac…' : l?.status === 'error' ? 'The server on this Mac did not start.' : 'The server on this Mac is off.'}
+        {starting ? 'Starting on this Mac…' : l?.status === 'error' ? 'Principia did not start on this Mac.' : 'Running agents on this Mac is off.'}
       </p>
       {l?.status === 'error' ? <pre className="log-tail">{l.error}</pre> : null}
       {l?.logFile ? (

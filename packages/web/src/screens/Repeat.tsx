@@ -76,7 +76,7 @@ export function RepeatDialog({ agent, items, projectName, onClose, onCreated }: 
         <p className="muted small">
           {projectName ?? ''} · {agent.cli}
           {agent.model ? ` · ${agent.model}` : ''}
-          {agent.cli === 'claude' ? ` · ${agent.permissionMode ? MODE_LABEL[agent.permissionMode] : 'server default'} permissions` : ''}
+          {agent.cli === 'claude' ? ` · ${agent.permissionMode ? MODE_LABEL[agent.permissionMode] : 'default'} permissions` : ''}
           {agent.worktreeId ? ' · new worktree each run' : ' · main checkout'}
         </p>
         <div className="chips" role="radiogroup" aria-label="When">

@@ -72,7 +72,7 @@ function RelayRoot({ onPaired }: { onPaired?: (paired: boolean) => void } = {}) 
   if (!client) return null
   if (!session) {
     // pairBrowser already stored the session; the token is not needed over the relay and is not kept
-    return <Connect client={client} onToken={() => setSession(loadRelaySession())} />
+    return <Connect client={client} relayUrl={relayUrl} onToken={() => setSession(loadRelaySession())} />
   }
   return (
     <ClientProvider client={client}>

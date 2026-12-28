@@ -176,7 +176,7 @@ function SessionScreen() {
               </View>
               <Text style={[s.muted, { textAlign: 'center', fontSize: 12 }]}>
                 {hit.resumable
-                  ? `Resumes this ${hit.cli === 'claude' ? 'Claude' : 'Codex'} session on your server.`
+                  ? `Resumes this ${hit.cli === 'claude' ? 'Claude' : 'Codex'} session on your VM.`
                   : `From ${machineLabel(hit.machine)}: a new agent starts with this conversation as context.`}
               </Text>
             </>

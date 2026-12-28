@@ -8,7 +8,7 @@ What runs today, what is left, and what only the owner can do. v2 was merged int
 | Piece | Where | State |
 |---|---|---|
 | principiad + session daemon | GCP VM `principia` (vibiz-468100, europe-west8-b), systemd user units of `lautaro`, no public IP | live, real Claude agents |
-| Relay | Cloud Run `principia-relay` (europe-west8), image `relay:v9` | live; also serves the browser client at `/` |
+| Relay | Cloud Run `principia-relay` (europe-west8), image `relay:v11` | live; also serves the browser client at `/` |
 | Phone app | iPhone, bundle `ai.vibiz.principia.v2dev`, paired through the relay | installed (Release build) |
 | Mac app | `/Applications/Principia 2.app` (packages/desktop, Developer ID signed, not notarized) | installed; VM through the relay, or agents on this Mac |
 | Browser | the relay URL, paired once per browser | works; risky approvals still need the phone |
@@ -76,6 +76,6 @@ localStorage.
 
 - Server: export `main` to the VM's `~/principia-v2`, `pnpm install && pnpm build`, then
   `systemctl --user restart principiad` as `lautaro`.
-- Relay: `packages/relay/README.md` (Cloud Build + `gcloud run deploy`, next tag `v10`).
+- Relay: `packages/relay/README.md` (Cloud Build + `gcloud run deploy`, next tag `v12`).
 - Mac app: `pnpm --filter @principia/desktop dist && node packages/desktop/scripts/install.mjs`.
 - Phone: `expo prebuild --clean`, `pod install`, `xcodebuild` Release, `devicectl device install app`.

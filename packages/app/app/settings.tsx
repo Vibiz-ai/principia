@@ -12,17 +12,17 @@ function Settings() {
   const insets = useSafeAreaInsets()
   const drawer = useDrawer()
   const confirmUnpair = () =>
-    Alert.alert('Unpair this phone?', 'The server revokes this phone’s keys. You can pair again with a new code.', [
+    Alert.alert('Unpair this phone?', 'The VM revokes this phone’s keys. You can pair again with a new code.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Unpair', style: 'destructive', onPress: () => void unpair() },
     ])
   const rows: Array<[string, string]> = [
-    ['Server', pairing.serverName],
+    ['VM', pairing.serverName],
     ['Connection', `${connected ? 'Online' : 'Offline'} · ${client.transport.kind === 'relay' ? 'relay, end-to-end encrypted' : 'Tailscale'}`],
     ['This phone', pairing.deviceName],
     ['Notifications', push ?? 'not set up'],
     ['Paired', new Date(pairing.pairedAt).toLocaleString()],
-    ['Server id', pairing.serverId],
+    ['Id', pairing.serverId],
     ['Device id', pairing.deviceId],
     ['Relay', pairing.relayUrl ?? 'none'],
     ['Tailscale', pairing.tailnetUrl ?? 'none'],

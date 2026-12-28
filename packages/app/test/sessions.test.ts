@@ -43,7 +43,7 @@ describe('filters', () => {
       ['all', 'All'],
       ['cli:claude', 'Claude'],
       ['cli:codex', 'Codex'],
-      ['machine:server', 'Server'],
+      ['machine:server', 'VM'],
       ['machine:Mac', 'Mac'],
     ])
   })
@@ -66,7 +66,7 @@ describe('rows', () => {
   })
   it('meta line', () => {
     const now = Date.parse('2026-12-23T12:00:00Z')
-    expect(metaLine({ machine: 'server', cli: 'claude', updatedAt: '2026-12-23T09:00:00Z', turns: 12 }, now)).toBe('Server · Claude · 3h ago · 12 turns')
+    expect(metaLine({ machine: 'server', cli: 'claude', updatedAt: '2026-12-23T09:00:00Z', turns: 12 }, now)).toBe('VM · Claude · 3h ago · 12 turns')
     expect(metaLine({ machine: 'Mac', cli: 'codex', updatedAt: '2026-12-23T11:59:30Z', turns: 1 }, now)).toBe('Mac · Codex · now · 1 turn')
   })
 })

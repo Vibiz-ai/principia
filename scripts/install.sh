@@ -163,7 +163,7 @@ if [ "$PAIR" = 1 ]; then
   ' "$DIR" "$uri" || true
   cat <<EOF
 
-Pair your phone: open Principia on it → Pair → scan the code above (or paste this link; 5 minutes, one use):
+Pair your phone or computer: open Principia there, then scan the code above or paste this link (5 minutes, one use):
   $uri
 
 A new code any time: principia device pair start --name "My Mac"
@@ -171,6 +171,6 @@ EOF
 fi
 cat <<'EOF'
 
-Next: sign in to Claude (and GitHub) on this server from the phone: Connections → Logins. Or here: claude, gh auth login.
+Next: sign in to Claude (and GitHub) on this VM from the app: Connections → Logins. Or here: claude, gh auth login.
 Update later by running this script again.
 EOF
