@@ -690,6 +690,23 @@ export const ServerStatus = z.object({
 })
 export type ServerStatus = z.infer<typeof ServerStatus>
 
+const Used = z.object({ total: z.number().min(0), used: z.number().min(0).nullable() })
+/** The machine principiad runs on: its size and how full it is now (bytes). `used` null: not known on this system. */
+export const MachineInfo = z.object({
+  hostname: z.string(),
+  os: z.string(),
+  arch: z.string(),
+  cpu: z.object({ model: z.string(), cores: z.number().int().min(1), usedPct: z.number().min(0).max(100) }),
+  memory: Used,
+  swap: Used.nullable(),
+  /** the disk Principia's data is on */
+  disk: Used,
+  bootedAt: Timestamp,
+  /** null: not a cloud VM we recognise */
+  cloud: z.object({ provider: z.literal('Google Cloud'), machineType: z.string(), zone: z.string() }).nullable(),
+})
+export type MachineInfo = z.infer<typeof MachineInfo>
+
 /** v1 migration: what the importer found in hive.db (read-only) and what it proposes. */
 export const ImportPlanItem = z.object({
   kind: z.enum(['schedule', 'workflow', 'agent', 'repo', 'secret', 'company', 'profile']),

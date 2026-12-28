@@ -40,7 +40,7 @@ export const fonts = {
 export const STATE_LABEL: Record<AgentState, string> = {
   idle: 'Idle',
   busy: 'Working',
-  needs_input: 'Asks you',
+  needs_input: 'Waiting for you',
   needs_permission: 'Needs approval',
   compacting: 'Compacting',
   done: 'Done',

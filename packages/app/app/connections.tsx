@@ -16,6 +16,7 @@ import { useDrawer } from '../src/ui/Drawer.tsx'
 import { MenuIcon } from '../src/ui/icons.tsx'
 import { Button, ErrorLine, IconButton, Kicker, s, Tile } from '../src/ui/kit.tsx'
 import { LoginCard, NAME, WHAT } from '../src/ui/LoginCard.tsx'
+import { Machine } from '../src/ui/Machine.tsx'
 import { paired } from '../src/ui/Paired.tsx'
 import { Qr } from '../src/ui/Qr.tsx'
 import { ago, colors, fonts } from '../src/ui/theme.ts'
@@ -218,6 +219,8 @@ function Connections() {
           Connections
         </Text>
         <Text style={[s.muted, { paddingTop: 2 }]}>Everything this server is linked to, and where to add more.</Text>
+
+        <Machine />
 
         <Kicker text="Logins on the server" style={{ paddingTop: 18 }} />
         {login ? <LoginCard login={login} onClose={() => void closeLogin()} /> : null}

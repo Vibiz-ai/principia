@@ -3,6 +3,7 @@
  * Answer or Clear), then the pinned chats, then the agents by status: Working, then Earlier. A row's preview is what the agent does now.
  * Opening an ask shows it in full (approvals as cards with a note and Deny). Seen asks are marked read.
  */
+import { isIdleNotice, stateNote } from '@principia/link/live'
 import { TERMINAL_AGENT_STATES, type Agent, type Approval, type InboxItem, type InboxKind } from '@principia/protocol'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { newIdempotencyKey } from '../lib/client.ts'
@@ -96,7 +97,9 @@ export function Chats() {
   const matching = all.filter((a) => match(`${a.name} ${names.get(a.projectId) ?? ''} ${a.stateDetail ?? ''}`))
   // a pinned chat shows in Pinned only; the rest by status below
   const { pinned } = splitPinned(matching)
-  const top = matching.filter((a) => !a.parentId && !a.pinnedAt)
+  // a chat that needs you shows once, up there (again below only while it works)
+  const asking = new Set(needs.map((n) => n.agent?.id))
+  const top = matching.filter((a) => !a.parentId && !a.pinnedAt && (!asking.has(a.id) || a.state === 'busy' || a.state === 'compacting'))
   const live = top.filter((a) => !TERMINAL_AGENT_STATES.includes(a.state) && a.state !== 'idle').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   const rest = top
     .filter((a) => TERMINAL_AGENT_STATES.includes(a.state) || a.state === 'idle')
@@ -121,7 +124,7 @@ export function Chats() {
     const agent = n.agent
     const title = n.kind === 'approval' ? n.approval.title : n.item.title
     const name = agent?.name ?? title
-    const what = n.kind === 'approval' ? (agent ? n.approval.title : (n.approval.detail ?? n.approval.kind.replace('_', ' '))) : agent ? n.item.title : n.item.body || n.item.kind.replace('_', ' ')
+    const what = n.kind === 'approval' ? (agent ? n.approval.title : (n.approval.detail ?? n.approval.kind.replace('_', ' '))) : isIdleNotice(n.item.body) ? 'Finished its turn, waiting for you' : agent ? n.item.title : n.item.body || n.item.kind.replace('_', ' ')
     const strong = n.kind === 'approval' || ASKS.includes(n.item.kind)
     const state = agent?.state ?? (n.kind === 'item' && n.item.kind === 'failed' ? 'failed' : 'needs_input')
     const isOpen = open === n.key
@@ -189,7 +192,7 @@ export function Chats() {
   }
 
   const renderAgent = (a: Agent) => {
-    const now = a.stateDetail ?? a.report ?? ''
+    const now = stateNote(a)
     const w = workers.get(a.id) ?? 0
     return (
       <li key={a.id}>

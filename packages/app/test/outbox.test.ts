@@ -22,4 +22,10 @@ describe('outbox', () => {
     expect(pendingOutgoing([out('a', 'hi', 'sent')], [], t0 + SENT_TTL_MS + 1)).toEqual([])
     expect(pendingOutgoing([out('a', 'hi', 'queued')], [], t0 + SENT_TTL_MS + 1)).toHaveLength(1)
   })
+
+  it('clears every message that went in together as one', () => {
+    const o = [out('a', 'say BANANA', 'queued'), out('b', 'and count the files', 'queued'), out('c', 'and count the files', 'queued')]
+    const joined = user(3, 'say BANANA\n\nand count the files', t0 + 500)
+    expect(pendingOutgoing(o, [joined], t0 + 1000).map((x) => x.localId)).toEqual(['c'])
+  })
 })

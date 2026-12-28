@@ -4,10 +4,11 @@
  * terminal, and the live terminal behind the header button. Hold Send (or the clock) to send a message later; it
  * shows as a "Later · Tomorrow 9:00" bubble with Cancel until it goes out.
  */
-import { TERMINAL_AGENT_STATES, type Agent, type Approval, type Later, type TranscriptItem } from '@principia/protocol'
+import { isIdleNotice, mergeLive, visibleLive } from '@principia/link/live'
+import { TERMINAL_AGENT_STATES, type Agent, type Approval, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
 import { router, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { laterLabel, pickedTime, pickerDays, quickPicks } from '../../src/lib/later.ts'
 import { pendingOutgoing, type Outgoing } from '../../src/lib/outbox.ts'
@@ -17,10 +18,13 @@ import { useChatMenu } from '../../src/state/chatMenu.ts'
 import { useDecide } from '../../src/state/decide.ts'
 import { useReady } from '../../src/state/session.tsx'
 import { useQuery } from '../../src/state/useQuery.ts'
-import { BackIcon, ChatIcon, ChevronIcon, ClockIcon, DownIcon, ListIcon, SendIcon, TerminalIcon } from '../../src/ui/icons.tsx'
+import { useVoice } from '../../src/state/useVoice.ts'
+import { BackIcon, ChatIcon, ChevronIcon, ClockIcon, DownIcon, ListIcon, MicIcon, SendIcon, TerminalIcon } from '../../src/ui/icons.tsx'
 import { Avatar, Button, Chip, ErrorLine, IconButton, Kicker, s, StateTile, Tile } from '../../src/ui/kit.tsx'
+import { Markdown } from '../../src/ui/Markdown.tsx'
 import { paired } from '../../src/ui/Paired.tsx'
 import { TerminalView } from '../../src/ui/TerminalView.tsx'
+import { VoiceBar } from '../../src/ui/VoiceBar.tsx'
 import { ago, colors, fonts, STATE_COLOR, STATE_LABEL } from '../../src/ui/theme.ts'
 
 const PAGE = 500
@@ -32,10 +36,17 @@ function useAgent(agentId: string) {
   const [error, setError] = useState<string | null>(null)
   const lastSeq = useRef(-1)
   const fetching = useRef(false)
+  const again = useRef(false)
+  const [live, setLive] = useState<LiveMessage[]>([])
 
   const fetchMore = useCallback(async () => {
-    if (fetching.current) return
+    // news that comes during a load is loaded right after it, never dropped
+    if (fetching.current) {
+      again.current = true
+      return
+    }
     fetching.current = true
+    again.current = false
     try {
       for (;;) {
         const page = await client.cmd('agent.read', { agentId, after: lastSeq.current, limit: PAGE })
@@ -43,7 +54,8 @@ function useAgent(agentId: string) {
           lastSeq.current = page.items[page.items.length - 1]!.seq
           setItems((old) => [...old, ...page.items])
         }
-        if (page.items.length < PAGE) break
+        if (page.items.length < PAGE && !again.current) break
+        again.current = false
       }
       setError(null)
     } catch (e) {
@@ -65,6 +77,7 @@ function useAgent(agentId: string) {
   useEffect(() => {
     lastSeq.current = -1
     setItems([])
+    setLive([])
     void refresh()
   }, [agentId, refresh, resyncs])
 
@@ -76,7 +89,9 @@ function useAgent(agentId: string) {
       }),
     [stream, agentId, fetchMore],
   )
-  return { agent, setAgent, items, error }
+  useEffect(() => stream.onLive((l) => l.agentId === agentId && setLive((list) => mergeLive(list, l))), [stream, agentId])
+  const writing = useMemo(() => visibleLive(live, items), [live, items])
+  return { agent, setAgent, items, live: writing, error }
 }
 
 function Steps({ block }: { block: Extract<ThreadBlock, { kind: 'steps' }> }) {
@@ -266,7 +281,19 @@ function AgentScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const { client, stream } = useReady()
   const insets = useSafeAreaInsets()
-  const { agent, setAgent, items, error } = useAgent(id)
+  /** the keyboard covers the home indicator: no need to keep clear of it */
+  const [typing, setTyping] = useState(false)
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setTyping(true))
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setTyping(false))
+    const shown = Keyboard.addListener('keyboardDidShow', () => follow.current && list.current?.scrollToEnd({ animated: true }))
+    return () => {
+      show.remove()
+      hide.remove()
+      shown.remove()
+    }
+  }, [])
+  const { agent, setAgent, items, live, error } = useAgent(id)
   const pending = useQuery(
     async () => (await client.cmd('approval.list', { status: ['pending'], limit: 200 })).items.filter((a) => a.agentId === id),
     ['approval'],
@@ -282,6 +309,9 @@ function AgentScreen() {
   /** the connection that holds the terminal: a reconnect gets a new id, so the next key takes it again */
   const writerConn = useRef<string | null>(null)
   const list = useRef<FlatList<ThreadBlock>>(null)
+  /** follow the newest text, unless the reader scrolled up */
+  const follow = useRef(true)
+  const voice = useVoice((said) => setText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said)))
   const blocks = useMemo(() => toThread(items), [items])
 
   // your message shows at once; it leaves the outbox when the transcript has it
@@ -310,6 +340,8 @@ function AgentScreen() {
     const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     setOutbox((o) => [...o, { localId, text: body, at: Date.now(), status: 'sending' }])
     setText('')
+    follow.current = true
+    list.current?.scrollToEnd({ animated: true })
     void deliver(localId, body)
   }
 
@@ -364,7 +396,8 @@ function AgentScreen() {
   const ended = agent ? TERMINAL_AGENT_STATES.includes(agent.state) : false
   const working = agent?.state === 'busy' || agent?.state === 'compacting'
   const approvals = pending.data ?? []
-  const asksInTerminal = agent?.state === 'needs_input' && approvals.length === 0 && !!agent.procId
+  const asks = agent?.state === 'needs_input' && !isIdleNotice(agent.stateDetail)
+  const asksInTerminal = asks && approvals.length === 0 && !!agent?.procId
 
   return (
     <KeyboardAvoidingView style={[s.screen, { paddingTop: insets.top }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -397,7 +430,16 @@ function AgentScreen() {
           ref={list}
           data={blocks}
           keyExtractor={(b) => b.key}
-          onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
+          onContentSizeChange={() => follow.current && list.current?.scrollToEnd({ animated: false })}
+          onLayout={() => follow.current && list.current?.scrollToEnd({ animated: false })}
+          onScrollBeginDrag={() => (follow.current = false)}
+          onScroll={(e) => {
+            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent
+            if (contentSize.height - contentOffset.y - layoutMeasurement.height < 40) follow.current = true
+          }}
+          scrollEventThrottle={32}
+          keyboardDismissMode="interactive"
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 16 }}
           renderItem={({ item: b }) =>
             b.kind === 'user' ? (
@@ -407,16 +449,21 @@ function AgentScreen() {
                 </Text>
               </View>
             ) : b.kind === 'text' ? (
-              <Text style={{ marginTop: 12, fontSize: 15, lineHeight: 23, color: colors.ink }} selectable>
-                {b.text}
-              </Text>
+              <View style={{ marginTop: 14 }}>
+                <Markdown text={b.text} />
+              </View>
             ) : (
               <Steps block={b} />
             )
           }
-          ListEmptyComponent={agent && !unsent.length ? <Text style={[s.muted, { marginTop: 24, textAlign: 'center' }]}>No messages yet.</Text> : undefined}
+          ListEmptyComponent={agent && !unsent.length && !live.length ? <Text style={[s.muted, { marginTop: 24, textAlign: 'center' }]}>No messages yet.</Text> : undefined}
           ListFooterComponent={
             <View>
+              {live.map((l) => (
+                <View key={l.messageId} style={{ marginTop: 14 }}>
+                  <Markdown text={l.text} />
+                </View>
+              ))}
               {unsent.map((o) => (
                 <Pressable
                   key={o.localId}
@@ -440,15 +487,19 @@ function AgentScreen() {
               {agent?.report ? (
                 <View style={{ marginTop: 16, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.glassLine, backgroundColor: colors.glass, gap: 6 }}>
                   <Text style={s.kicker}>REPORT</Text>
-                  <Text style={{ fontSize: 15, lineHeight: 22, color: colors.ink }} selectable>
-                    {agent.report}
-                  </Text>
+                  <Markdown text={agent.report} />
                 </View>
               ) : null}
               {approvals.map((a) => (
                 <ApprovalCard key={a.id} a={a} onDone={() => void pending.reload()} />
               ))}
-              {agent && (working || agent.state === 'needs_input') && agent.stateDetail ? (
+              {agent && working && !agent.stateDetail && !live.some((l) => !l.final) ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 }}>
+                  <StateTile state={agent.state} />
+                  <Text style={{ fontSize: 14, color: colors.muted }}>{agent.state === 'compacting' ? 'Tidying up its memory…' : 'Working…'}</Text>
+                </View>
+              ) : null}
+              {agent && (working || asks) && agent.stateDetail ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 }}>
                   <StateTile state={agent.state} />
                   <Text style={{ flex: 1, fontSize: 14, color: agent.state === 'needs_input' ? colors.ink : colors.soft }} numberOfLines={4}>
@@ -462,7 +513,7 @@ function AgentScreen() {
       ) : (
         <TerminalView agentId={id} />
       )}
-      <View style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 10), gap: 8 }}>
+      <View style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: typing ? 8 : Math.max(insets.bottom, 10), gap: 8 }}>
         {asksInTerminal || view === 'terminal' ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8 }}>
             {KEYS.map((k) => (
@@ -479,6 +530,10 @@ function AgentScreen() {
           </ScrollView>
         ) : null}
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, padding: 6, paddingLeft: 16, borderRadius: 26, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: 'rgba(29,34,37,0.92)' }}>
+          {voice.state !== 'idle' ? (
+            <VoiceBar voice={voice} />
+          ) : (
+            <>
           <TextInput
             value={text}
             onChangeText={setText}
@@ -488,6 +543,9 @@ function AgentScreen() {
             multiline
             style={{ flex: 1, maxHeight: 130, minHeight: 40, paddingTop: 10, paddingBottom: 10, color: colors.ink, fontSize: 16 }}
           />
+          <IconButton label="Record a voice message" size={40} onPress={voice.start}>
+            <MicIcon size={18} />
+          </IconButton>
           {text.trim() ? (
             <IconButton label="Send later" size={40} onPress={openLater}>
               <ClockIcon size={18} />
@@ -509,6 +567,8 @@ function AgentScreen() {
             <IconButton label="Stop the agent" filled size={40} onPress={() => void act('stop')}>
               <View style={{ width: 12, height: 12, borderRadius: 2, backgroundColor: colors.bg }} />
             </IconButton>
+          )}
+            </>
           )}
         </View>
       </View>

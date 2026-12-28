@@ -2,6 +2,7 @@
  * Home: every agent is a chat (Grok Bot / OpenBot). "Needs you" on top with one action per item, then the pinned
  * chats, then the agents by status (Orca): working, then done. A row's preview is what the agent does right now.
  */
+import { isIdleNotice, stateNote } from '@principia/link/live'
 import { TERMINAL_AGENT_STATES, type Agent, type Approval, type InboxItem, type InboxKind } from '@principia/protocol'
 import { router } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -84,7 +85,9 @@ function Home() {
     const matching = d.agents.filter((a) => match(`${a.name} ${d.projects.get(a.projectId) ?? ''} ${a.stateDetail ?? ''}`))
     // a pinned chat shows in Pinned only (a pinned worker too); the rest by status below
     const { pinned } = splitPinned(matching)
-    const top = matching.filter((a) => !a.parentId && !a.pinnedAt)
+    // a chat that needs you shows once, up there (again below only while it works)
+    const asking = new Set(needs.map((n) => (n.kind === 'need' ? n.item.agentId : null)))
+    const top = matching.filter((a) => !a.parentId && !a.pinnedAt && (!asking.has(a.id) || a.state === 'busy' || a.state === 'compacting'))
     const row = (a: Agent): Row => ({ kind: 'agent', agent: a, project: d.projects.get(a.projectId) ?? '', workers: workers.get(a.id) ?? 0 })
     const live = top.filter((a) => !TERMINAL_AGENT_STATES.includes(a.state) && a.state !== 'idle').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     const rest = top
@@ -115,7 +118,7 @@ function Home() {
   const renderNeed = (r: Extract<Row, { kind: 'need' }>) => {
     const { item, agent, approval } = r
     const name = agent?.name ?? item.title
-    const what = agent ? item.title : item.body || item.kind.replace('_', ' ')
+    const what = isIdleNotice(item.body) ? 'Finished its turn, waiting for you' : agent ? item.title : item.body || item.kind.replace('_', ' ')
     const open = () => (item.approvalId ? router.push(`/approval/${item.approvalId}`) : item.agentId ? router.push(`/agent/${item.agentId}`) : undefined)
     let chip: { label: string; run: () => void; busy?: boolean }
     if (approval) chip = { label: needsPresence(approval) ? 'Approve ·  Face ID' : 'Approve', run: () => void decide(approval, 'approve'), busy: busy === approval.id }
@@ -158,7 +161,7 @@ function Home() {
 
   const renderAgent = (r: Extract<Row, { kind: 'agent' }>) => {
     const a = r.agent
-    const now = a.stateDetail ?? a.report ?? ''
+    const now = stateNote(a)
     return (
       <Pressable onPress={() => router.push(`/agent/${a.id}`)} onLongPress={() => chatMenu(a, { withOpen: true })} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]}>
         <Avatar name={a.name} image={a.avatar} state={a.state} />

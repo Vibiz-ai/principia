@@ -198,7 +198,7 @@ describe('the relay client', () => {
 
     await until('stream open', () => client.stream.state() === 'open')
     expect(client.stream.connId()).toBe('c-web')
-    expect(relay.st.seen).toContainEqual({ t: 'stream.c', msg: { t: 'sub', topics: ['*'] } })
+    expect(relay.st.seen).toContainEqual({ t: 'stream.c', msg: { t: 'sub', topics: ['*', 'agent.live'] } })
     const got: number[] = []
     client.stream.onEvent((e) => got.push(e.seq))
     srvSock = [...relay.sockets][0] as unknown as { push(i: TunnelInner): void }

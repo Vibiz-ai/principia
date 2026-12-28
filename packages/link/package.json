@@ -10,7 +10,11 @@
     "./tunnel": "./src/tunnel.ts",
     "./crypto": "./src/crypto.ts",
     "./b64u": "./src/b64u.ts",
-    "./stream": "./src/stream.ts"
+    "./stream": "./src/stream.ts",
+    "./live": "./src/live.ts",
+    "./voice": "./src/voice.ts",
+    "./markdown": "./src/markdown.ts",
+    "./machine": "./src/machine.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit"

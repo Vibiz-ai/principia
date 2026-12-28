@@ -118,6 +118,7 @@ export function createRelayClient(s: RelaySession, o: RelayClientOptions = {}): 
 
 const closedStream: StreamClient = {
   onEvent: () => () => {},
+  onLive: () => () => {},
   onResync: () => () => {},
   onState: () => () => {},
   state: () => 'closed',

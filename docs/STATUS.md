@@ -21,13 +21,19 @@ Connections → Logins.
 
 - **Chats**: "Needs you" first (approvals with a note → "Deny and send", questions, coworker requests), then working
   and earlier agents. Messages show at once (Sending / Queued / Not sent → retry).
+- **Live replies**: Claude's text shows line by line as it writes it (its `MessageDisplay` hook), as formatted text
+  (headings, lists, tables, code). Agents started before this was deployed show text per message until relaunched.
+- **Voice**: the microphone in the message box records, the server writes it down in the language spoken (Spanish and
+  English mixed is fine), and the text lands in the box to read before sending. Needs `PRINCIPIA_GOOGLE_API_KEY`
+  (Gemini on Vertex) in `principiad.env`, else the server's vibiz login is used; `PRINCIPIA_VOICE_WORDS` adds names
+  to spell right (project and agent names are always given).
 - **Chat menu** (long-press, or the header): rename, picture (a routine's picture carries to its next runs),
   stop / resume.
 - **Pin** a chat (own section under "Needs you"); **Later**: send a message at a time (clock by Send);
   **Repeat…**: turn a chat into a routine (every day / weekdays / weekly / every N hours).
 - **Library**: what finished agents produced, by day: their reports, branches and links (PRs, issues).
 - **Schedule**: 7-day strip, enable / pause, run now, last run.
-- **Connections**: logins on the server, devices (pair by QR or link, revoke), coworkers (invite link or code, join,
+- **Connections**: how big the VM is and how full (CPU, RAM, disk, machine type), logins on the server, devices (pair by QR or link, revoke), coworkers (invite link or code, join,
   remove), this server.
 - **Guest links** (share a chat): Watch (read-only) or Work here (may message that one agent), with an expiry, revocable.
   On a server reachable only through the relay the link is `https://<relay>/guest#t=…&s=…&g=…&k=…`: the relay serves

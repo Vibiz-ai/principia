@@ -132,6 +132,18 @@ export const StreamClientMsg = z.discriminatedUnion('t', [
 ])
 export type StreamClientMsg = z.infer<typeof StreamClientMsg>
 
+export const LIVE_TOPIC = 'agent.live'
+
+export const LiveMessage = z.object({
+  agentId: AgentId,
+  messageId: z.string(),
+  /** the last message sent to the agent before this reply: the finished text shows up after it */
+  afterSeq: z.number().int().min(-1),
+  text: z.string(),
+  final: z.boolean(),
+})
+export type LiveMessage = z.infer<typeof LiveMessage>
+
 export const StreamServerMsg = z.discriminatedUnion('t', [
   z.object({ t: z.literal('hello'), protocol: z.string(), serverId: z.string(), seq: z.number().int().min(0), connId: z.string() }),
   z.object({ t: z.literal('event'), event: PrincipiaEvent }),
@@ -147,6 +159,12 @@ export const StreamServerMsg = z.discriminatedUnion('t', [
   z.object({ t: z.literal('term.exit'), agentId: AgentId, code: z.number().int().nullable(), signal: z.number().int().nullable() }),
   /** the PTY's size: sent on term.attach (before the replay) and whenever the writer resizes it */
   z.object({ t: z.literal('term.size'), agentId: AgentId, cols: z.number().int().min(1), rows: z.number().int().min(1) }),
+  /**
+   * The reply an agent is writing right now, whole so far (so a lost one costs nothing). Never stored: the finished
+   * message arrives as a transcript item. Sent only to a connection that subscribed to LIVE_TOPIC by name ('*' does
+   * not cover it): a client from before it existed ends its tunnel on a message it does not know.
+   */
+  z.object({ t: z.literal('agent.live'), live: LiveMessage }),
   z.object({ t: z.literal('error'), error: ErrorShape, ref: z.string().optional() }),
   z.object({ t: z.literal('pong'), id: z.number().int() }),
 ])

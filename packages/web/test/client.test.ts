@@ -93,7 +93,7 @@ describe('stream', () => {
     expect(ws.sent[0]).toEqual({ t: 'hello', protocol: '2.0', token: 'tok' })
     ws.recv({ t: 'hello', protocol: '2.0', serverId: 'srv', seq: 10, connId: 'c1' })
     expect(s.connId()).toBe('c1')
-    expect(ws.sent[1]).toEqual({ t: 'sub', topics: ['*'] })
+    expect(ws.sent[1]).toEqual({ t: 'sub', topics: ['*', 'agent.live'] })
 
     const seen: number[] = []
     s.onEvent((e) => seen.push(e.seq))
@@ -121,7 +121,7 @@ describe('stream', () => {
     const ws2 = FakeWS.all[1]!
     ws2.open()
     ws2.recv({ t: 'hello', protocol: '2.0', serverId: 'srv', seq: 20, connId: 'c2' })
-    expect(ws2.sent).toContainEqual({ t: 'sub', topics: ['*'], since: 12 })
+    expect(ws2.sent).toContainEqual({ t: 'sub', topics: ['*', 'agent.live'], since: 12 })
     expect(ws2.sent).toContainEqual({ t: 'term.attach', agentId: id, from: 11 })
     s.close()
   })

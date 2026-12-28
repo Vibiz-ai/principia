@@ -15,6 +15,7 @@ import {
   AgentCli,
   Avatar,
   LoginSession,
+  MachineInfo,
   PermissionMode,
   AgentLimits,
   AgentState,
@@ -121,9 +122,33 @@ const read = { mutates: false, idempotent: true, approval: 'none' } as const
 /** A worktree choice for agent.launch: a fresh one (default), an existing one, or the project's main checkout. */
 export const WorktreeChoice = z.union([z.literal('new'), z.literal('main'), WorktreeId])
 
+/** base64 characters per part: a part must fit one relay frame (1 MiB) after two more base64 passes */
+export const VOICE_PART_CHARS = 480_000
+export const VOICE_MAX_PARTS = 24
+
 export const COMMANDS = [
   // ---- status ------------------------------------------------------------------------------------------------
   cmd({ name: 'status', summary: 'Server, daemon, queue, agents and runtimes at a glance', args: empty, result: ServerStatus, scope: 'agent', ...read }),
+  cmd({ name: 'server.machine', summary: "The server's CPU, memory and disk: how big it is and how much is in use", args: empty, result: MachineInfo, scope: 'owner', ...read }),
+
+  // ---- voice -------------------------------------------------------------------------------------------------
+  cmd({
+    name: 'voice.transcribe',
+    summary: 'Turn a voice note into text, in the language spoken. Sent in parts; the last part answers with the text',
+    args: z.object({
+      /** one per recording; sending a part again (a retry) is safe */
+      uploadId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+      part: z.number().int().min(0).max(VOICE_MAX_PARTS - 1),
+      parts: z.number().int().min(1).max(VOICE_MAX_PARTS),
+      mime: z.enum(['audio/mp4', 'audio/webm', 'audio/ogg', 'audio/wav']),
+      /** base64 of this slice of the file */
+      audio: z.base64().min(1).max(VOICE_PART_CHARS),
+    }),
+    /** null until every part arrived; '' when nothing was said */
+    result: z.object({ text: z.string().nullable() }),
+    scope: 'owner',
+    ...read,
+  }),
 
   // ---- projects ----------------------------------------------------------------------------------------------
   cmd({

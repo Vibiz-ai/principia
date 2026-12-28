@@ -15,6 +15,7 @@ import type { Laters } from './laters.ts'
 import type { Library } from './library.ts'
 import type { GitHubRepos } from './github.ts'
 import type { Logins } from './logins.ts'
+import { machineInfo } from './machine.ts'
 import { type ImportMovePorts, type ImporterApi, PEOPLE_COMMANDS, type PeopleApi } from './plugins.ts'
 import type { Projects } from './projects.ts'
 import type { Queue } from './queue.ts'
@@ -23,6 +24,7 @@ import type { Sessions } from './sessions/index.ts'
 import type { Runtimes } from './runtimes.ts'
 import type { Terminals } from './terminals.ts'
 import { decodeCursor, encodeCursor, iso } from './util.ts'
+import type { Voice } from './voice.ts'
 import type { Worktrees } from './worktrees.ts'
 
 
@@ -45,6 +47,7 @@ export interface Services {
   terminals: Terminals
   logins: Logins
   github: GitHubRepos
+  voice: Voice
   importer: ImporterApi | null
   people: PeopleApi | null
   startedAt: number
@@ -86,6 +89,14 @@ export function buildHandlers(s: Services): HandlerTable {
         lastBackupAt: s.backups.lastBackupAt(),
         inboxUnresolved: s.inbox.unresolvedCount(),
       }
+    },
+
+    async 'server.machine'() {
+      return machineInfo(core.config.dataDir)
+    },
+    async 'voice.transcribe'(a, ctx) {
+      const words = [...s.projects.list(false).map((p) => p.name), ...core.config.voiceWords]
+      return { text: await s.voice.part(ctx.caller.kind === 'owner' ? (ctx.caller.deviceId ?? 'server') : 'server', a, words) }
     },
 
     // ---- projects

@@ -1,4 +1,4 @@
-import { PrincipiaError, getCommand, type CommandName, type PrincipiaEvent } from '@principia/protocol'
+import { PrincipiaError, getCommand, type CommandName, type LiveMessage, type PrincipiaEvent } from '@principia/protocol'
 import type { CmdOutcome, ConnectionState, PrincipiaClient, StreamClient, TerminalHandlers } from '../src/lib/client.ts'
 
 export interface Call {
@@ -17,6 +17,7 @@ type Handler = (args: any) => unknown | Promise<unknown>
 export function mockClient(handlers: Record<string, Handler>, opts: { connId?: string } = {}) {
   const calls: Call[] = []
   const eventFns = new Set<(e: PrincipiaEvent) => void>()
+  const liveFns = new Set<(l: LiveMessage) => void>()
   const resyncFns = new Set<() => void>()
   const terms = new Map<string, TerminalHandlers>()
   const termSent: { agentId: string; kind: 'input' | 'resize'; data: unknown }[] = []
@@ -24,6 +25,7 @@ export function mockClient(handlers: Record<string, Handler>, opts: { connId?: s
 
   const stream: StreamClient = {
     onEvent: (fn) => (eventFns.add(fn), () => void eventFns.delete(fn)),
+    onLive: (fn) => (liveFns.add(fn), () => void liveFns.delete(fn)),
     onResync: (fn) => (resyncFns.add(fn), () => void resyncFns.delete(fn)),
     onState: () => () => {},
     state: (): ConnectionState => 'open',
@@ -61,6 +63,9 @@ export function mockClient(handlers: Record<string, Handler>, opts: { connId?: s
     emit(body: PrincipiaEvent['body']) {
       const e = { seq: ++seq, at: new Date().toISOString(), body } as PrincipiaEvent
       for (const fn of eventFns) fn(e)
+    },
+    live(l: LiveMessage) {
+      for (const fn of liveFns) fn(l)
     },
     resync() {
       for (const fn of resyncFns) fn()

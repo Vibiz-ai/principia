@@ -32,6 +32,7 @@ import {
   type StateReason,
   stateFromHook,
   TERMINAL_AGENT_STATES,
+  type LiveMessage,
   type TranscriptItem,
 } from '@principia/protocol'
 import { type AccountProblem, DEFAULT_USAGE_RETRY_MS, detectAccountProblem, stripAnsi } from './account.ts'
@@ -103,6 +104,9 @@ const isTerminal = (s: AgentState): boolean => TERMINAL_AGENT_STATES.includes(s)
 const LOG_MARK_EVERY_MS = 1000
 const TRANSCRIPT_READ_MAX = 4 * 1024 * 1024
 const TRANSCRIPT_TEXT_MAX = 8000
+const TRANSCRIPT_POLL_MS = 700
+/** a reply still being written is sent whole each time: capped */
+const LIVE_TEXT_MAX = 32_000
 
 interface ProcLog {
   agentId: string
@@ -127,6 +131,10 @@ export class Agents {
   private sandboxSpawns = new Map<string, NonNullable<LaunchSpec['sandboxSpawn']>>()
   private resumedListeners = new Set<() => void>()
   private lastLogError = 0
+  private liveListeners = new Set<(l: LiveMessage) => void>()
+  /** the reply each agent is writing (the last one, until its next message) */
+  private live = new Map<string, { messageId: string; afterSeq: number; parts: string[]; final: boolean }>()
+  private transcriptTimer: NodeJS.Timeout | null = null
 
   constructor(core: Core, deps: AgentDeps) {
     this.core = core
@@ -137,6 +145,9 @@ export class Agents {
 
   /** Subscribes to the daemon and reconciles with what it runs (now, and after every daemon reconnect). */
   start(): void {
+    // hooks alone leave gaps (the text between two tools, a reply written after its Stop hook): follow the files too
+    this.transcriptTimer = setInterval(() => this.followTranscripts(), TRANSCRIPT_POLL_MS)
+    this.transcriptTimer.unref()
     this.unsubs.push(this.d.daemon.onEvent((ev) => this.onDaemonEvent(ev)))
     this.unsubs.push(
       this.d.daemon.onConnect(() => {
@@ -162,6 +173,7 @@ export class Agents {
   }
 
   stop(): void {
+    if (this.transcriptTimer) clearInterval(this.transcriptTimer)
     for (const u of this.unsubs) u()
     for (const l of this.logs.values()) if (l.markTimer) clearTimeout(l.markTimer)
     this.logs.clear()
@@ -174,6 +186,46 @@ export class Agents {
   onTerminal(fn: Parameters<Agents['termListeners']['add']>[0]): () => void {
     this.termListeners.add(fn)
     return () => this.termListeners.delete(fn)
+  }
+
+  onLive(fn: (l: LiveMessage) => void): () => void {
+    this.liveListeners.add(fn)
+    return () => this.liveListeners.delete(fn)
+  }
+
+  /** the replies being written now */
+  liveNow(): LiveMessage[] {
+    return [...this.live.keys()].map((id) => this.liveOf(id)!).filter((l) => !l.final)
+  }
+
+  private liveOf(agentId: string): LiveMessage | null {
+    const l = this.live.get(agentId)
+    // redacted whole, not per batch: a secret may be cut across two
+    return l ? { agentId, messageId: l.messageId, afterSeq: l.afterSeq, final: l.final, text: this.core.redactor.string(l.parts.join('')).slice(0, LIVE_TEXT_MAX) } : null
+  }
+
+  private onMessageDisplay(agentId: string, p: { message_id: string; index: number; final: boolean; delta: string }): void {
+    let l = this.live.get(agentId)
+    if (l?.messageId !== p.message_id) {
+      const r = this.core.db.get<{ seq: number | null }>(`SELECT MAX(seq) AS seq FROM transcript WHERE agent_id = :id AND role = 'user'`, { id: agentId })
+      l = { messageId: p.message_id, afterSeq: r?.seq ?? -1, parts: [], final: false }
+      this.live.set(agentId, l)
+    }
+    // by index: a batch sent twice does not repeat its text
+    l.parts[p.index] = p.delta
+    l.final ||= p.final
+    const msg = this.liveOf(agentId)!
+    for (const fn of this.liveListeners) fn(msg)
+  }
+
+  private followTranscripts(): void {
+    for (const { id } of this.core.db.all<{ id: string }>('SELECT id FROM agents WHERE proc_id IS NOT NULL AND transcript_path IS NOT NULL')) {
+      try {
+        this.ingestTranscript(id)
+      } catch (e) {
+        this.core.log.warn('reading a transcript failed', { agentId: id, error: e })
+      }
+    }
   }
 
   // ---- reads ---------------------------------------------------------------------------------------------------
@@ -405,7 +457,7 @@ export class Agents {
     for (const name of CLAUDE_HOOK_NAMES) {
       const tool = name === 'PreToolUse' || name === 'PostToolUse' || name === 'PermissionRequest'
       // the event name on argv lets the CLI arm the right deadline (PermissionRequest waits for the owner)
-      const hook = { type: 'command', command: `${shellWord(this.core.config.hookBin)} hook ${name}`, ...(name === 'PermissionRequest' ? { timeout: PERMISSION_HOOK_WAIT_S + 30 } : {}) }
+      const hook = { type: 'command', command: `${shellWord(this.core.config.hookBin)} hook ${name}`, ...(name === 'PermissionRequest' ? { timeout: PERMISSION_HOOK_WAIT_S + 30 } : name === 'MessageDisplay' ? { timeout: 3 } : {}) }
       hooks[name] = [{ ...(tool ? { matcher: '*' } : {}), hooks: [hook] }]
     }
     // Claude's multiple-choice question tool only draws in a terminal nobody watches: the agent would wait there
@@ -982,6 +1034,11 @@ export class Agents {
       if (tp) db.run('UPDATE agents SET transcript_path = :t WHERE id = :id', { id: agentId, t: tp })
       if (p.session_id) db.run('UPDATE agents SET session_id = COALESCE(session_id, :s) WHERE id = :id', { id: agentId, s: p.session_id })
       if (this.ingestTranscript(agentId)) return { ok: true }
+      if (p.hook_event_name === 'MessageDisplay') {
+        // a subagent's text is not the reply
+        if (!p.agent_id) this.onMessageDisplay(agentId, p)
+        return { ok: true }
+      }
       if (p.hook_event_name === 'Notification') {
         const problem = detectAccountProblem(p.message)
         if (problem) {

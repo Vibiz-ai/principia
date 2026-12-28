@@ -13,6 +13,8 @@ export const SECRET_ARG_FIELDS: Record<string, readonly string[]> = {
   'device.pair.complete': ['secret'],
   'push.register': ['token'],
   'invite.accept': ['invite'],
+  // a recording never goes to the audit log
+  'voice.transcribe': ['audio'],
 }
 
 /** Values shorter than this are not substituted (a secret "1" would redact every digit). */

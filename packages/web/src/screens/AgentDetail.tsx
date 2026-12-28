@@ -4,7 +4,8 @@
  * (Sending / Queued / Not sent, retry), the live terminal behind the header toggle, Stop / Resume, rename and picture,
  * pin, Repeat (turn the chat into a routine) and Send later (the clock next to Send; pending ones show as bubbles).
  */
-import { TERMINAL_AGENT_STATES, isRetryable, PrincipiaError, writerId, type Agent, type Later, type TranscriptItem } from '@principia/protocol'
+import { isIdleNotice, mergeLive, visibleLive } from '@principia/link/live'
+import { TERMINAL_AGENT_STATES, isRetryable, PrincipiaError, writerId, type Agent, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { newIdempotencyKey } from '../lib/client.ts'
 import { errorText, useAction, useClient, useEvents, useQuery } from '../lib/hooks.tsx'
@@ -28,9 +29,11 @@ import {
   TerminalIcon,
 } from './kit.tsx'
 import { laterLabel, quickPicks } from './later.ts'
+import { Markdown } from './Markdown.tsx'
 import { pendingOutgoing, type Outgoing } from './outbox.ts'
 import { RepeatDialog } from './Repeat.tsx'
 import { stepFailed, stepLine, toThread, type ThreadBlock } from './thread.ts'
+import { MicButton, useVoice, VoiceBar } from './Voice.tsx'
 
 const TerminalView = lazy(() => import('./Terminal.tsx').then((m) => ({ default: m.TerminalView })))
 
@@ -70,9 +73,9 @@ function Steps({ block }: { block: Extract<ThreadBlock, { kind: 'steps' }> }) {
 }
 
 /** The conversation: messages, text and folded tool steps. Also used by the guest view. */
-export function Thread({ items }: { items: TranscriptItem[] }) {
+export function Thread({ items, live = [] }: { items: TranscriptItem[]; live?: LiveMessage[] }) {
   const blocks = useMemo(() => toThread(items), [items])
-  if (blocks.length === 0) return null
+  if (blocks.length === 0 && live.length === 0) return null
   return (
     <div className="thread">
       {blocks.map((b) =>
@@ -81,13 +84,14 @@ export function Thread({ items }: { items: TranscriptItem[] }) {
             <div className="bubble">{b.text}</div>
           </div>
         ) : b.kind === 'text' ? (
-          <div key={b.key} className="said">
-            {b.text}
-          </div>
+          <Markdown key={b.key} text={b.text} />
         ) : (
           <Steps key={b.key} block={b} />
         ),
       )}
+      {live.map((l) => (
+        <Markdown key={`live-${l.messageId}`} text={l.text} live={!l.final} />
+      ))}
     </div>
   )
 }
@@ -96,13 +100,21 @@ export function Thread({ items }: { items: TranscriptItem[] }) {
 export function useAgentThread(agentId: string | null, onError: (e: unknown) => void) {
   const client = useClient()
   const [items, setItems] = useState<TranscriptItem[]>([])
+  const [live, setLive] = useState<LiveMessage[]>([])
   const lastSeq = useRef(-1)
   const loading = useRef(false)
+  const again = useRef(false)
   const errRef = useRef(onError)
   errRef.current = onError
   const loadMore = useCallback(async () => {
-    if (!agentId || loading.current) return
+    if (!agentId) return
+    // news that comes during a load is loaded right after it, never dropped
+    if (loading.current) {
+      again.current = true
+      return
+    }
     loading.current = true
+    again.current = false
     try {
       for (let i = 0; i < MAX_PAGES; i++) {
         const r = await client.cmd('agent.read', { agentId, after: lastSeq.current, limit: PAGE })
@@ -112,7 +124,8 @@ export function useAgentThread(agentId: string | null, onError: (e: unknown) => 
           lastSeq.current = fresh[fresh.length - 1]!.seq
           setItems((old) => [...old, ...fresh])
         }
-        if (r.result.items.length < PAGE) break
+        if (r.result.items.length < PAGE && !again.current) break
+        again.current = false
       }
     } catch (e) {
       errRef.current(e)
@@ -123,9 +136,12 @@ export function useAgentThread(agentId: string | null, onError: (e: unknown) => 
   useEffect(() => {
     lastSeq.current = -1
     setItems([])
+    setLive([])
     void loadMore()
   }, [loadMore])
-  return { items, loadMore, lastSeq }
+  useEffect(() => client.stream.onLive((l) => l.agentId === agentId && setLive((list) => mergeLive(list, l))), [client, agentId])
+  const writing = useMemo(() => visibleLive(live, items), [live, items])
+  return { items, live: writing, loadMore, lastSeq }
 }
 
 /** The clock next to Send: In 1 hour, Tonight 21:00, Tomorrow 9:00, or a day and time picked by hand. */
@@ -220,8 +236,11 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const [repeat, setRepeat] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const end = useRef<HTMLDivElement>(null)
+  /** follow the newest text, unless the reader scrolled up */
+  const follow = useRef(true)
+  const voice = useVoice((said) => setText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said)))
 
-  const { items, loadMore, lastSeq } = useAgentThread(agentId, (e) => setError(errorText(e)))
+  const { items, live, loadMore, lastSeq } = useAgentThread(agentId, (e) => setError(errorText(e)))
   const pending = useQuery('approval.list', { status: ['pending'], limit: 200 })
   const project = useQuery('project.get', agent ? { projectId: agent.projectId } : null)
   const laters = useQuery('agent.later.list', { agentId })
@@ -267,9 +286,10 @@ export function AgentDetail({ agentId }: { agentId: string }) {
     const t = setInterval(() => setNow(Date.now()), 15_000)
     return () => clearInterval(t)
   }, [outbox.length])
+  const liveLength = live.reduce((n, l) => n + l.text.length, 0)
   useEffect(() => {
-    end.current?.scrollIntoView?.({ block: 'end' })
-  }, [items.length, unsent.length, approvals.length])
+    if (follow.current) end.current?.scrollIntoView?.({ block: 'end' })
+  }, [items.length, unsent.length, approvals.length, liveLength, view])
 
   const patch = (localId: string, p: Partial<Outgoing>) => setOutbox((o) => o.map((x) => (x.localId === localId ? { ...x, ...p } : x)))
   const deliver = async (localId: string, body: string) => {
@@ -298,6 +318,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
     const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     setOutbox((o) => [...o, { localId, text: body, at: Date.now(), status: 'sending' }])
     setText('')
+    follow.current = true
     void deliver(localId, body)
   }
 
@@ -369,7 +390,8 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const isWriter = writer !== null && myConn !== null && writer === writerId.conn(myConn)
   const ended = agent ? TERMINAL_AGENT_STATES.includes(agent.state) : false
   const working = agent?.state === 'busy' || agent?.state === 'compacting'
-  const asksInTerminal = agent?.state === 'needs_input' && approvals.length === 0 && !!agent.procId
+  const asks = agent?.state === 'needs_input' && !isIdleNotice(agent.stateDetail)
+  const asksInTerminal = asks && approvals.length === 0 && !!agent?.procId
 
   return (
     <div className="chat">
@@ -466,8 +488,16 @@ export function AgentDetail({ agentId }: { agentId: string }) {
       </header>
       <ErrorLine text={error ?? action.error} onClose={() => (setError(null), action.clearError())} />
       {view === 'chat' ? (
-        <div className="chat-body" aria-live="polite" aria-relevant="additions">
-          <Thread items={items} />
+        <div
+          className="chat-body"
+          aria-live="polite"
+          aria-relevant="additions"
+          onScroll={(e) => {
+            const b = e.currentTarget
+            follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80
+          }}
+        >
+          <Thread items={items} live={live} />
           {agent && items.length === 0 && unsent.length === 0 ? <p className="empty">No messages yet.</p> : null}
           {unsent.map((o) => (
             <div key={o.localId} className="bubble-row outgoing">
@@ -494,16 +524,22 @@ export function AgentDetail({ agentId }: { agentId: string }) {
           {agent?.report ? (
             <section className="card report" aria-label="Report">
               <span className="kicker-text kicker-inline">Report</span>
-              <div className="said">{agent.report}</div>
+              <Markdown text={agent.report} />
             </section>
           ) : null}
           {approvals.map((a) => (
             <ApprovalCard key={a.id} approval={a} onDone={pending.reload} />
           ))}
-          {agent && (working || agent.state === 'needs_input') && agent.stateDetail ? (
+          {agent && (working || asks) && agent.stateDetail ? (
             <div className="live-step">
               <StateTile state={agent.state} />
               <span className={agent.state === 'needs_input' ? '' : 'soft'}>{agent.stateDetail}</span>
+            </div>
+          ) : null}
+          {working && !agent?.stateDetail && !live.some((l) => !l.final) ? (
+            <div className="live-step">
+              <StateTile state={agent!.state} />
+              <span className="muted">{agent!.state === 'compacting' ? 'Tidying up its memory…' : 'Working…'}</span>
             </div>
           ) : null}
           {asksInTerminal ? (
@@ -538,6 +574,8 @@ export function AgentDetail({ agentId }: { agentId: string }) {
           send()
         }}
       >
+        {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : (
+        <>
         <textarea
           aria-label="Message"
           placeholder={ended ? 'Message (resumes it)' : working ? 'Message (sent when its turn ends)' : `Message ${agent?.name ?? ''}`}
@@ -551,6 +589,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
             }
           }}
         />
+        <MicButton voice={voice} />
         {text.trim() ? <LaterMenu disabled={!text.trim()} busy={false} onPick={(at) => void later(at)} /> : null}
         {text.trim() || !working ? (
           <IconButton label="Send" filled size={40} type="submit" disabled={!text.trim()}>
@@ -560,6 +599,8 @@ export function AgentDetail({ agentId }: { agentId: string }) {
           <IconButton label="Stop the agent" filled size={40} onClick={() => void stop()}>
             <span className="stop-square" aria-hidden="true" />
           </IconButton>
+        )}
+        </>
         )}
       </form>
       {repeat && agent ? (

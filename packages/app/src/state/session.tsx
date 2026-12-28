@@ -5,7 +5,7 @@
 import type { PresenceProof } from '@principia/protocol'
 import * as Device from 'expo-device'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Platform } from 'react-native'
+import { AppState, Platform } from 'react-native'
 import { fromB64u } from '../lib/b64u.ts'
 import { PrincipiaClient } from '../lib/client.ts'
 import { generateDeviceKeys } from '../lib/crypto.ts'
@@ -100,6 +100,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     }
   }, [start])
+
+  // a socket can die while the phone sleeps without saying so: check it the moment the app is back on screen
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active' && current.current.status === 'ready') current.current.stream.check()
+    })
+    return () => sub.remove()
+  }, [])
 
   const pair = useCallback(
     async (link: string) => {
