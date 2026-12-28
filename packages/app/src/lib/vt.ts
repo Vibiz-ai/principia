@@ -4,9 +4,10 @@
  */
 const ESC = '\x1b'
 
-/** How a run of text looks: a color (null: the terminal's own), bold, dim, swapped with the background. */
+/** How a run of text looks: its color and background (null: the terminal's own), bold, dim, swapped with the background. */
 export interface Style {
   color: string | null
+  bg: string | null
   bold: boolean
   dim: boolean
   inverse: boolean
@@ -14,9 +15,15 @@ export interface Style {
 export interface Run extends Style {
   text: string
 }
-const PLAIN: Style = { color: null, bold: false, dim: false, inverse: false }
+const PLAIN: Style = { color: null, bg: null, bold: false, dim: false, inverse: false }
 const BASIC = ['#5c6669', '#e3868f', '#a7c1b0', '#d8c48a', '#8fb0d8', '#c3a3d4', '#8cc4c4', '#cdd4d6', '#7d888c', '#f0a0a8', '#bcd8c6', '#ead9a4', '#aac8ec', '#d9bce8', '#a8dcdc', '#ffffff']
 const hex = (n: number) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0')
+
+/** Too dark to read on the terminal's own black (a CLI set up for a light terminal). */
+export function tooDark(color: string): boolean {
+  const n = Number.parseInt(color.slice(1), 16)
+  return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) < 60
+}
 
 /** One of the 256 colors. */
 function indexed(n: number): string | null {
@@ -245,13 +252,17 @@ export class Screen {
       else if (c >= 30 && c <= 37) s.color = BASIC[c - 30]!
       else if (c >= 90 && c <= 97) s.color = BASIC[c - 82]!
       else if (c === 39) s.color = null
+      else if (c >= 40 && c <= 47) s.bg = BASIC[c - 40]!
+      else if (c >= 100 && c <= 107) s.bg = BASIC[c - 92]!
+      else if (c === 49) s.bg = null
       else if (c === 38 || c === 48) {
         const color = p[i + 1] === 5 ? indexed(p[i + 2]!) : p[i + 1] === 2 ? `#${hex(p[i + 2] ?? 0)}${hex(p[i + 3] ?? 0)}${hex(p[i + 4] ?? 0)}` : null
         if (c === 38) s.color = color
+        else s.bg = color
         i += p[i + 1] === 5 ? 2 : p[i + 1] === 2 ? 4 : 0
       }
     }
-    this.look = s.color || s.bold || s.dim || s.inverse ? s : PLAIN
+    this.look = s.color || s.bg || s.bold || s.dim || s.inverse ? s : PLAIN
   }
 
   private wipe(r: number): void {
@@ -288,17 +299,21 @@ export class Screen {
   }
 }
 
-const same = (a: Style, b: Style) => a === b || (a.color === b.color && a.bold === b.bold && a.dim === b.dim && a.inverse === b.inverse)
+const same = (a: Style, b: Style) => a === b || (a.color === b.color && a.bg === b.bg && a.bold === b.bold && a.dim === b.dim && a.inverse === b.inverse)
+
+/** iOS draws these marks of Claude Code as emoji, two cells wide */
+const MARKS: Record<string, string> = { '⏺': '●', '⏸': '‖', '⏵': '▸', '⏹': '■' }
 
 function runsOf(cells: string[], looks: Array<Style | undefined>): Run[] {
   let end = cells.length
-  while (end > 0 && cells[end - 1] === ' ' && !looks[end - 1]?.inverse) end--
+  while (end > 0 && cells[end - 1] === ' ' && !looks[end - 1]?.inverse && !looks[end - 1]?.bg) end--
   const out: Run[] = []
   for (let c = 0; c < end; c++) {
     const look = looks[c] ?? PLAIN
+    const ch = MARKS[cells[c]!] ?? cells[c]!
     const last = out[out.length - 1]
-    if (last && same(last, look)) last.text += cells[c]!
-    else out.push({ ...look, text: cells[c]! })
+    if (last && same(last, look)) last.text += ch
+    else out.push({ ...look, text: ch })
   }
   return out
 }

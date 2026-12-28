@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Screen } from '../src/lib/vt.ts'
+import { Screen, tooDark } from '../src/lib/vt.ts'
 
 describe('terminal screen', () => {
   it('prints text with CR/LF and drops colors', () => {
@@ -39,7 +39,7 @@ describe('terminal screen', () => {
     expect(s.lines()).toEqual(['a', 'ef'])
   })
   it('keeps colors, bold and dim, and forgets them where text is erased or scrolled past', () => {
-    const plain = { color: null, bold: false, dim: false, inverse: false }
+    const plain = { color: null, bg: null, bold: false, dim: false, inverse: false }
     const s = new Screen({ cols: 20, rows: 2 })
     s.write('a\x1b[1;38;2;215;119;87mbc\x1b[0md\x1b[38;5;196me\x1b[39;2mf\x1b[22;7m \x1b[m')
     expect(s.styled(10)).toEqual([
@@ -58,5 +58,14 @@ describe('terminal screen', () => {
     // a keyboard mode is not a color
     s.write('\x1b[>4;2mw')
     expect(s.styled(1)[0]).toEqual([{ ...plain, text: 'zw' }])
+  })
+  it('keeps backgrounds to the end of the line, and draws marks as text, not emoji', () => {
+    const s = new Screen({ cols: 10, rows: 1 })
+    s.write('\x1b[30;48;2;240;240;240mhi  \x1b[49;39m\u23fa')
+    expect(s.styled(1)[0]!.map((r) => [r.text, r.color, r.bg])).toEqual([
+      ['hi  ', '#5c6669', '#f0f0f0'],
+      ['●', null, null],
+    ])
+    expect([tooDark('#000000'), tooDark('#d77757')]).toEqual([true, false])
   })
 })

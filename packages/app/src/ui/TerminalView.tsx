@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ComponentRef } from 'react'
 import { ScrollView, Text, View } from 'react-native'
-import { Screen, type Run } from '../lib/vt.ts'
+import { Screen, tooDark, type Run } from '../lib/vt.ts'
 import { useReady } from '../state/session.tsx'
 import { colors, fonts } from './theme.ts'
 
@@ -8,6 +8,13 @@ const MAX_LINES = 400
 const FONT = 11
 const LINE = 15
 const PAD = 8
+
+function look(r: Run) {
+  if (r.inverse) return { color: r.bg ?? colors.terminalBg, backgroundColor: r.color ?? colors.terminalText }
+  if (r.bg) return { color: r.color ?? colors.terminalText, backgroundColor: r.bg }
+  if (r.color && !tooDark(r.color)) return { color: r.color }
+  return r.dim ? { color: colors.muted } : {}
+}
 
 const Line = memo(
   function Line({ runs }: { runs: Run[] }) {
@@ -17,9 +24,8 @@ const Line = memo(
           <Text
             key={i}
             style={{
-              ...(r.inverse ? { color: colors.terminalBg, backgroundColor: r.color ?? colors.terminalText } : r.color ? { color: r.color } : {}),
+              ...look(r),
               ...(r.bold ? { fontWeight: '700' } : {}),
-              ...(r.dim ? { opacity: 0.6, color: r.color ?? colors.muted } : {}),
             }}
           >
             {r.text}

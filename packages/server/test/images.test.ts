@@ -1,3 +1,4 @@
+import { parseClaudeLine } from '../src/agents.ts'
 import { mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -53,4 +54,12 @@ describe('pictures in messages', () => {
     expect(splitImages(withImages('', [p]))).toEqual({ text: '', images: ['img_0123456789abcdef0123.jpg'] })
     expect(splitImages('  plain [text] ')).toEqual({ text: '  plain [text] ', images: [] })
   })
+})
+
+it('reads a message of several lines back without the label Claude Code puts around it', () => {
+  const user = (content: string) => parseClaudeLine({ type: 'user', message: { role: 'user', content } } as never).items[0]!.text
+  const sent = 'Which number?\n\n[Image attached, open this file to see it: /x/images/img_00000000000000000000.jpg]'
+  expect(user(`<pasted_content id="77bf">\n${sent}\n</pasted_content id="77bf">`)).toBe(sent)
+  const partly = 'look: <pasted_content id="77bf">\na\n</pasted_content id="77bf">'
+  expect(user(partly)).toBe(partly)
 })

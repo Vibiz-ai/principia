@@ -22,6 +22,8 @@ export function TerminalView({ agentId, isWriter }: { agentId: string; isWriter:
       fontSize: 13,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
       cursorBlink: false,
+      // a CLI set up for a light terminal writes black text
+      minimumContrastRatio: 4.5,
       scrollback: 5000,
       theme: { background: '#050606', foreground: '#CDD4D6', cursor: '#EDF1F2', cursorAccent: '#050606', selectionBackground: 'rgba(255,255,255,0.18)' },
     })

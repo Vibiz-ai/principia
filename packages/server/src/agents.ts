@@ -1446,16 +1446,25 @@ interface ClaudeLine {
 
 const clip = (s: string, n = 4000): string => (s.length > n ? `${s.slice(0, n)}…` : s)
 
+/** Claude Code labels a message of several lines as pasted (that is how typeInto sends it): the message without it. */
+export function unwrapPaste(text: string): string {
+  const t = text.trim()
+  const open = /^<pasted_content id="([\w-]{1,40})">/.exec(t)
+  const close = open && `</pasted_content id="${open[1]}">`
+  // only when it is around the whole message: a label inside is something the owner pasted in the terminal
+  return open && close && t.indexOf(close) === t.length - close.length ? t.slice(open[0].length, -close.length).trim() : text
+}
+
 export function parseClaudeLine(o: ClaudeLine): { items: Omit<TranscriptItem, 'seq' | 'at'>[] } {
   const items: Omit<TranscriptItem, 'seq' | 'at'>[] = []
   if (o.type !== 'user' && o.type !== 'assistant') return { items }
   const c = o.message?.content
   if (typeof c === 'string') {
-    items.push({ role: o.type, text: c, toolName: null })
+    items.push({ role: o.type, text: o.type === 'user' ? unwrapPaste(c) : c, toolName: null })
     return { items }
   }
   for (const b of c ?? []) {
-    if (b.type === 'text' && b.text) items.push({ role: o.type, text: b.text, toolName: null })
+    if (b.type === 'text' && b.text) items.push({ role: o.type, text: o.type === 'user' ? unwrapPaste(b.text) : b.text, toolName: null })
     else if (b.type === 'tool_use') items.push({ role: 'tool_use', text: clip(JSON.stringify(b.input ?? null), 2000), toolName: b.name ?? null })
     else if (b.type === 'tool_result') {
       const t = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? (b.content as ClaudeBlock[]).map((x) => x.text ?? '').join('\n') : ''

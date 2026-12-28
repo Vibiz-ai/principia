@@ -576,7 +576,7 @@ function AgentScreen() {
           <TextInput
             value={text}
             onChangeText={setText}
-            placeholder={ended ? 'Message (resumes it)' : working ? 'Message (sent when its turn ends)' : `Message ${agent?.name ?? ''}`}
+            placeholder={ended ? 'Message (resumes it)' : working ? 'Message (sent when its turn ends)' : 'Message'}
             placeholderTextColor={colors.faint}
             accessibilityLabel="Message"
             multiline
@@ -599,7 +599,7 @@ function AgentScreen() {
               hitSlop={4}
               onPress={send}
               onLongPress={openLater}
-              style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, opacity: pressed || images.sending ? 0.5 : 1 })}
+              style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, opacity: pressed || !ready ? 0.5 : 1 })}
             >
               <SendIcon size={18} color={colors.bg} width={2.4} />
             </Pressable>
