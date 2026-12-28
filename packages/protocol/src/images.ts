@@ -8,7 +8,7 @@ export const IMAGE_PART_CHARS = 96_000
 export const IMAGE_MAX_PARTS = Math.ceil((IMAGE_MAX_BYTES * 4) / 3 / IMAGE_PART_CHARS) + 1
 export const IMAGE_ID = /^img_[a-z0-9]{20}\.(?:jpg|png|webp|gif)$/
 
-const LINE = /\n*\[Image attached, open this file to see it: \/[^\]\n]{1,1000}\/(img_[a-z0-9]{20}\.(?:jpg|png|webp|gif))\]/g
+const LINE = /\[Image attached, open this file to see it: \/[^\]\n]{1,1000}\/(img_[a-z0-9]{20}\.(?:jpg|png|webp|gif))\]/g
 
 /** The message as it is sent: the words, then a line per picture. */
 export function withImages(text: string, paths: string[]): string {
