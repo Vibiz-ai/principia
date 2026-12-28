@@ -1,10 +1,10 @@
-/** Load on mount, on screen focus, on matching events (debounced) and on resync. */
+/** Load on mount, on screen focus, on matching events (debounced), on resync and when the connection is back. */
 import { useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReady } from './session.tsx'
 
 export function useQuery<T>(load: () => Promise<T>, topics: string[], deps: unknown[] = []) {
-  const { stream, resyncs } = useReady()
+  const { stream, resyncs, connected } = useReady()
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -35,6 +35,12 @@ export function useQuery<T>(load: () => Promise<T>, topics: string[], deps: unkn
       void reload()
     }, [reload]),
   )
+  // what failed to load while offline is loaded once we are back
+  const was = useRef(connected)
+  useEffect(() => {
+    if (connected && !was.current) void reload()
+    was.current = connected
+  }, [connected, reload])
   const topicKey = topics.join(',')
   useEffect(() => {
     let t: ReturnType<typeof setTimeout> | null = null

@@ -394,6 +394,16 @@ export const COMMANDS = [
     maxWaitS: 600,
   }),
   cmd({
+    name: 'agent.clear',
+    summary: 'Mark a chat done: it leaves the chat lists (not stopped) until something new happens in it; cleared false brings it back',
+    args: z.object({ agentId: AgentId, cleared: z.boolean().default(true) }),
+    result: Agent,
+    scope: 'owner',
+    approval: 'none',
+    mutates: true,
+    idempotent: true,
+  }),
+  cmd({
     name: 'agent.stop',
     summary: 'Stop an agent (its process ends; state done or failed with reason stopped)',
     args: z.object({ agentId: AgentId, reason: z.string().max(500).optional() }),

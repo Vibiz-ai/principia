@@ -9,6 +9,8 @@ export interface DirectOptions {
   fetch: FetchLike
   ws: WsFactory
   timeoutMs?: number
+  /** how long the VM has to show it is there at all; with Tailscale off, nothing else would say so for a minute */
+  reachMs?: number
 }
 
 export function streamUrl(baseUrl: string): string {
@@ -20,11 +22,28 @@ export class DirectTransport implements Transport {
   readonly kind = 'direct' as const
   private readonly o: DirectOptions
   private readonly sockets = new Set<{ close(): void }>()
+  private reached = false
   constructor(o: DirectOptions) {
     this.o = o
   }
 
+  /** A quick look before the first command: a long one may take its time, a dead route may not. */
+  private async reach(): Promise<void> {
+    if (this.reached || !this.o.reachMs) return
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), this.o.reachMs)
+    try {
+      await this.o.fetch(this.o.baseUrl.replace(/\/+$/, '') + API_PATHS.health, { method: 'GET', headers: {}, signal: ctl.signal })
+      this.reached = true
+    } catch (e) {
+      throw new TransportError(`cannot reach the VM: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   async call(req: CmdRequest): Promise<CmdResponse> {
+    await this.reach()
     const headers: Record<string, string> = { 'content-type': 'application/json', [HEADERS.protocol]: PROTOCOL_VERSION }
     if (this.o.token) headers[HEADERS.authorization] = `Bearer ${this.o.token}`
     const ctl = new AbortController()
@@ -60,17 +79,31 @@ export class DirectTransport implements Transport {
   openStream(h: StreamHandlers): StreamConn {
     const ws = this.o.ws(streamUrl(this.o.baseUrl))
     let closed = false
+    const timer = this.o.reachMs ? setTimeout(() => lost('the VM did not answer'), this.o.reachMs) : undefined
+    const lost = (reason: string) => {
+      clearTimeout(timer)
+      this.sockets.delete(conn)
+      if (closed) return
+      closed = true
+      try {
+        ws.close()
+      } catch {}
+      h.onClose(reason)
+    }
     const conn = {
       send: (msg: Parameters<StreamConn['send']>[0]) => ws.send(JSON.stringify(msg)),
       close: () => {
         if (closed) return
         closed = true
+        clearTimeout(timer)
         this.sockets.delete(conn)
         ws.close()
       },
     }
     this.sockets.add(conn)
     ws.onopen = () => {
+      if (closed) return ws.close()
+      clearTimeout(timer)
       ws.send(JSON.stringify({ t: 'hello', protocol: PROTOCOL_VERSION, ...(this.o.token ? { token: this.o.token } : {}) }))
       h.onOpen()
     }
@@ -83,13 +116,7 @@ export class DirectTransport implements Transport {
       }
       h.onMessage(msg)
     }
-    ws.onclose = (ev) => {
-      this.sockets.delete(conn)
-      if (!closed) {
-        closed = true
-        h.onClose(ev.reason || 'closed')
-      }
-    }
+    ws.onclose = (ev) => lost(ev.reason || 'closed')
     ws.onerror = () => {}
     return conn
   }

@@ -13,17 +13,19 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+let cleared = false
 function setup(over: Record<string, (a: any) => unknown> = {}) {
   const done = agent({ id: 'agt_01MAZ03AZ80Q4X45GC2PFGQY6C' as never, name: 'old one', state: 'done' })
+  cleared = false
   let items = [inboxItem({ kind: 'needs_input', body: 'Claude is waiting for your input' })]
   return mockClient({
     status: () => ({ inboxUnresolved: items.length }),
     'approval.list': () => page([]),
     'inbox.list': () => page(items),
-    'agent.list': (a) => page(a.pinned ? [] : [agent({ state: 'needs_input', stateDetail: 'Claude is waiting for your input' }), done]),
+    'agent.list': (a) => page(a.pinned ? [] : [agent({ state: 'needs_input', stateDetail: 'Claude is waiting for your input', clearedAt: cleared ? '2026-12-18T09:02:00.000Z' : null }), done]),
     'project.list': () => ({ items: [project, { ...project, id: 'prj_01MA7QZZN9QPAYZ8HKRX7F40XG', name: 'Ecom' }] }),
     'queue.status': () => queueOk,
-    'inbox.resolve': () => ((items = []), inboxItem()),
+    'agent.clear': () => ((items = []), (cleared = true), agent({ state: 'needs_input', clearedAt: '2026-12-18T09:02:00.000Z' })),
     'agent.launch': () => agent(),
     'agent.get': () => agent(),
     'agent.read': () => ({ items: [], lastSeq: -1 }),
@@ -42,10 +44,12 @@ describe('a wide window', () => {
     expect(within(chats).queryByText('old one')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Finished/ }))
     expect(within(chats).getByText('old one')).toBeTruthy()
-    // clearing moves it down, it does not lose the chat
-    fireEvent.click(within(chats).getByRole('button', { name: 'Clear: fix-bug' }))
+    // done moves it to Finished, it does not lose the chat
+    fireEvent.click(within(chats).getByRole('button', { name: 'Done: fix-bug' }))
     await waitFor(() => expect(within(chats).queryByRole('region', { name: 'Needs you' })).toBeNull())
-    expect(within(within(chats).getByRole('region', { name: 'Recent' })).getByText('fix-bug')).toBeTruthy()
+    await waitFor(() => expect(within(chats).queryByRole('region', { name: 'Recent' })).toBeNull())
+    expect(within(chats).getByText('fix-bug')).toBeTruthy()
+    expect(m.callsOf('agent.clear')).toHaveLength(1)
   })
 
   it('starts a chat from the box in the middle with the chosen project, model and place', async () => {

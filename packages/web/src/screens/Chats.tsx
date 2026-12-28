@@ -68,7 +68,8 @@ export function Chats() {
   const { pinned } = splitPinned(matching)
   // a chat that needs you shows once, up there (again below only while it works)
   const asking = new Set(needs.map((n) => n.agent?.id))
-  const top = matching.filter((a) => !a.parentId && !a.pinnedAt && (!asking.has(a.id) || a.state === 'busy' || a.state === 'compacting'))
+  // marked done (here or on the phone): off the list until something new happens in it; a search still finds it
+  const top = matching.filter((a) => (query.trim() || !a.clearedAt) && !a.parentId && !a.pinnedAt && (!asking.has(a.id) || a.state === 'busy' || a.state === 'compacting'))
   const live = top.filter((a) => !TERMINAL_AGENT_STATES.includes(a.state) && a.state !== 'idle').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   const rest = top
     .filter((a) => TERMINAL_AGENT_STATES.includes(a.state) || a.state === 'idle')
@@ -78,8 +79,15 @@ export function Chats() {
   const spent = all.reduce((n, a) => n + a.costUsdToday, 0)
 
   const resolve = async (item: InboxItem) => {
-    const r = await action.run(`resolve:${item.id}`, 'inbox.resolve', { itemId: item.id })
-    if (r) inbox.reload()
+    const a = item.agentId ? agents.get(item.agentId) : undefined
+    const r =
+      a && a.state !== 'busy' && a.state !== 'compacting'
+        ? await action.run(`resolve:${item.id}`, 'agent.clear', { agentId: a.id })
+        : await action.run(`resolve:${item.id}`, 'inbox.resolve', { itemId: item.id })
+    if (r) {
+      inbox.reload()
+      list.reload()
+    }
   }
   const approve = async (a: Approval) => {
     const r = await action.run(`decide:${a.id}:approve`, 'approval.decide', { approvalId: a.id, decision: 'approve' })

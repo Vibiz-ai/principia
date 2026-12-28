@@ -27,6 +27,8 @@ export interface EventStreamOptions {
   /** how long the server has to answer: after the app came back, and to a routine check (it may wait behind an upload) */
   pongMs?: number
   heartbeatPongMs?: number
+  /** how long a new connection has to get the server's hello before it is given up and tried again */
+  helloMs?: number
 }
 
 export class EventStream {
@@ -39,6 +41,7 @@ export class EventStream {
   private heartbeat: ReturnType<typeof setInterval> | undefined
   private pong: ReturnType<typeof setTimeout> | null = null
   private pongBy = 0
+  private hello: ReturnType<typeof setTimeout> | null = null
   /** last event seq seen; 0 before the first hello */
   lastSeq = 0
   /** this connection's id from the server's hello (for terminal.take); null while disconnected */
@@ -58,7 +61,7 @@ export class EventStream {
   start(): void {
     if (!this.stopped) return
     this.stopped = false
-    this.heartbeat = setInterval(() => this.connected && this.check(this.o.heartbeatPongMs ?? 30_000), this.o.heartbeatMs ?? 20_000)
+    this.heartbeat = setInterval(() => this.connected && this.check(this.routinePongMs(), true), this.o.heartbeatMs ?? 10_000)
     this.open()
   }
 
@@ -67,7 +70,7 @@ export class EventStream {
    * would just stop updating. Call it when the app comes back; no answer in time means a new connection, and a wait
    * between retries is cut short.
    */
-  check(pongMs = this.o.pongMs ?? 8_000): void {
+  check(pongMs = this.o.pongMs ?? 8_000, routine = false): void {
     if (this.stopped) return
     if (!this.connected) {
       if (this.timer === null) return
@@ -86,13 +89,36 @@ export class EventStream {
     this.pong = setTimeout(() => {
       this.pong = null
       if (this.stopped || !this.connected) return
-      this.conn?.close()
-      this.conn = null
-      this.connId = null
-      this.setConnected(false)
-      this.o.transport.close()
-      this.open()
+      // an upload began meanwhile, and the answer waits behind it
+      if (routine && pongMs < this.routinePongMs()) return this.check(this.routinePongMs(), true)
+      this.restart()
     }, pongMs)
+  }
+
+  /** With nothing on its way, an answer is quick or the connection is gone. */
+  private routinePongMs(): number {
+    return this.o.transport.inflight === 0 ? (this.o.pongMs ?? 8_000) : (this.o.heartbeatPongMs ?? 30_000)
+  }
+
+  /** Drops the connection and opens a new one now: for an app that was away long enough for its socket to be dead. */
+  restart(): void {
+    if (this.stopped) return
+    this.alive()
+    this.helloDone()
+    if (this.timer !== null) (this.o.clearTimer ?? clearTimeout)(this.timer as ReturnType<typeof setTimeout>)
+    this.timer = null
+    this.attempt = 0
+    this.conn?.close()
+    this.conn = null
+    this.connId = null
+    this.setConnected(false)
+    this.o.transport.close()
+    this.open()
+  }
+
+  private helloDone(): void {
+    if (this.hello !== null) clearTimeout(this.hello)
+    this.hello = null
   }
 
   private alive(): void {
@@ -104,6 +130,7 @@ export class EventStream {
     this.stopped = true
     clearInterval(this.heartbeat)
     this.alive()
+    this.helloDone()
     if (this.timer !== null) (this.o.clearTimer ?? clearTimeout)(this.timer as ReturnType<typeof setTimeout>)
     this.timer = null
     this.conn?.close()
@@ -167,24 +194,38 @@ export class EventStream {
   }
 
   private open(): void {
+    let over = false
+    const closed = () => {
+      if (over) return
+      over = true
+      this.alive()
+      this.helloDone()
+      this.conn = null
+      this.connId = null
+      this.setConnected(false)
+      if (this.stopped) return
+      const delay = (this.o.backoffMs ?? ((a) => Math.min(10_000, 500 * 2 ** a)))(this.attempt++)
+      this.timer = (this.o.setTimer ?? setTimeout)(() => {
+        this.timer = null
+        if (!this.stopped) this.open()
+      }, delay)
+    }
+    this.helloDone()
+    // a route that leads nowhere (Tailscale switched off) can take minutes to say so
+    this.hello = setTimeout(() => {
+      this.hello = null
+      this.conn?.close()
+      this.o.transport.close()
+      closed()
+    }, this.o.helloMs ?? 12_000)
     this.conn = this.o.transport.openStream({
       onOpen: () => {},
       onMessage: (m) => {
+        if (over) return
         this.alive()
         this.handle(m)
       },
-      onClose: () => {
-        this.alive()
-        this.conn = null
-        this.connId = null
-        this.setConnected(false)
-        if (this.stopped) return
-        const delay = (this.o.backoffMs ?? ((a) => Math.min(30_000, 1000 * 2 ** a)))(this.attempt++)
-        this.timer = (this.o.setTimer ?? setTimeout)(() => {
-          this.timer = null
-          if (!this.stopped) this.open()
-        }, delay)
-      },
+      onClose: closed,
     })
   }
 
@@ -192,6 +233,7 @@ export class EventStream {
     switch (m.t) {
       case 'hello': {
         this.attempt = 0
+        this.helloDone()
         this.connId = m.connId
         const first = this.lastSeq === 0
         this.setConnected(true)

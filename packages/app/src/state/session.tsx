@@ -22,6 +22,9 @@ import { biometricsReady, loadSession, readSigningSecret, saveSession, wipeSessi
 const ws: WsFactory = (url) => new WebSocket(url) as unknown as WsLike
 const fetcher: FetchLike = (url, init) => fetch(url, init)
 
+/** longer than this off screen, and the socket is taken for dead */
+const AWAY_MS = 10_000
+
 export type SessionState =
   | { status: 'loading' }
   | { status: 'unpaired' }
@@ -53,7 +56,7 @@ function transportsFor(s: StoredSession): Transport {
   }
   if (p.tailnetUrl) {
     const baseUrl = p.tailnetUrl
-    list.push(() => new DirectTransport({ baseUrl, token: s.token, fetch: fetcher, ws }))
+    list.push(() => new DirectTransport({ baseUrl, token: s.token, fetch: fetcher, ws, reachMs: 5_000 }))
   }
   return new FailoverTransport(list)
 }
@@ -101,10 +104,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [start])
 
-  // a socket can die while the phone sleeps without saying so: check it the moment the app is back on screen
+  // iOS cuts the socket of an app that is away, without saying so: after a while away connect again at once, after a
+  // glance elsewhere check that it still answers
   useEffect(() => {
+    let leftAt: number | null = null
     const sub = AppState.addEventListener('change', (st) => {
-      if (st === 'active' && current.current.status === 'ready') current.current.stream.check()
+      if (st === 'background') leftAt = Date.now()
+      if (st !== 'active' || current.current.status !== 'ready') return
+      const away = leftAt === null ? 0 : Date.now() - leftAt
+      leftAt = null
+      if (away > AWAY_MS) current.current.stream.restart()
+      else current.current.stream.check(4_000)
     })
     return () => sub.remove()
   }, [])
