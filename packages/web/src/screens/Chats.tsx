@@ -7,7 +7,8 @@ import { isIdleNotice, stateNote } from '@principia/link/live'
 import { TERMINAL_AGENT_STATES, type Agent, type Approval, type InboxItem, type InboxKind } from '@principia/protocol'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { newIdempotencyKey } from '../lib/client.ts'
-import { useAction, useClient, useConnection, useEvents, useQuery } from '../lib/hooks.tsx'
+import { useAction, useClient, useConnection } from '../lib/hooks.tsx'
+import { useChatData } from './chatData.ts'
 import { ApprovalCard, needsPhone } from './Approval.tsx'
 import { Avatar, Button, Empty, ErrorLine, Kicker, PlusIcon, SearchIcon, STATE_COLOR, STATE_LABEL, XIcon, ago } from './kit.tsx'
 import { splitPinned } from './pins.ts'
@@ -24,41 +25,10 @@ export function Chats() {
   const client = useClient()
   const conn = useConnection()
   const action = useAction()
-  const inbox = useQuery('inbox.list', { unresolvedOnly: true, limit: 200 })
-  const approvals = useQuery('approval.list', { status: ['pending'], limit: 200 })
-  const list = useQuery('agent.list', { limit: 200 })
-  // pinned chats stay on top however old they are
-  const pinnedList = useQuery('agent.list', { pinned: true, limit: 200 })
-  const projects = useQuery('project.list', {})
-  const queue = useQuery('queue.status', {})
-  const [agents, setAgents] = useState<Map<string, Agent>>(new Map())
+  const { inbox, approvals, list, queue, agents, names } = useChatData()
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const serverName = loadServerInfo().serverName ?? 'Principia'
-
-  useEffect(() => {
-    if (list.data) setAgents(new Map([...(pinnedList.data?.items ?? []), ...list.data.items].map((a) => [a.id, a])))
-  }, [list.data, pinnedList.data])
-
-  useEvents((e) => {
-    if (!e) {
-      inbox.reload()
-      approvals.reload()
-      list.reload()
-      pinnedList.reload()
-      projects.reload()
-      queue.reload()
-      return
-    }
-    const b = e.body
-    if (b.type.startsWith('approval.')) {
-      approvals.reload()
-      inbox.reload()
-    }
-    if (b.type.startsWith('inbox.')) inbox.reload()
-    if (b.type === 'queue.updated') queue.reload()
-    if (b.type === 'agent.created' || b.type === 'agent.updated') setAgents((m) => new Map(m).set(b.agent.id, b.agent))
-  })
 
   // seen on screen = read (the count in the sidebar is what is still unresolved)
   const marked = useRef(new Set<string>())
@@ -69,7 +39,6 @@ export function Chats() {
     client.cmd('inbox.read', { itemIds: unread }, { idempotencyKey: newIdempotencyKey() }).catch(() => undefined)
   }, [inbox.data, client])
 
-  const names = useMemo(() => new Map((projects.data?.items ?? []).map((p) => [p.id, p.name])), [projects.data])
   const match = (t: string) => !query.trim() || t.toLowerCase().includes(query.trim().toLowerCase())
 
   const needs = useMemo(() => {

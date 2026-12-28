@@ -1,6 +1,6 @@
 import { newId } from '@principia/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App, Connect } from '../src/App.tsx'
 import { loadServerInfo } from '../src/screens/serverInfo.ts'
 import { agent, queueOk } from './fixtures.ts'
@@ -20,8 +20,13 @@ const status = (inboxUnresolved: number) => ({
   inboxUnresolved,
 })
 
+/** a narrow window (the drawer) or a wide one (chats in the sidebar) */
+const width = (px: number) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: px >= Number(/(\d+)px/.exec(q)?.[1] ?? 0), addEventListener() {}, removeEventListener() {} }))
+afterEach(() => vi.unstubAllGlobals())
+
 describe('App shell', () => {
   it('shows the needs-you count in the sidebar and routes between screens by hash', async () => {
+    width(500)
     const m = mockClient({
       status: () => status(3),
       'approval.list': () => ({ items: [], next: null }),
