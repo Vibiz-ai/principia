@@ -54,7 +54,8 @@ describe('a wide window', () => {
     up = true
     act(() => m.connection('open'))
     await waitFor(() => expect(screen.queryByText(/Can't reach your VM/)).toBeNull())
-    expect(within(screen.getByRole('navigation', { name: 'Chats' })).getAllByText('fix-bug').length).toBeGreaterThan(0)
+    await within(screen.getByRole('navigation', { name: 'Chats' })).findAllByText('fix-bug')
+    await waitFor(() => expect(m.callsOf('project.list').length).toBeGreaterThan(1))
     // what loaded fine is not asked again on the next reconnect: missed events are replayed
     const before = m.callsOf('project.list').length
     act(() => (m.connection('closed'), m.connection('open')))
