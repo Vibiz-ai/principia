@@ -4,9 +4,10 @@
  * (Sending / Queued / Not sent, retry), the live terminal behind the header toggle, Stop / Resume, rename and picture,
  * pin, Repeat (turn the chat into a routine) and Send later (the clock next to Send; pending ones show as bubbles).
  */
-import { isIdleNotice, mergeLive, visibleLive } from '@principia/link/live'
+import { chatStatus } from '@principia/link/status'
+import { isIdleNotice, mergeLive, visibleLive, whyStopped } from '@principia/link/live'
 import { TERMINAL_AGENT_STATES, isRetryable, PrincipiaError, writerId, type Agent, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { newIdempotencyKey } from '../lib/client.ts'
 import { errorText, useAction, useClient, useEvents, useQuery, useReconnect, useWide, useConnection } from '../lib/hooks.tsx'
 import { ApprovalCard } from './Approval.tsx'
@@ -25,7 +26,7 @@ import {
   MoreIcon,
   SendIcon,
   StateText,
-  StateTile,
+  StatusIcon,
   TerminalIcon,
 } from './kit.tsx'
 import { laterLabel, quickPicks } from './later.ts'
@@ -35,7 +36,7 @@ import { AttachButton, imageHandlers, ImageTray, MessageBody, useImages } from '
 import { Markdown } from './Markdown.tsx'
 import { pendingOutgoing, type Outgoing } from './outbox.ts'
 import { RepeatDialog } from './Repeat.tsx'
-import { stepFailed, stepLine, toThread, type ThreadBlock } from './thread.ts'
+import { sameBlock, stepFailed, stepLine, toThread, type ThreadBlock } from './thread.ts'
 import { MicButton, useVoice, VoiceBar } from './Voice.tsx'
 
 const TerminalView = lazy(() => import('./Terminal.tsx').then((m) => ({ default: m.TerminalView })))
@@ -44,10 +45,10 @@ const PAGE = 500
 const MAX_PAGES = 20
 
 function Steps({ block }: { block: Extract<ThreadBlock, { kind: 'steps' }> }) {
-  const [open, setOpen] = useState(block.failed)
+  const [open, setOpen] = useState(false)
   const [detail, setDetail] = useState<number | null>(null)
   return (
-    <div className={`steps${block.failed ? ' steps-failed' : ''}`}>
+    <div className="steps">
       <button type="button" className="steps-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <ListIcon size={15} />
         <span>
@@ -58,12 +59,12 @@ function Steps({ block }: { block: Extract<ThreadBlock, { kind: 'steps' }> }) {
       </button>
       {open ? (
         <ul className="steps-list">
-          {block.steps.map((st) => {
-            const shown = detail === st.seq
+          {block.steps.map((st, i) => {
+            const shown = detail === i
             const cls = stepFailed(st) ? 'step step-failed' : st.role === 'tool_use' ? 'step step-use' : 'step'
             return (
-              <li key={st.seq}>
-                <button type="button" className={cls} aria-expanded={shown} onClick={() => setDetail(shown ? null : st.seq)}>
+              <li key={i}>
+                <button type="button" className={cls} aria-expanded={shown} onClick={() => setDetail(shown ? null : i)}>
                   {shown ? <pre>{`${st.toolName ?? st.role}\n${st.text}`}</pre> : <span className="clip">{stepLine(st)}</span>}
                 </button>
               </li>
@@ -75,31 +76,36 @@ function Steps({ block }: { block: Extract<ThreadBlock, { kind: 'steps' }> }) {
   )
 }
 
+const Row = memo(
+  function Row({ b }: { b: ThreadBlock }) {
+    if (b.kind === 'text') return <Markdown text={b.text} />
+    if (b.kind === 'steps') return <Steps block={b} />
+    return (
+      <div className="bubble-row">
+        <div className="bubble">
+          <MessageBody text={b.text} />
+        </div>
+      </div>
+    )
+  },
+  (x, y) => sameBlock(x.b, y.b),
+)
+
 /** The conversation: messages, text and folded tool steps. Also used by the guest view. */
-export function Thread({ items, live = [] }: { items: TranscriptItem[]; live?: LiveMessage[] }) {
+export const Thread = memo(function Thread({ items, live = [] }: { items: TranscriptItem[]; live?: LiveMessage[] }) {
   const blocks = useMemo(() => toThread(items), [items])
   if (blocks.length === 0 && live.length === 0) return null
   return (
     <div className="thread">
-      {blocks.map((b) =>
-        b.kind === 'user' ? (
-          <div key={b.key} className="bubble-row">
-            <div className="bubble">
-              <MessageBody text={b.text} />
-            </div>
-          </div>
-        ) : b.kind === 'text' ? (
-          <Markdown key={b.key} text={b.text} />
-        ) : (
-          <Steps key={b.key} block={b} />
-        ),
-      )}
+      {blocks.map((b) => (
+        <Row key={b.key} b={b} />
+      ))}
       {live.map((l) => (
         <Markdown key={`live-${l.messageId}`} text={l.text} live={!l.final} />
       ))}
     </div>
   )
-}
+})
 
 /** Loads an agent and its transcript, and keeps both live from the stream. */
 export function useAgentThread(agentId: string | null, onError: (e: unknown) => void) {
@@ -467,7 +473,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
         <a className="icon-btn chat-back" href="#/" aria-label="Back to chats" title="Back to chats">
           <BackIcon size={20} width={2} />
         </a>
-        {agent ? <Avatar name={agent.name} image={agent.avatar} state={agent.state} size={38} /> : null}
+        {agent ? <Avatar name={agent.name} image={agent.avatar} status={chatStatus(agent)} size={38} /> : null}
         <div className="chat-title">
           {renaming !== null ? (
             <form
@@ -494,7 +500,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
                 <h1 className="chat-name">{agent?.name ?? 'Agent'}</h1>
               </div>
               <p className="muted small clip">
-                {agent ? <StateText state={agent.state} /> : null}
+                {agent ? <StateText agent={agent} /> : null}
                 {project.data && !wide ? ` · ${project.data.name}` : ''}
                 {agent ? ` · ${agent.cli}${agent.model ? ` · ${agent.model}` : ''}` : ''}
                 {agent && agent.costUsdToday > 0 ? ` · $${agent.costUsdToday.toFixed(2)} today` : ''}
@@ -585,14 +591,20 @@ export function AgentDetail({ agentId }: { agentId: string }) {
           ))}
           {agent && (working || asks) && agent.stateDetail ? (
             <div className="live-step">
-              <StateTile state={agent.state} />
+              <StatusIcon status={chatStatus(agent)} />
               <span className={agent.state === 'needs_input' ? '' : 'soft'}>{agent.stateDetail}</span>
             </div>
           ) : null}
           {working && !agent?.stateDetail && !live.some((l) => !l.final) ? (
             <div className="live-step">
-              <StateTile state={agent!.state} />
+              <StatusIcon status="working" />
               <span className="muted">{agent!.state === 'compacting' ? 'Tidying up its memory…' : 'Working…'}</span>
+            </div>
+          ) : null}
+          {agent && whyStopped(agent) ? (
+            <div className="live-step">
+              <StatusIcon status={chatStatus(agent)} />
+              <span>{whyStopped(agent)}</span>
             </div>
           ) : null}
           {asksInTerminal ? (

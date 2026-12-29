@@ -1,5 +1,6 @@
 /** Pictures in a message: attach, paste or drop them; sent ones show in the chat. */
 import { fetchImage, fitImage, IMAGES_PER_MESSAGE, sendImage, splitImages, withImages } from '@principia/link/images'
+import { isLong } from '@principia/link/thread'
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 import type { PrincipiaClient } from '../lib/client.ts'
 import { errorText, useClient } from '../lib/hooks.tsx'
@@ -187,7 +188,21 @@ export function MessageBody({ text }: { text: string }) {
           ))}
         </span>
       ) : null}
-      {m.text ? <span>{m.text}</span> : null}
+      {m.text ? <LongText text={m.text} /> : null}
+    </>
+  )
+}
+
+/** A long paste shows its beginning; the rest is one click away. */
+function LongText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  if (!isLong(text)) return <span>{text}</span>
+  return (
+    <>
+      <span className={open ? undefined : 'clamp-long'}>{text}</span>
+      <button type="button" className="link show-more" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? 'Show less' : 'Show more'}
+      </button>
     </>
   )
 }

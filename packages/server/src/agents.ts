@@ -36,6 +36,7 @@ import {
   type TranscriptItem,
   splitImages,
 } from '@principia/protocol'
+import { closingQuestion } from './question.ts'
 import { type AccountProblem, DEFAULT_USAGE_RETRY_MS, detectAccountProblem, stripAnsi } from './account.ts'
 import type { Approvals } from './approvals.ts'
 import type { Core } from './core.ts'
@@ -109,7 +110,8 @@ function isNews(before: Agent, state: AgentState, reason: StateReason | null, de
   if (WORKING.includes(state) || state === 'needs_permission') return true
   if (state === 'failed') return before.state !== 'failed' && reason !== 'stopped'
   if (state !== 'needs_input' || IDLE_NOTICE.test(detail?.trim() ?? '')) return false
-  return before.state !== 'needs_input' || before.stateDetail !== detail
+  // the notice a minute later repeats the question the turn ended with
+  return before.stateDetail !== detail || (before.state !== 'needs_input' && before.state !== 'idle')
 }
 const LOG_MARK_EVERY_MS = 1000
 const TRANSCRIPT_READ_MAX = 4 * 1024 * 1024
@@ -888,6 +890,8 @@ export class Agents {
     // a question only stands while the agent is still waiting: once it works, idles or ends, the item is stale
     if (a.state !== 'needs_input' && a.state !== 'needs_permission') inbox.resolveWhere({ agentId: a.id, kind: 'needs_input' })
     if (a.state === 'busy' || a.state === 'compacting' || isTerminal(a.state)) inbox.resolveWhere({ agentId: a.id, kind: 'stuck' })
+    // it works again: that it once failed or looked stuck is old news
+    if (a.state === 'busy' || a.state === 'compacting') inbox.resolveWhere({ agentId: a.id, kind: 'failed' })
     if (a.state === 'needs_input' && !a.clearedAt && !inbox.hasOpen('needs_input', { agentId: a.id })) {
       inbox.create({ kind: 'needs_input', title: `${a.name} needs your input`, body: a.stateDetail ?? '', agentId: a.id })
     }
@@ -1119,7 +1123,13 @@ export class Agents {
     // parked by an account problem: the dying process's last hooks do not wake it
     if (cur.state === 'interrupted' && (cur.stateReason === 'usage_limit' || cur.stateReason === 'login_expired')) return { ok: true }
     const change = stateFromHook(cur.state, req)
-    if (change) this.setState(agentId, change.state, change.reason, change.detail)
+    if (change) {
+      const over = change.state === 'idle' && change.reason === 'turn_ended'
+      const notice = change.state === 'needs_input' && IDLE_NOTICE.test(change.detail?.trim() ?? '')
+      // the notice comes a minute after the end: the question found then still stands
+      const asks = notice && cur.state === 'idle' && cur.stateDetail ? cur.stateDetail : over || notice ? this.askedAtTheEnd(agentId, req) : null
+      this.setState(agentId, change.state, change.reason, asks ?? change.detail)
+    }
 
     if (req.source === 'claude' && req.payload.hook_event_name === 'PermissionRequest') return this.permission(agentId, req.payload.tool_name, req.payload.tool_input)
     const turnEnded = (req.source === 'claude' && req.payload.hook_event_name === 'Stop') || (req.source === 'codex' && req.payload.type === 'agent-turn-complete')
@@ -1144,6 +1154,15 @@ export class Agents {
     } catch {
       return null
     }
+  }
+
+  /** the question its last reply ended with, if any */
+  private askedAtTheEnd(agentId: string, req: HookRequest): string | null {
+    const said = req.source === 'claude' ? (req.payload as { last_assistant_message?: unknown }).last_assistant_message : null
+    if (typeof said === 'string') return closingQuestion(said)
+    const last = this.core.db.get<{ role: string; text: string }>(`SELECT role, text FROM transcript WHERE agent_id = :agentId AND role IN ('user','assistant') ORDER BY seq DESC LIMIT 1`, { agentId })
+    // a long text is stored cut: its end is not known
+    return last?.role === 'assistant' && last.text.length < TRANSCRIPT_TEXT_MAX ? closingQuestion(last.text) : null
   }
 
   private async onTurnEnded(agentId: string): Promise<void> {

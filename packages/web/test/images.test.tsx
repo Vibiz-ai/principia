@@ -80,32 +80,45 @@ describe('pictures', () => {
 })
 
 describe('terminal or chat', () => {
-  it('opens a running chat in its terminal, with what needs you below it', async () => {
-    localStorage.removeItem('principia.chatView')
+  it('opens a running chat as messages, with the terminal one click away', async () => {
+    localStorage.removeItem('principia.chatView.2')
+    // what an older version stored by default does not count
+    localStorage.setItem('principia.chatView', 'terminal')
     const m = setup({ 'agent.get': () => agent({ state: 'busy', procId: 'p1' }), 'approval.list': () => page([approval()]) })
     renderWith(m.client, <AgentDetail agentId={ids.agent} />)
+    expect(await screen.findByRole('article', { name: /fix-bug wants to run Bash/ })).toBeTruthy()
+    expect(screen.queryByTestId('terminal')).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Show terminal' }))
     expect(await screen.findByTestId('terminal')).toBeTruthy()
     expect(await screen.findByRole('article', { name: /fix-bug wants to run Bash/ })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Show chat' }))
-    expect(screen.queryByTestId('terminal')).toBeNull()
   })
 
   it('shows the messages of a chat that is not running, and follows the setting', async () => {
-    localStorage.removeItem('principia.chatView')
-    const ended = setup({ 'agent.get': () => agent({ state: 'done', procId: null }) })
-    const { unmount } = renderWith(ended.client, <AgentDetail agentId={ids.agent} />)
-    await screen.findByText('No messages yet.')
-    expect(screen.queryByTestId('terminal')).toBeNull()
-    unmount()
-
+    localStorage.removeItem('principia.chatView.2')
     const c = renderWith(setup().client, <Connections />)
     const group = within(await screen.findByRole('radiogroup', { name: 'Chats open as' }))
-    expect(group.getByRole('radio', { name: 'Terminal' }).getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(group.getByRole('radio', { name: 'Chat' }))
     expect(group.getByRole('radio', { name: 'Chat' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(group.getByRole('radio', { name: 'Terminal' }))
+    expect(group.getByRole('radio', { name: 'Terminal' }).getAttribute('aria-checked')).toBe('true')
     c.unmount()
-    renderWith(setup({ 'agent.get': () => agent({ state: 'busy', procId: 'p1' }) }).client, <AgentDetail agentId={ids.agent} />)
-    await screen.findByRole('button', { name: 'Show terminal' })
+    const ended = renderWith(setup({ 'agent.get': () => agent({ state: 'done', procId: null }) }).client, <AgentDetail agentId={ids.agent} />)
+    await screen.findByText('No messages yet.')
     expect(screen.queryByTestId('terminal')).toBeNull()
+    ended.unmount()
+    renderWith(setup({ 'agent.get': () => agent({ state: 'busy', procId: 'p1' }) }).client, <AgentDetail agentId={ids.agent} />)
+    expect(await screen.findByTestId('terminal')).toBeTruthy()
+  })
+
+  it('folds a long message of yours', async () => {
+    const text = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n')
+    const m = setup({ 'agent.read': (a) => ({ items: a.after < 0 ? [{ seq: 0, at: '2026-12-18T09:00:00.000Z', role: 'user', text, toolName: null }] : [], lastSeq: 0 }) })
+    renderWith(m.client, <AgentDetail agentId={ids.agent} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeTruthy()
+  })
+
+  it('says why a chat stopped', async () => {
+    renderWith(setup({ 'agent.get': () => agent({ state: 'failed', stateReason: 'memory_cap', procId: null }) }).client, <AgentDetail agentId={ids.agent} />)
+    expect(await screen.findByText(/It ran out of memory/)).toBeTruthy()
   })
 })

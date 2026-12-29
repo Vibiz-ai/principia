@@ -1,16 +1,16 @@
 /** Choices kept on this device. */
 import { useCallback, useEffect, useState } from 'react'
 
-/** How a running chat opens: the agent's own terminal, or the messages. */
+/** How a running chat opens: the messages (the default), or the agent's own terminal. */
 export type ChatView = 'terminal' | 'chat'
-const KEY = 'principia.chatView'
+const KEY = 'principia.chatView.2'
 const CHANGED = 'principia:chat-view'
 
 const load = (): ChatView => {
   try {
-    return localStorage.getItem(KEY) === 'chat' ? 'chat' : 'terminal'
+    return localStorage.getItem(KEY) === 'terminal' ? 'terminal' : 'chat'
   } catch {
-    return 'terminal'
+    return 'chat'
   }
 }
 

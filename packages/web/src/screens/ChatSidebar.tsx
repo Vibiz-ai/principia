@@ -1,13 +1,13 @@
 /**
  * Wide screens: every chat in the sidebar, one compact row each. The ones that need you first, then pinned, working
- * and recent; finished ones are folded away. Each chat shows once.
+ * and done; the ones you put away and the ended ones are folded. Each chat shows once.
  */
-import { isIdleNotice } from '@principia/link/live'
+import { chatStatus, isFinishedNews, STATUS_COLOR, STATUS_LABEL } from '@principia/link/status'
 import { TERMINAL_AGENT_STATES, type Agent, type InboxItem } from '@principia/protocol'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAction } from '../lib/hooks.tsx'
 import { useChatData } from './chatData.ts'
-import { CheckIcon, ChevronIcon, ErrorLine, PencilIcon, SearchIcon, STATE_COLOR, STATE_LABEL, StateTile, XIcon, ago } from './kit.tsx'
+import { CheckIcon, ChevronIcon, ErrorLine, PencilIcon, SearchIcon, StatusIcon, XIcon, ago } from './kit.tsx'
 import { splitPinned } from './pins.ts'
 
 const FINISHED_MAX = 60
@@ -57,14 +57,21 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
   const q = query.trim().toLowerCase()
   const all = [...d.agents.values()].filter((a) => !q || `${a.name} ${d.names.get(a.projectId) ?? ''}`.toLowerCase().includes(q)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   const isWorking = (a: Agent) => a.state === 'busy' || a.state === 'compacting'
-  const needs = all.filter((a) => asks.has(a.id) && !isWorking(a))
+  /** something to answer or look at; a finished turn is not, and an old failure of a chat that went on is not either */
+  const needsYou = (a: Agent) => {
+    if (isWorking(a)) return false
+    const ask = asks.get(a.id)
+    const status = chatStatus(a)
+    return !!ask?.approval || !!ask?.items.some((i) => !isFinishedNews(i) && (i.kind !== 'failed' || status === 'failed')) || (status === 'reply' && !a.clearedAt)
+  }
+  const needs = all.filter(needsYou)
   const { pinned, rest } = splitPinned(all.filter((a) => !needs.includes(a)))
   // a worker shows under its own name only when it needs you, is pinned, or is searched for
   const top = rest.filter((a) => q || !a.parentId)
   const working = top.filter(isWorking)
-  // marked done here or on the phone: with the finished ones until something new happens in it
+  // marked done here or on the phone: with the older ones until something new happens in it
   const finishedNow = (a: Agent) => TERMINAL_AGENT_STATES.includes(a.state) || !!a.clearedAt
-  const recent = top.filter((a) => !isWorking(a) && !finishedNow(a))
+  const ready = top.filter((a) => !isWorking(a) && !finishedNow(a))
   const done = top.filter((a) => !isWorking(a) && finishedNow(a))
 
   const clear = async (a: Agent) => {
@@ -75,23 +82,21 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
 
   const row = (a: Agent) => {
     const ask = isWorking(a) ? undefined : asks.get(a.id)
-    const first = ask?.items[0]
-    const failed = first?.kind === 'failed'
-    const why = !ask ? null : ask.approval ? 'Approval' : failed ? 'Failed' : first && first.kind === 'needs_input' && !isIdleNotice(first.body) ? 'Question' : 'Your turn'
+    const status = ask?.approval ? 'reply' : chatStatus(a)
     return (
       <li key={a.id} className={`tl${a.id === agentId ? ' on' : ''}${ask ? ' tl-ask' : ''}`}>
         <a className="tl-link" href={`#/agents/${a.id}`} aria-current={a.id === agentId ? 'page' : undefined} onClick={onNavigate}>
+          <span className="tl-status">
+            <StatusIcon status={status} size={17} />
+          </span>
           <span className="tl-top">
-            <StateTile state={a.state} size={7} />
             <span className="clip">{d.names.get(a.projectId) ?? '…'}</span>
             <span className="grow" />
             <span className="tl-time">{ago(a.lastEventAt ?? a.updatedAt)}</span>
           </span>
           <span className="tl-name clip">{a.name}</span>
           <span className="tl-meta">
-            <span className={why ? 'tl-why' : undefined} style={why ? (failed ? { color: STATE_COLOR.failed } : undefined) : { color: STATE_COLOR[a.state] }}>
-              {why ?? STATE_LABEL[a.state]}
-            </span>
+            <span style={{ color: STATUS_COLOR[status] }}>{ask?.approval ? 'Needs your OK' : STATUS_LABEL[status]}</span>
             <span className="clip">
               {a.cli}
               {a.model ? `/${shortModel(a.model)}` : ''}
@@ -100,7 +105,7 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
           </span>
         </a>
         {!isWorking(a) && !ask?.approval && (ask || (!a.pinnedAt && !finishedNow(a))) ? (
-          <button type="button" className="tl-clear" aria-label={`Done: ${a.name}`} title="Done: moves to Finished until something new happens" disabled={action.busy(`clear:${a.id}`)} onClick={() => void clear(a)}>
+          <button type="button" className="tl-clear" aria-label={`Done: ${a.name}`} title="Done: moves to Older until something new happens" disabled={action.busy(`clear:${a.id}`)} onClick={() => void clear(a)}>
             <CheckIcon size={14} width={2.2} />
           </button>
         ) : null}
@@ -159,15 +164,15 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
         )}
         {group('Pinned', pinned)}
         {group('Working', working)}
-        {group('Recent', recent)}
-        {q ? group('Finished', done.slice(0, FINISHED_MAX)) : null}
+        {group('Done', ready)}
+        {q ? group('Older', done.slice(0, FINISHED_MAX)) : null}
         {q && !all.length ? <p className="tl-empty">Nothing matches.</p> : null}
         {d.list.data && !d.agents.size ? <p className="tl-empty">No chats yet.</p> : null}
         {!q && finished ? <ul className="tl-list tl-done">{done.slice(0, FINISHED_MAX).map(row)}</ul> : null}
       </nav>
       {!q && done.length ? (
         <button type="button" className={`tl-fold${finished ? ' open' : ''}`} aria-expanded={finished} onClick={() => setFinished((f) => !f)}>
-          <span>Finished</span>
+          <span>Older</span>
           <span className="grow" />
           <span className="tl-count">{done.length}</span>
           <ChevronIcon size={14} />

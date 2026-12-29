@@ -80,18 +80,32 @@ describe('a wide window', () => {
     const m = setup()
     renderWith(m.client, <App />)
     const chats = screen.getByRole('navigation', { name: 'Chats' })
-    const needs = await within(chats).findByRole('region', { name: 'Needs you' })
-    expect(within(needs).getByText('Your turn')).toBeTruthy()
+    // a finished turn is done, with its green check: it does not need you
+    const ready = await within(chats).findByRole('region', { name: 'Done' })
+    expect(ready.querySelector('[data-status=done]')).toBeTruthy()
+    expect(within(chats).queryByRole('region', { name: 'Needs you' })).toBeNull()
     expect(within(chats).getAllByText('fix-bug')).toHaveLength(1)
     expect(within(chats).queryByText('old one')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /Finished/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Older/ }))
     expect(within(chats).getByText('old one')).toBeTruthy()
-    // done moves it to Finished, it does not lose the chat
+    // done moves it to Older, it does not lose the chat
     fireEvent.click(within(chats).getByRole('button', { name: 'Done: fix-bug' }))
-    await waitFor(() => expect(within(chats).queryByRole('region', { name: 'Needs you' })).toBeNull())
-    await waitFor(() => expect(within(chats).queryByRole('region', { name: 'Recent' })).toBeNull())
+    await waitFor(() => expect(within(chats).queryByRole('region', { name: 'Done' })).toBeNull())
     expect(within(chats).getByText('fix-bug')).toBeTruthy()
     expect(m.callsOf('agent.clear')).toHaveLength(1)
+  })
+
+  it('says which chat works, asks, is done or failed', async () => {
+    const mk = (n: number, over: Parameters<typeof agent>[0]) => agent({ id: `agt_01MAZ03AZ80Q4X45GC2PFGQY6${n}` as never, ...over })
+    const list = [mk(1, { name: 'w', state: 'busy' }), mk(2, { name: 'q', state: 'idle', stateDetail: 'Merge it?' }), mk(3, { name: 'd', state: 'idle' }), mk(4, { name: 'f', state: 'failed', stateReason: 'memory_cap' })]
+    const m = setup({ 'agent.list': (a) => page(a.pinned ? [] : list), 'inbox.list': () => page([inboxItem({ kind: 'failed', agentId: list[3]!.id, body: 'x' }), inboxItem({ kind: 'failed', agentId: list[2]!.id, body: 'old' })]) })
+    renderWith(m.client, <App />)
+    const chats = screen.getByRole('navigation', { name: 'Chats' })
+    const status = async (region: string) => [...(await within(chats).findByRole('region', { name: region })).querySelectorAll('[data-status]')].map((e) => e.getAttribute('data-status')).sort()
+    expect(await status('Needs you')).toEqual(['failed', 'reply'])
+    expect(await status('Working')).toEqual(['working'])
+    expect(await status('Done')).toEqual(['done'])
+    expect(within(chats).getByText('Needs your reply')).toBeTruthy()
   })
 
   it('starts a chat from the box in the middle with the chosen project, model and place', async () => {

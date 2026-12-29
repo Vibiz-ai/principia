@@ -146,8 +146,9 @@ describe('Chats: agents', () => {
     expect(within(old).getByText('Shipped the fix')).toBeTruthy()
 
     act(() => m.emit({ type: 'agent.updated', agent: agent({ state: 'needs_permission', stateDetail: 'wants to run Bash' }) }))
-    expect(within(row).getByText('Needs approval')).toBeTruthy()
-    expect(within(row).getByText('wants to run Bash')).toBeTruthy()
+    const asking = within(screen.getByRole('region', { name: 'Needs you · 1' }))
+    expect(asking.getByText('Needs your reply')).toBeTruthy()
+    expect(asking.getByText('wants to run Bash')).toBeTruthy()
 
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'old' } })
     expect(screen.queryByText('fix-bug')).toBeNull()

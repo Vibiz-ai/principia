@@ -17,15 +17,15 @@ export async function rememberProject(id: string): Promise<void> {
   } catch {}
 }
 
-/** How a running chat opens: the agent's own terminal, or the messages. */
+/** How a running chat opens: the messages (the default), or the agent's own terminal. */
 export type ChatView = 'terminal' | 'chat'
-const CHAT_VIEW = 'principia.ui.chatView'
+const CHAT_VIEW = 'principia.ui.chatView.2'
 
 export async function chatView(): Promise<ChatView> {
   try {
-    return (await SecureStore.getItemAsync(CHAT_VIEW)) === 'chat' ? 'chat' : 'terminal'
+    return (await SecureStore.getItemAsync(CHAT_VIEW)) === 'terminal' ? 'terminal' : 'chat'
   } catch {
-    return 'terminal'
+    return 'chat'
   }
 }
 
