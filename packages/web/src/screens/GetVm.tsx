@@ -48,17 +48,30 @@ export function GetVm({ relayUrl, children }: { relayUrl: string; children: Reac
           <p className="muted small">Google bills you about {SIZES.find((s) => s.id === size)!.price} a month in the US, more elsewhere.</p>
         </li>
         <li>
-          <h2 className="vm-step">Run this command in Google Cloud Shell</h2>
+          <h2 className="vm-step">Choose your project in Google Cloud Shell</h2>
+          <pre className="code">gcloud config set project PROJECT_ID</pre>
+          <div className="vm-run">
+            <a className="btn btn-small btn-secondary" href="https://shell.cloud.google.com/?show=terminal" target="_blank" rel="noreferrer">
+              Open Cloud Shell
+            </a>
+          </div>
+          <p className="muted small">
+            Type this there with your project's ID and press Enter. Don't know the ID? Run <code>gcloud projects list</code>. No project yet?{' '}
+            <a className="link" href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">
+              Make one
+            </a>
+            .
+          </p>
+        </li>
+        <li>
+          <h2 className="vm-step">Run this command in the same Cloud Shell</h2>
           <pre className="code">{command}</pre>
           <div className="vm-run">
             <Button small kind={copied ? 'secondary' : 'primary'} onClick={() => void navigator.clipboard.writeText(command).then(() => setCopied(true), () => setCopied(false))}>
               {copied ? 'Copied' : 'Copy command'}
             </Button>
-            <a className="btn btn-small btn-secondary" href="https://shell.cloud.google.com/?show=terminal" target="_blank" rel="noreferrer">
-              Open Cloud Shell
-            </a>
           </div>
-          <p className="muted small">Paste it there and press Enter. It takes about 5 minutes.</p>
+          <p className="muted small">Paste it and press Enter. It takes about 5 minutes.</p>
         </li>
         <li>
           <h2 className="vm-step">Paste the pairing link it prints</h2>

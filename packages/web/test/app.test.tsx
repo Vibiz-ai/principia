@@ -178,6 +178,10 @@ describe('Connect', () => {
     const { client } = mockClient({})
     renderWith(client, <Connect client={client} relayUrl="https://relay.test" onToken={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: /^Get a VM/ }))
+    // Cloud Shell opens with no project chosen, and vm.sh stops without one
+    const steps = screen.getAllByRole('listitem').map((li) => li.textContent)
+    expect(steps[1]).toContain('gcloud config set project PROJECT_ID')
+    expect(steps[2]).toContain('scripts/vm.sh')
     fireEvent.change(screen.getByLabelText('Size'), { target: { value: 'large' } })
     fireEvent.change(screen.getByLabelText('Where'), { target: { value: 'europe-west1-b' } })
     fireEvent.click(screen.getByRole('button', { name: 'Copy command' }))
