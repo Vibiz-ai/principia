@@ -19,6 +19,7 @@ import type { StreamServerMsg } from '@principia/protocol'
 
 let relay: RunningRelay | null = null
 let srv: Principiad | null = null
+let fake: FakeDaemon
 let dir = ''
 afterEach(async () => {
   await srv?.close()
@@ -48,7 +49,7 @@ async function setup() {
   const relayUrl = `http://127.0.0.1:${relay.port}`
   dir = mkdtempSync(join(tmpdir(), 'ptun-'))
   const config = loadConfig({}, { dataDir: dir, runDir: dir, port: 0, socketPath: join(dir, 'p.sock'), relayUrl, webDir: null })
-  srv = await createPrincipiad({ config, daemon: new FakeDaemon(), logLevel: 'warn' })
+  srv = await createPrincipiad({ config, daemon: (fake = new FakeDaemon()), logLevel: 'warn' })
   await srv.listen()
   await until('relay welcome', () => srv!.tunnel?.connected())
 
@@ -110,6 +111,50 @@ describe('phone -> relay -> principiad tunnel (app client, real relay, real prin
     conn.close()
     tunnel.close()
   })
+
+  it('a long colourful terminal and a huge answer never cost the server its relay socket', async () => {
+    const { tunnel } = await setup()
+    const p = (await tunnel.call({ cmd: 'project.add', args: { name: 'Big', path: dir }, idempotencyKey: 'proj-big-0001', wait: 0 })) as any
+    const a = (await tunnel.call({ cmd: 'agent.launch', args: { projectId: p.result.id, prompt: 'x', worktree: 'main' }, idempotencyKey: 'agent-big-0001', wait: 0 })) as any
+    expect(a.status).toBe('ok')
+    const agentId = a.result.id as string
+    // as Claude Code draws: escape codes (6 bytes each in JSON) and box drawing (3 bytes each)
+    const line = '\u001b[38;5;246m\u001b[1m│\u001b[0m ──────✻ 😀 \u001b[2K\u001b[1A'
+    const all = line.repeat(Math.ceil(1_500_000 / line.length))
+    fake.output(a.result.procId, all)
+
+    let closed = 0
+    let hello = false
+    let text = ''
+    const conn = tunnel.openStream({
+      onOpen: () => undefined,
+      onMessage: (m) => {
+        if (m.t === 'hello') hello = true
+        if (m.t === 'term.data') {
+          expect(m.start).toBe(text.length)
+          text += m.data
+        }
+      },
+      onClose: () => closed++,
+    })
+    await until('hello', () => hello)
+    conn.send({ t: 'term.attach', agentId })
+    await until('the whole terminal', () => text.length >= all.length || closed > 0)
+    expect(closed).toBe(0)
+    expect(text === all).toBe(true)
+
+    // an answer that cannot fit fails alone
+    const handle = srv!.dispatcher.handle.bind(srv!.dispatcher)
+    srv!.dispatcher.handle = (async (req: any, caller: any) => {
+      const r = await handle(req, caller)
+      return req.cmd === 'status' ? { ...r, body: { ...r.body, result: { big: 'x'.repeat(2_000_000) } } } : r
+    }) as any
+    expect(await tunnel.call({ cmd: 'status', args: {}, wait: 0 })).toMatchObject({ status: 'error', error: { code: 'too_large' } })
+    expect((await tunnel.call({ cmd: 'project.list', args: {}, wait: 0 })).status).toBe('ok')
+    expect(closed).toBe(0)
+    conn.close()
+    tunnel.close()
+  }, 20_000)
 
   it('a revoked device is cut off', async () => {
     const { tunnel, deviceId } = await setup()
