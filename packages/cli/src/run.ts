@@ -147,7 +147,7 @@ async function call(command: AnyCommand, flagArgs: Record<string, unknown>, g: G
   }
 
   if (res.status === 'ok') {
-    io.stdout((g.json ? JSON.stringify(res.result, null, 2) : formatResult(res.result)) + '\n')
+    io.stdout((g.json ? JSON.stringify(res.result, null, 2) : formatResult(res.result, command.name)) + '\n')
     return EXIT.ok
   }
   if (res.status === 'pending_approval') {

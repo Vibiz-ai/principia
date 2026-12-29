@@ -1,5 +1,5 @@
 /** Human output (the default). `--json` bypasses all of this and prints the result as is. */
-import type { ErrorCode } from '@principia/protocol'
+import type { ErrorCode, ResultOf } from '@principia/protocol'
 
 const PREFERRED = ['id', 'name', 'state', 'status', 'kind', 'title', 'cli', 'enabled', 'projectId', 'agentId', 'createdAt', 'at']
 const MAX_COLS = 6
@@ -47,8 +47,17 @@ export function terminalSafe(s: string): string {
   return s.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
 }
 
-export function formatResult(result: unknown): string {
-  return terminalSafe(formatAny(result))
+export function formatResult(result: unknown, command?: string): string {
+  return terminalSafe(command === 'agent.subagents' ? subagents(result as ResultOf<'agent.subagents'>) : formatAny(result))
+}
+
+/** the usual columns would leave out what is asked for here: time, tokens and the latest step */
+function subagents(r: ResultOf<'agent.subagents'>, now = Date.now()): string {
+  const rows = r.items.map((s) => {
+    const secs = Math.max(0, Math.round(((s.endedAt ? Date.parse(s.endedAt) : now) - Date.parse(s.startedAt)) / 1000))
+    return { name: `${'> '.repeat(s.depth - 1)}${s.name}`, status: s.status, model: s.model, time: `${Math.floor(secs / 60)}m${String(secs % 60).padStart(2, '0')}s`, tokens: s.tokens, now: s.now }
+  })
+  return `${table(rows)}\n${r.running} running, ${r.total} in all, ${r.tokens} tokens`
 }
 
 function formatAny(result: unknown): string {

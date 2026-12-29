@@ -13,4 +13,17 @@ describe('human output', () => {
     // newlines and tabs stay
     expect(terminalSafe('a\n\tb')).toBe('a\n\tb')
   })
+
+  it("subagents: time, tokens and the latest step, a subagent's own marked", () => {
+    const base = { kind: null, model: 'opus', startedAt: '2026-01-01T10:00:00.000Z', lastActivityAt: '2026-01-01T10:01:05.000Z', outputTokens: 1, toolUses: 1, now: 'Bash ls' }
+    const items = [
+      { ...base, id: 'a', name: 'look', status: 'done' as const, endedAt: '2026-01-01T10:01:05.000Z', tokens: 1200, depth: 1 },
+      { ...base, id: 'b', name: 'deeper', status: 'done' as const, endedAt: '2026-01-01T10:00:09.000Z', tokens: 34, depth: 2 },
+    ]
+    const lines = formatResult({ items, running: 0, total: 2, tokens: 1234 }, 'agent.subagents').split('\n')
+    expect(lines[0]!.split(/\s+/)).toEqual(['name', 'status', 'model', 'time', 'tokens', 'now'])
+    expect(lines[1]).toMatch(/^look +done +opus +1m05s +1200 +Bash ls$/)
+    expect(lines[2]).toMatch(/^> deeper +done +opus +0m09s +34 /)
+    expect(lines[3]).toBe('0 running, 2 in all, 1234 tokens')
+  })
 })

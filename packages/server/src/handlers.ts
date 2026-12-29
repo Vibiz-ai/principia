@@ -236,6 +236,9 @@ export function buildHandlers(s: Services): HandlerTable {
       if (ctx.caller.kind !== 'guest') return r
       return { ...r, items: r.items.map((i) => ({ ...i, text: s.core.redactor.mask(i.text) })) }
     },
+    async 'agent.subagents'(a) {
+      return s.agents.listSubagents(a.agentId, a.limit)
+    },
     async 'agent.wait'(a) {
       return s.agents.wait(a.agentId, a.until, a.timeoutS)
     },
