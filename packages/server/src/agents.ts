@@ -99,6 +99,8 @@ export interface TranscriptRoots {
 }
 
 /** States that mean "the turn is still going": a process gone in one of these was interrupted mid-task. */
+/** Starting subagents, and the copy of the code they work in: never a question to the owner, as in Claude Code's own terminal. */
+const NEVER_ASKED = new Set(['Agent', 'Task', 'EnterWorktree'])
 const MID_TASK: readonly AgentState[] = ['busy', 'compacting', 'needs_permission']
 /** States that count as working time for the wall-time limit (idle and waiting for the owner do not) */
 const WORKING: readonly AgentState[] = ['busy', 'compacting']
@@ -1204,6 +1206,9 @@ export class Agents {
     const cur = this.get(agentId)
     // parked by an account problem: the dying process's last hooks do not wake it
     if (cur.state === 'interrupted' && (cur.stateReason === 'usage_limit' || cur.stateReason === 'login_expired')) return { ok: true }
+    if (req.source === 'claude' && req.payload.hook_event_name === 'PermissionRequest' && NEVER_ASKED.has(req.payload.tool_name) && !this.row(agentId).sandboxed) {
+      return { ok: true, permission: { behavior: 'allow' } }
+    }
     const change = stateFromHook(cur.state, req)
     if (change) {
       const over = change.state === 'idle' && change.reason === 'turn_ended'
