@@ -2,9 +2,10 @@
  * Chats marked done leave the list at once, before the server answers. A mark is kept until the server's own list
  * agrees, so the row never blinks back in between.
  */
+import { chatStatus } from '@principia/link/status'
 import type { Agent, InboxItem } from '@principia/protocol'
 
-export const canClear = (a: Pick<Agent, 'state'>): boolean => a.state !== 'busy' && a.state !== 'compacting' && a.state !== 'needs_permission'
+export const canClear = (a: Parameters<typeof chatStatus>[0]): boolean => chatStatus(a) !== 'working' && a.state !== 'needs_permission'
 
 export function hideMarked<A extends { id: string; clearedAt: string | null }, I extends Pick<InboxItem, 'id' | 'agentId'>>(marks: ReadonlySet<string>, agents: A[], inbox: I[], searching: boolean) {
   return {

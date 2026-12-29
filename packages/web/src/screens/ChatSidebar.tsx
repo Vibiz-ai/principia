@@ -9,6 +9,7 @@ import { useAction } from '../lib/hooks.tsx'
 import { useChatData } from './chatData.ts'
 import { CheckIcon, ChevronIcon, ErrorLine, PencilIcon, SearchIcon, StatusIcon, XIcon, ago } from './kit.tsx'
 import { splitPinned } from './pins.ts'
+import { subagentCount } from './subagents.ts'
 
 const FINISHED_MAX = 60
 
@@ -56,10 +57,12 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
 
   const q = query.trim().toLowerCase()
   const all = [...d.agents.values()].filter((a) => !q || `${a.name} ${d.names.get(a.projectId) ?? ''}`.toLowerCase().includes(q)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  const isWorking = (a: Agent) => a.state === 'busy' || a.state === 'compacting'
+  const inTurn = (a: Agent) => a.state === 'busy' || a.state === 'compacting'
+  /** in its turn, or its subagents still are */
+  const isWorking = (a: Agent) => chatStatus(a) === 'working'
   /** something to answer or look at; a finished turn is not, and an old failure of a chat that went on is not either */
   const needsYou = (a: Agent) => {
-    if (isWorking(a)) return false
+    if (inTurn(a)) return false
     const ask = asks.get(a.id)
     const status = chatStatus(a)
     return !!ask?.approval || !!ask?.items.some((i) => !isFinishedNews(i) && (i.kind !== 'failed' || status === 'failed')) || (status === 'reply' && !a.clearedAt)
@@ -81,7 +84,7 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
   }
 
   const row = (a: Agent) => {
-    const ask = isWorking(a) ? undefined : asks.get(a.id)
+    const ask = isWorking(a) && !needsYou(a) ? undefined : asks.get(a.id)
     const status = ask?.approval ? 'reply' : chatStatus(a)
     return (
       <li key={a.id} className={`tl${a.id === agentId ? ' on' : ''}${ask ? ' tl-ask' : ''}`}>
@@ -97,6 +100,7 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
           <span className="tl-name clip">{a.name}</span>
           <span className="tl-meta">
             <span style={{ color: STATUS_COLOR[status] }}>{ask?.approval ? 'Needs your OK' : STATUS_LABEL[status]}</span>
+            {a.subagentsRunning > 0 ? <span className="tl-subs">{subagentCount(a.subagentsRunning)}</span> : null}
             <span className="clip">
               {a.cli}
               {a.model ? `/${shortModel(a.model)}` : ''}
@@ -104,7 +108,7 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
             </span>
           </span>
         </a>
-        {!isWorking(a) && !ask?.approval && (ask || (!a.pinnedAt && !finishedNow(a))) ? (
+        {(!isWorking(a) || ask) && !ask?.approval && (ask || (!a.pinnedAt && !finishedNow(a))) ? (
           <button type="button" className="tl-clear" aria-label={`Done: ${a.name}`} title="Done: moves to Older until something new happens" disabled={action.busy(`clear:${a.id}`)} onClick={() => void clear(a)}>
             <CheckIcon size={14} width={2.2} />
           </button>

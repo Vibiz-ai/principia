@@ -4,17 +4,18 @@ import { isIdleNotice } from './live.ts'
 
 export type ChatStatus = 'working' | 'reply' | 'done' | 'failed' | 'stopped'
 
-export function chatStatus(a: Pick<Agent, 'state'> & Partial<Pick<Agent, 'stateReason' | 'stateDetail'>>): ChatStatus {
+export function chatStatus(a: Pick<Agent, 'state'> & Partial<Pick<Agent, 'stateReason' | 'stateDetail' | 'subagentsRunning'>>): ChatStatus {
   switch (a.state) {
     case 'busy':
     case 'compacting':
       return 'working'
     case 'needs_permission':
       return 'reply'
-    // its turn is over: it asked something, or it is simply done
+    // its turn is over: it asked something, its subagents go on, or it is simply done
     case 'needs_input':
     case 'idle':
-      return a.stateDetail?.trim() && !isIdleNotice(a.stateDetail) ? 'reply' : 'done'
+      if (a.stateDetail?.trim() && !isIdleNotice(a.stateDetail)) return 'reply'
+      return (a.subagentsRunning ?? 0) > 0 ? 'working' : 'done'
     case 'done':
       return 'done'
     case 'failed':

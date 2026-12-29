@@ -14,6 +14,7 @@ import { ApprovalCard, needsPhone } from './Approval.tsx'
 import { Avatar, Button, Empty, ErrorLine, Kicker, PlusIcon, SearchIcon, XIcon, ago } from './kit.tsx'
 import { splitPinned } from './pins.ts'
 import { loadServerInfo } from './serverInfo.ts'
+import { subagentCount } from './subagents.ts'
 
 /** Inbox kinds that ask for a decision or an answer: a white chip. */
 const ASKS: InboxKind[] = ['approval', 'needs_input', 'peer_request']
@@ -75,18 +76,18 @@ export function Chats() {
   const top = matching.filter((a) => (query.trim() || !a.clearedAt) && !a.parentId && !a.pinnedAt && (!asking.has(a.id) || a.state === 'busy' || a.state === 'compacting'))
   // it just asked something: up there at once, its own item comes a minute later
   const replies = top.filter((a) => chatStatus(a) === 'reply' && !a.clearedAt).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  const live = top.filter((a) => !replies.includes(a) && !TERMINAL_AGENT_STATES.includes(a.state) && a.state !== 'idle' && chatStatus(a) !== 'done').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const live = top.filter((a) => !replies.includes(a) && !TERMINAL_AGENT_STATES.includes(a.state) && (a.state !== 'idle' || a.subagentsRunning > 0) && chatStatus(a) !== 'done').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   const rest = top
     .filter((a) => !live.includes(a) && !replies.includes(a))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 30)
-  const working = all.filter((a) => a.state === 'busy' || a.state === 'compacting').length
+  const working = all.filter((a) => chatStatus(a) === 'working').length
   const spent = all.reduce((n, a) => n + a.costUsdToday, 0)
 
   const resolve = async (item: InboxItem) => {
     const a = item.agentId ? agents.get(item.agentId) : undefined
     const r =
-      a && a.state !== 'busy' && a.state !== 'compacting'
+      a && chatStatus(a) !== 'working'
         ? await action.run(`resolve:${item.id}`, 'agent.clear', { agentId: a.id })
         : await action.run(`resolve:${item.id}`, 'inbox.resolve', { itemId: item.id })
     if (r) {
@@ -187,6 +188,7 @@ export function Chats() {
             </span>
             <span className="row-sub clip">
               <span style={{ color: STATUS_COLOR[chatStatus(a)] }}>{STATUS_LABEL[chatStatus(a)]}</span>
+              {a.subagentsRunning > 0 ? ` · ${subagentCount(a.subagentsRunning)}` : ''}
               {now ? ' · ' : ''}
               <span className={a.state === 'busy' ? 'mono' : undefined}>{now}</span>
             </span>
