@@ -20,7 +20,8 @@ serve many people.
 
 ## 2. A VM
 
-**The easy way: Google Cloud.** In the Mac app or at the relay's address, choose **Get a VM**: pick a size, copy the
+**The easy way: Google Cloud.** In the Mac app choose **In the cloud**, then **Get a VM** (at the relay's
+address, just **Get a VM**): pick a size, copy the
 command and paste it into [Google Cloud Shell](https://shell.cloud.google.com). About 5 minutes later it prints a pairing
 link. The command is:
 

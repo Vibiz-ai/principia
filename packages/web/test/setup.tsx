@@ -4,6 +4,9 @@ import { afterEach, beforeEach } from 'vitest'
 import type { PrincipiaClient } from '../src/lib/client.ts'
 import { ClientProvider } from '../src/lib/hooks.tsx'
 
+// jsdom has none
+globalThis.scrollTo = () => {}
+
 // most tests read the messages; the ones about the terminal default clear this
 beforeEach(() => globalThis.localStorage?.setItem('principia.chatView.2', 'chat'))
 afterEach(() => {
