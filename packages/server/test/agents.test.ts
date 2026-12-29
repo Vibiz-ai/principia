@@ -308,7 +308,6 @@ describe('limits and account problems', () => {
     const failed = async () => (await h!.ok('inbox.list', { unresolvedOnly: true })).items.some((i: any) => i.kind === 'failed' && i.agentId === a.id)
     expect(await failed()).toBe(true)
     // it works again: the warning goes away by itself
-    h.daemon.exit(`${a.id}-g1`, { code: null, signal: 15 })
     await flush()
     expect((await h.ok('agent.send', { agentId: a.id, text: 'go on' })).delivery).toBe('resumed')
     expect(state(h, a.id).state).toBe('busy')
