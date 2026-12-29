@@ -8,7 +8,7 @@ import { isIdleNotice, mergeLive, visibleLive } from '@principia/link/live'
 import { TERMINAL_AGENT_STATES, isRetryable, PrincipiaError, writerId, type Agent, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { newIdempotencyKey } from '../lib/client.ts'
-import { errorText, useAction, useClient, useEvents, useQuery, useWide, useConnection } from '../lib/hooks.tsx'
+import { errorText, useAction, useClient, useEvents, useQuery, useReconnect, useWide, useConnection } from '../lib/hooks.tsx'
 import { ApprovalCard } from './Approval.tsx'
 import { fileToAvatar } from './avatar.ts'
 import {
@@ -252,7 +252,13 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const follow = useRef(true)
   const voice = useVoice((said) => setText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said)))
 
-  const { items, live, loadMore, lastSeq } = useAgentThread(agentId, (e) => setError(errorText(e)))
+  /** the chat could not be loaded because the server was out of reach: loaded again once it is back */
+  const unreached = useRef(false)
+  const loadFailed = (e: unknown) => {
+    if (PrincipiaError.from(e).code === 'unavailable') unreached.current = true
+    setError(errorText(e))
+  }
+  const { items, live, loadMore, lastSeq } = useAgentThread(agentId, (e) => loadFailed(e))
   const pending = useQuery('approval.list', { status: ['pending'], limit: 200 })
   const project = useQuery('project.get', agent ? { projectId: agent.projectId } : null)
   const laters = useQuery('agent.later.list', { agentId })
@@ -261,9 +267,16 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const loadAgent = useCallback(() => {
     client.cmd('agent.get', { agentId }).then(
       (r) => r.status === 'ok' && setAgent(r.result),
-      (e: unknown) => setError(errorText(e)),
+      (e: unknown) => loadFailed(e),
     )
   }, [client, agentId])
+  useReconnect(() => {
+    if (!unreached.current) return
+    unreached.current = false
+    setError(null)
+    loadAgent()
+    void loadMore()
+  })
 
   useEffect(() => {
     setAgent(null)

@@ -41,6 +41,17 @@ export function useConnection(): ConnectionState {
   return s
 }
 
+/** Calls `fn` each time the live connection is back (also the first time it opens). */
+export function useReconnect(fn: () => void): void {
+  const client = useClient()
+  const ref = useRef(fn)
+  ref.current = fn
+  useEffect(() => client.stream.onState((s) => s === 'open' && ref.current()), [client])
+}
+
+/** How soon a read that could not reach the server is tried again while the live connection says it is there. */
+const RETRY_MS = 3_000
+
 export interface Query<T> {
   data: T | undefined
   error: string | null
@@ -50,7 +61,10 @@ export interface Query<T> {
   reload: () => void
 }
 
-/** A read command. `key` changes refetch; `reload()` refetches on demand (events, resync). */
+/**
+ * A read command. `key` changes refetch; `reload()` refetches on demand (events, resync). A read that did not reach
+ * the server is repeated once the connection is back: the replayed events alone would leave its error on screen.
+ */
 export function useQuery<N extends CommandName>(name: N, args: ArgsIn<N> | null, key: string = JSON.stringify(args)): Query<ResultOf<N>> {
   const client = useClient()
   const [data, setData] = useState<ResultOf<N> | undefined>(undefined)
@@ -87,6 +101,13 @@ export function useQuery<N extends CommandName>(name: N, args: ArgsIn<N> | null,
     }
   }, [client, name, key, tick])
   const reload = useCallback(() => setTick((t) => t + 1), [])
+  const unreached = errorCode === 'unavailable'
+  useReconnect(() => unreached && reload())
+  useEffect(() => {
+    if (!unreached || loading) return
+    const t = setTimeout(() => client.stream.state() === 'open' && reload(), RETRY_MS)
+    return () => clearTimeout(t)
+  }, [client, unreached, loading, reload])
   return { data, error, errorCode, loading, reload }
 }
 

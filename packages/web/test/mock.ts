@@ -19,6 +19,8 @@ export function mockClient(handlers: Record<string, Handler>, opts: { connId?: s
   const eventFns = new Set<(e: PrincipiaEvent) => void>()
   const liveFns = new Set<(l: LiveMessage) => void>()
   const resyncFns = new Set<() => void>()
+  const stateFns = new Set<(s: ConnectionState) => void>()
+  let state: ConnectionState = 'open'
   const terms = new Map<string, TerminalHandlers>()
   const termSent: { agentId: string; kind: 'input' | 'resize'; data: unknown }[] = []
   let seq = 0
@@ -27,8 +29,8 @@ export function mockClient(handlers: Record<string, Handler>, opts: { connId?: s
     onEvent: (fn) => (eventFns.add(fn), () => void eventFns.delete(fn)),
     onLive: (fn) => (liveFns.add(fn), () => void liveFns.delete(fn)),
     onResync: (fn) => (resyncFns.add(fn), () => void resyncFns.delete(fn)),
-    onState: () => () => {},
-    state: (): ConnectionState => 'open',
+    onState: (fn) => (stateFns.add(fn), () => void stateFns.delete(fn)),
+    state: () => state,
     connId: () => opts.connId ?? 'conn_me',
     attachTerminal(agentId, h) {
       terms.set(agentId, h)
@@ -66,6 +68,10 @@ export function mockClient(handlers: Record<string, Handler>, opts: { connId?: s
     },
     live(l: LiveMessage) {
       for (const fn of liveFns) fn(l)
+    },
+    connection(s: ConnectionState) {
+      state = s
+      for (const fn of stateFns) fn(s)
     },
     resync() {
       for (const fn of resyncFns) fn()

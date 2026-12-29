@@ -1,7 +1,7 @@
 import { isIdleNotice } from '@principia/link/live'
 import { type Agent } from '@principia/protocol'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { errorText, useAction, useClient, useConnection, useEvents } from '../lib/hooks.tsx'
+import { errorText, useAction, useClient, useConnection, useEvents, useReconnect } from '../lib/hooks.tsx'
 import { Thread, useAgentThread } from './AgentDetail.tsx'
 import { ArchMark, Avatar, ChatIcon, ErrorLine, IconButton, SendIcon, StateText, StateTile, TerminalIcon, Tile, ago, colors } from './kit.tsx'
 
@@ -28,8 +28,11 @@ export function GuestView() {
   const draftNo = useRef(0)
   const agentId = self?.agent.id ?? null
 
+  const unreached = useRef(false)
+
   const fail = useCallback((e: unknown) => {
     const text = errorText(e)
+    if ((e as { code?: string })?.code === 'unavailable') unreached.current = true
     if (/revoked|unknown token|expired/i.test(text) || (e as { code?: string })?.code === 'unauthorized' || (e as { code?: string })?.code === 'revoked') setGone(true)
     else setError(text)
   }, [])
@@ -45,6 +48,14 @@ export function GuestView() {
   }, [client, fail])
 
   useEffect(() => loadSelf(), [loadSelf])
+  // what failed to load while the server was out of reach is loaded once it is back
+  useReconnect(() => {
+    if (!unreached.current) return
+    unreached.current = false
+    setError(null)
+    loadSelf()
+    void loadMore()
+  })
 
   useEvents((e) => {
     if (!agentId) return
