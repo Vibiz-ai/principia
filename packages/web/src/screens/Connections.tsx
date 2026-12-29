@@ -534,7 +534,7 @@ function VmSize({ zone }: { zone: string | null }) {
           <p className="muted small">{RESIZE_NOTE}</p>
           <ErrorLine text={action.error} />
           <div className="form-row">
-            <Button small disabled={!choice} busy={action.busy('server.resize')} onClick={() => void change()}>
+            <Button small kind="primary" disabled={!choice} busy={action.busy('server.resize')} onClick={() => void change()}>
               {choice ? `Change to ${choice.label}` : 'Pick a size'}
             </Button>
             <Button small kind="secondary" onClick={() => (setOpen(false), setPicked(null))}>
