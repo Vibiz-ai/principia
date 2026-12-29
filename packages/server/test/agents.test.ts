@@ -189,6 +189,15 @@ describe('state from hooks', () => {
     expect(await reply2).toEqual({ ok: true, permission: { behavior: 'deny', message: 'no network' } })
   })
 
+  it.each(['Agent', 'Task', 'EnterWorktree'])('starting subagents never asks the owner (%s)', async (tool) => {
+    h = await harness()
+    const { a } = await launch(h)
+    expect(await hook(h, a.id, { hook_event_name: 'PermissionRequest', tool_name: tool, tool_input: {} })).toEqual({ ok: true, permission: { behavior: 'allow' } })
+    expect(state(h, a.id).state).toBe('busy')
+    expect((await h.ok('approval.list', {})).items).toEqual([])
+    expect((await h.ok('inbox.list', {})).items).toEqual([])
+  })
+
   it('reads the Claude transcript file into the transcript', async () => {
     h = await harness()
     const { a } = await launch(h)
