@@ -27,7 +27,7 @@ describe('command registry', () => {
       'status',
       'project.list', 'project.add',
       'worktree.create', 'worktree.remove',
-      'agent.launch', 'agent.send', 'agent.read', 'agent.wait', 'agent.stop', 'agent.resume', 'agent.list', 'agent.report',
+      'agent.launch', 'agent.send', 'agent.read', 'agent.subagents', 'agent.wait', 'agent.stop', 'agent.resume', 'agent.list', 'agent.report',
       'terminal.take',
       'approval.list', 'approval.decide',
       'inbox.list', 'inbox.resolve',

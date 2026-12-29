@@ -75,6 +75,7 @@ export const agent = {
   endedAt: null,
   pinnedAt: null,
   clearedAt: null,
+  subagentsRunning: 0,
 }
 
 export const run = {

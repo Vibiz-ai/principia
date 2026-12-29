@@ -96,6 +96,7 @@ describe('API envelopes round-trip', () => {
     const samples: Partial<Record<P.CommandName, unknown>> = {
       'agent.get': F.agent,
       'agent.list': { items: [F.agent], next: null },
+      'agent.subagents': { items: [{ id: 'a1', name: 'Review the diff', kind: 'Explore', model: 'claude-haiku-5-5', status: 'running', startedAt: F.agent.createdAt, lastActivityAt: F.agent.createdAt, endedAt: null, tokens: 1200, outputTokens: 200, toolUses: 3, now: 'Bash ls', depth: 1 }], running: 1, total: 1, tokens: 1200 },
       'agent.wait': { agent: F.agent, timedOut: false },
       'agent.send': { agent: F.agent, delivery: 'queued' },
       'routine.get': F.routine,
