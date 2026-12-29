@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { PrincipiaError } from '@principia/protocol'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App.tsx'
 import { agent, ids, inboxItem, project, queueOk } from './fixtures.ts'
@@ -34,6 +35,47 @@ function setup(over: Record<string, (a: any) => unknown> = {}) {
 }
 
 describe('a wide window', () => {
+  it('opened while the VM is out of reach: once the connection is back the chats load and the error goes away', async () => {
+    let up = false
+    const gate = <T,>(fn: (a: any) => T) => (a: any) => {
+      if (!up) throw new PrincipiaError('unavailable', "Can't reach your VM right now (the VM is offline)")
+      return fn(a)
+    }
+    const m = setup({
+      'approval.list': gate(() => page([])),
+      'inbox.list': gate(() => page([])),
+      'agent.list': gate((a) => page(a.pinned ? [] : [agent()])),
+      'project.list': gate(() => ({ items: [project] })),
+      'queue.status': gate(() => queueOk),
+    })
+    m.connection('connecting')
+    renderWith(m.client, <App />)
+    expect((await screen.findAllByText(/Can't reach your VM/)).length).toBeGreaterThan(0)
+    up = true
+    act(() => m.connection('open'))
+    await waitFor(() => expect(screen.queryByText(/Can't reach your VM/)).toBeNull())
+    await within(screen.getByRole('navigation', { name: 'Chats' })).findAllByText('fix-bug')
+    await waitFor(() => expect(m.callsOf('project.list').length).toBeGreaterThan(1))
+    // what loaded fine is not asked again on the next reconnect: missed events are replayed
+    const before = m.callsOf('project.list').length
+    act(() => (m.connection('closed'), m.connection('open')))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(m.callsOf('project.list')).toHaveLength(before)
+  })
+
+  it('a single read that did not get through is tried again while the connection is fine', async () => {
+    let n = 0
+    const m = setup({
+      'inbox.list': () => {
+        if (n++ === 0) throw new PrincipiaError('unavailable', "Can't reach your VM right now (closed)")
+        return page([])
+      },
+    })
+    renderWith(m.client, <App />)
+    await screen.findAllByText(/Can't reach your VM/)
+    await waitFor(() => expect(screen.queryByText(/Can't reach your VM/)).toBeNull(), { timeout: 4500 })
+  }, 8000)
+
   it('keeps every chat in the sidebar once, with finished ones folded', async () => {
     const m = setup()
     renderWith(m.client, <App />)

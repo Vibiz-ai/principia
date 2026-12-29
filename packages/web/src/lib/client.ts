@@ -199,7 +199,7 @@ export function createClient(opts: ClientOptions): PrincipiaClient {
       r = await transport.call({ cmd: name, args, wait: 0, ...(o.idempotencyKey ? { idempotencyKey: o.idempotencyKey } : {}) })
     } catch (e) {
       if (e instanceof TransportError) {
-        throw new PrincipiaError('unavailable', transport.kind === 'relay' ? `principiad is not reachable through the relay (${e.message})` : e.message)
+        throw new PrincipiaError('unavailable', transport.kind === 'relay' ? `Can't reach your VM right now (${e.message})` : e.message)
       }
       throw e
     }

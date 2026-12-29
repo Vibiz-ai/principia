@@ -290,3 +290,23 @@ describe('Agent chat: pin, send later, repeat', () => {
   })
 })
 
+
+describe('a chat opened while the VM is out of reach', () => {
+  it('loads by itself once the connection is back', async () => {
+    let up = false
+    const down = () => {
+      throw new PrincipiaError('unavailable', "Can't reach your VM right now (the VM is offline)")
+    }
+    const { m } = setup({
+      'agent.get': () => (up ? agent({ state: 'idle' }) : down()),
+      'agent.read': (a) => (up ? { items: [tr(0, 'assistant', 'Back again')].filter((t) => t.seq > a.after), lastSeq: 0 } : down()),
+    })
+    m.connection('connecting')
+    renderWith(m.client, <AgentDetail agentId={ids.agent} />)
+    await screen.findByText(/Can't reach your VM/)
+    up = true
+    act(() => m.connection('open'))
+    await screen.findByText('Back again')
+    expect(screen.queryByText(/Can't reach your VM/)).toBeNull()
+  })
+})
