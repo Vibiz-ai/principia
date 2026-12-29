@@ -20,9 +20,15 @@ serve many people.
 
 ## 2. A VM
 
-**The easy way: Google Cloud.** In the Mac app or at the relay's address, choose **Get a VM**: pick a size, copy the
-command and paste it into [Google Cloud Shell](https://shell.cloud.google.com). About 5 minutes later it prints a pairing
-link. The command is:
+**The easy way: Google Cloud.** Open [Google Cloud Shell](https://shell.cloud.google.com) and choose the project the VM
+goes in (`gcloud projects list` shows the IDs):
+
+```sh
+gcloud config set project PROJECT_ID
+```
+
+Then, in the Mac app or at the relay's address, choose **Get a VM**: pick a size, copy the command and paste it into
+Cloud Shell. About 5 minutes later it prints a pairing link. The command is:
 
 ```sh
 bash <(curl -fsSL https://raw.githubusercontent.com/Vibiz-ai/principia/main/scripts/vm.sh) --relay <relay URL> --size small
