@@ -47,6 +47,8 @@ Connections → Logins.
 - **Wide windows** (Mac app, desktop browser): the chats are the sidebar (what needs you first; finished ones folded; ⌘K
   searches), and the middle is the message box for a new chat (project, model, worktree, permissions) or the open chat.
   Narrow windows keep the chat list and the drawer.
+- **First run**: the Mac app asks where agents run, in the cloud (a VM; recommended, so first) or on this Mac (no VM). Only
+  the cloud goes on to getting a VM or pairing with one; a browser starts there.
 - **Mac app only**: VM / This Mac switcher; "Run agents on this Mac" (off by default) starts a server inside the app
   that uses the Mac's own CLI logins. Dock badge and notifications cover both servers.
 

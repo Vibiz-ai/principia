@@ -2,13 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PrincipiaClient } from './lib/client.ts'
 import { errorText, useConnection, useEvents, useQuery, useRoute, useWide } from './lib/hooks.tsx'
 import { desktop } from './lib/desktop.ts'
-import { pairBrowser, parsePairingUri } from './lib/pairing.ts'
 import { useServers } from './lib/servers.tsx'
 import { AgentDetail } from './screens/AgentDetail.tsx'
 import { Chats } from './screens/Chats.tsx'
 import { ChatSidebar } from './screens/ChatSidebar.tsx'
 import { NewChat } from './screens/NewChat.tsx'
-import { GetVm } from './screens/GetVm.tsx'
 import { Library } from './screens/Library.tsx'
 import { SessionDetail, Sessions } from './screens/Sessions.tsx'
 import { sessionKeyFromRoute } from './screens/sessions.ts'
@@ -210,103 +208,6 @@ export function App({ onSignOut }: { onSignOut?: () => void }) {
         {screen}
       </main>
       {leaving && onSignOut ? <SignOutDialog onClose={() => setLeaving(false)} onSignOut={onSignOut} /> : null}
-    </div>
-  )
-}
-
-/** First run: pair this browser with a pairing link from `principia device pair.start` (or paste a device token). */
-export function Connect({ relayUrl, client, onToken }: { client: PrincipiaClient; relayUrl?: string; onToken: (token: string) => void }) {
-  // the Mac app: a pairing link already on the clipboard fills itself in (and again whenever the window gets focus)
-  const [uri, setUri] = useState(() => desktop?.clipboardPairLink() ?? '')
-  const [name, setName] = useState(desktop ? 'Mac' : 'Browser')
-  useEffect(() => {
-    if (!desktop) return
-    const onFocus = () => {
-      const link = desktop?.clipboardPairLink()
-      if (link) setUri((cur) => cur || link)
-    }
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [])
-  const [token, setToken] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const pair = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      const r = await pairBrowser(client, uri, name.trim() || 'Browser')
-      saveServerInfo({ ...fromQr(parsePairingUri(uri)), deviceId: r.device.id })
-      onToken(r.token)
-    } catch (e) {
-      setError(errorText(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <main className="connect">
-      <ArchMark size={52} />
-      <h1 className="display">Principia</h1>
-      <p className="soft">
-        Pair {desktop ? 'this Mac' : 'this browser'} with your VM: paste a pairing link. To get one, open Connections → Pair a new device on your phone or another paired device, or run <code>principia device pair start</code> on the VM.
-      </p>
-      <form
-        className="form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void pair()
-        }}
-      >
-        <input className="input" aria-label="Pairing link" placeholder="principia://pair?d=…" value={uri} onChange={(e) => setUri(e.target.value)} />
-        <input className="input" aria-label="Device name" value={name} onChange={(e) => setName(e.target.value)} />
-        <Button kind="primary" type="submit" disabled={busy || !uri.trim()}>
-          Pair
-        </Button>
-      </form>
-      <details className="details">
-        <summary className="muted">I already have a device token</summary>
-        <form
-          className="form-row"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (token.trim()) onToken(token.trim())
-          }}
-        >
-          <input className="input" aria-label="Device token" type="password" value={token} onChange={(e) => setToken(e.target.value)} />
-          <Button type="submit" disabled={!token.trim()}>
-            Use token
-          </Button>
-        </form>
-      </details>
-      <ErrorLine text={error} />
-      {relayUrl ? <GetVm relayUrl={relayUrl} /> : null}
-      <LocalOffer />
-    </main>
-  )
-}
-
-/** The Mac app, not paired with the VM yet: agents can run on this Mac instead. */
-function LocalOffer() {
-  const servers = useServers()
-  const [busy, setBusy] = useState(false)
-  if (!servers?.setLocalEnabled) return null
-  const on = servers.local?.enabled === true
-  return (
-    <div className="local-offer">
-      <p className="muted small">Or run agents on this Mac, while it is on.</p>
-      <Button
-        disabled={busy}
-        onClick={() => {
-          setBusy(true)
-          void (on ? Promise.resolve() : servers.setLocalEnabled!(true)).finally(() => {
-            setBusy(false)
-            servers.switchTo('local')
-          })
-        }}
-      >
-        {on ? 'Use This Mac' : 'Run agents on this Mac'}
-      </Button>
     </div>
   )
 }

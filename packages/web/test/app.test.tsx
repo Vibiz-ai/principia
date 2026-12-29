@@ -1,7 +1,9 @@
 import { newId } from '@principia/protocol'
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { App, Connect } from '../src/App.tsx'
+import { App } from '../src/App.tsx'
+import { ServersContext, type ServersApi } from '../src/lib/servers.tsx'
+import { Connect } from '../src/screens/Connect.tsx'
 import { loadServerInfo } from '../src/screens/serverInfo.ts'
 import { agent, queueOk } from './fixtures.ts'
 import { mockClient } from './mock.ts'
@@ -124,16 +126,62 @@ describe('App shell', () => {
 })
 
 describe('Connect', () => {
+  const inMacApp = (over: Partial<ServersApi> = {}) => {
+    const servers: ServersApi = { entries: [], active: 'vm', switchTo: vi.fn(), local: null, setLocalEnabled: vi.fn(async () => {}), otherNeeds: 0, ...over }
+    const { client } = mockClient({})
+    renderWith(
+      client,
+      <ServersContext.Provider value={servers}>
+        <Connect client={client} relayUrl="https://relay.test" onToken={() => {}} />
+      </ServersContext.Provider>,
+    )
+    return servers
+  }
+
+  it('asks the Mac app first where agents run, and needs no VM for this Mac', async () => {
+    const servers = inMacApp()
+    expect(screen.getByRole('heading', { name: 'Where should your agents run?' })).toBeTruthy()
+    expect(screen.queryByLabelText('Pairing link')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^On this Mac.*No VM/ }))
+    await waitFor(() => expect(servers.switchTo).toHaveBeenCalledWith('local'))
+    expect(servers.setLocalEnabled).toHaveBeenCalledWith(true)
+  })
+
+  it('goes on to the VM only for the cloud: a new one or the one you have, and back', () => {
+    inMacApp()
+    fireEvent.click(screen.getByRole('button', { name: /In the cloud.*Uses a VM/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Get a VM/ }))
+    expect(screen.getByRole('button', { name: 'Copy command' })).toBeTruthy()
+    expect(screen.getByLabelText('Pairing link')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: /^I already have a VM/ }))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Pair with your VM' }))
+    expect(screen.queryByRole('button', { name: 'Copy command' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('heading', { name: 'Where should your agents run?' })).toBeTruthy()
+  })
+
+  it('starts at the VM when this Mac already runs agents, and in a browser', () => {
+    inMacApp({ local: { enabled: true, status: 'running', url: 'http://127.0.0.1:1', port: 1, error: null, logFile: '', cliShim: '', deviceId: null } })
+    expect(screen.getByRole('heading', { name: 'In the cloud' })).toBeTruthy()
+    cleanup()
+    const { client } = mockClient({})
+    renderWith(client, <Connect client={client} relayUrl="https://relay.test" onToken={() => {}} />)
+    expect(screen.getByRole('heading', { name: 'Connect to your VM' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+  })
+
   it('offers one command that makes a VM, through this relay', async () => {
     const writeText = vi.fn(async (_: string) => {})
     vi.stubGlobal('navigator', { ...globalThis.navigator, clipboard: { writeText } })
     const { client } = mockClient({})
     renderWith(client, <Connect client={client} relayUrl="https://relay.test" onToken={() => {}} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Get a VM' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Get a VM/ }))
     // Cloud Shell opens with no project chosen, and vm.sh stops without one
     const steps = screen.getAllByRole('listitem').map((li) => li.textContent)
-    expect(steps[0]).toContain('gcloud config set project PROJECT_ID')
-    expect(steps[1]).toContain('scripts/vm.sh')
+    expect(steps[1]).toContain('gcloud config set project PROJECT_ID')
+    expect(steps[2]).toContain('scripts/vm.sh')
     fireEvent.change(screen.getByLabelText('Size'), { target: { value: 'large' } })
     fireEvent.change(screen.getByLabelText('Where'), { target: { value: 'europe-west1-b' } })
     fireEvent.click(screen.getByRole('button', { name: 'Copy command' }))
@@ -174,6 +222,7 @@ describe('Connect', () => {
     let token = ''
     renderWith(m.client, <Connect client={m.client} onToken={(t) => (token = t)} />)
     fireEvent.change(screen.getByRole('textbox', { name: 'Pairing link' }), { target: { value: `principia://pair?d=${d}` } })
+    fireEvent.click(screen.getByRole('button', { name: 'Change name' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Device name' }), { target: { value: 'MacBook' } })
     fireEvent.click(screen.getByRole('button', { name: 'Pair' }))
     await waitFor(() => expect(token).toBe('T'.repeat(40)))
