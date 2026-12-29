@@ -59,19 +59,28 @@ export function GetVm({ relayUrl }: { relayUrl: string }) {
       </div>
       <ol className="vm-steps">
         <li>
+          Open{' '}
+          <a className="link" href="https://shell.cloud.google.com/?show=terminal" target="_blank" rel="noreferrer">
+            Google Cloud Shell
+          </a>{' '}
+          and choose the project the VM goes in: type this with your project's ID and press Enter.
+          <pre className="code">gcloud config set project PROJECT_ID</pre>
+          <span className="muted small">
+            Don't know the ID? Run <code>gcloud projects list</code>. No project yet?{' '}
+            <a className="link" href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">
+              Make one
+            </a>
+            .
+          </span>
+        </li>
+        <li>
           Copy this command.
           <pre className="code">{command}</pre>
           <Button small kind={copied ? 'secondary' : 'primary'} onClick={() => void navigator.clipboard.writeText(command).then(() => setCopied(true), () => setCopied(false))}>
             {copied ? 'Copied' : 'Copy command'}
           </Button>
         </li>
-        <li>
-          Open{' '}
-          <a className="link" href="https://shell.cloud.google.com/?show=terminal" target="_blank" rel="noreferrer">
-            Google Cloud Shell
-          </a>
-          , paste it and press Enter. It takes about 5 minutes.
-        </li>
+        <li>Paste it into Cloud Shell and press Enter. It takes about 5 minutes.</li>
         <li>It ends with a pairing link. Paste that link at the top of this page and press Pair.</li>
       </ol>
     </section>
