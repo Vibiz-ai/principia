@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { canClear, hideMarked, stillMarked } from '../src/lib/cleared.ts'
 import { splitPinned } from '../src/lib/pins.ts'
 import { needsPresence } from '../src/lib/presence.ts'
+import { countLabel } from '../src/lib/subagents.ts'
 import { setBadge } from '../src/native/push.ts'
 import { useChatMenu } from '../src/state/chatMenu.ts'
 import { useDecide } from '../src/state/decide.ts'
@@ -137,9 +138,9 @@ function Home() {
     const { pinned } = splitPinned(matching)
     // a chat that needs you shows once, up there (again below only while it works)
     const asking = new Set(needs.map((n) => (n.kind === 'need' ? n.item.agentId : null)))
-    const top = matching.filter((a) => !a.parentId && !a.pinnedAt && (!asking.has(a.id) || a.state === 'busy' || a.state === 'compacting'))
+    const top = matching.filter((a) => !a.parentId && !a.pinnedAt && (!asking.has(a.id) || chatStatus(a) === 'working'))
     const row = (a: Agent): Row => ({ kind: 'agent', agent: a, project: d.projects.get(a.projectId) ?? '', workers: workers.get(a.id) ?? 0 })
-    const isLive = (a: Agent) => a.state === 'busy' || a.state === 'compacting' || a.state === 'needs_permission'
+    const isLive = (a: Agent) => chatStatus(a) === 'working' || a.state === 'needs_permission'
     // it just asked something: up there at once, its own item comes a minute later
     const replies = top.filter((a) => chatStatus(a) === 'reply' && !a.clearedAt).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     const live = top.filter((a) => isLive(a) && !replies.includes(a)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -157,7 +158,7 @@ function Home() {
     return out
   }, [q.data, query, marks])
 
-  const working = q.data?.agents.filter((a) => a.state === 'busy' || a.state === 'compacting').length ?? 0
+  const working = q.data?.agents.filter((a) => chatStatus(a) === 'working').length ?? 0
   const spent = q.data?.agents.reduce((n, a) => n + a.costUsdToday, 0) ?? 0
 
   /** done with what asks: its whole chat, or the item alone when it has none (or the chat works on something else) */
@@ -236,6 +237,7 @@ function Home() {
             {r.project}
             {a.origin.kind === 'routine' ? ' · routine' : ''}
             {r.workers ? ` · ${r.workers} worker${r.workers > 1 ? 's' : ''}` : ''}
+            {a.subagentsRunning > 0 ? ` · ${countLabel(a.subagentsRunning)}` : ''}
             {a.costUsdToday > 0 ? ` · $${a.costUsdToday.toFixed(2)}` : ''}
           </Text>
         </View>

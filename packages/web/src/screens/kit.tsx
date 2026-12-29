@@ -75,8 +75,9 @@ export function StatusIcon({ status, size = 16 }: { status: ChatStatus; size?: n
   )
 }
 
-export function StateText({ agent }: { agent: StatusOf }) {
-  const st = chatStatus(agent)
+/** `status`: when the caller knows better than the state alone (a chat whose subagents still work) */
+export function StateText({ agent, status }: { agent: StatusOf; status?: ChatStatus }) {
+  const st = status ?? chatStatus(agent)
   return <span style={{ color: STATUS_COLOR[st] }}>{STATUS_LABEL[st]}</span>
 }
 

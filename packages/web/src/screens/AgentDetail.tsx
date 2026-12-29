@@ -36,6 +36,7 @@ import { AttachButton, imageHandlers, ImageTray, MessageBody, useImages } from '
 import { Markdown } from './Markdown.tsx'
 import { pendingOutgoing, type Outgoing } from './outbox.ts'
 import { RepeatDialog } from './Repeat.tsx'
+import { SubagentStrip } from './Subagents.tsx'
 import { sameBlock, stepFailed, stepLine, toThread, type ThreadBlock } from './thread.ts'
 import { MicButton, useVoice, VoiceBar } from './Voice.tsx'
 
@@ -254,6 +255,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const fileInput = useRef<HTMLInputElement>(null)
   const wide = useWide()
   const end = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
   /** follow the newest text, unless the reader scrolled up */
   const follow = useRef(true)
   const voice = useVoice((said) => setText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said)))
@@ -321,6 +323,17 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   useEffect(() => {
     if (follow.current) end.current?.scrollIntoView?.({ block: 'end' })
   }, [items.length, unsent.length, approvals.length, liveLength, view])
+
+  // the subagents line or a longer message takes room from the messages: the newest text stays in sight
+  useEffect(() => {
+    const el = body.current
+    if (!el || !globalThis.ResizeObserver) return
+    const ro = new ResizeObserver(() => {
+      if (follow.current) el.scrollTop = el.scrollHeight
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [view])
 
   const patch = (localId: string, p: Partial<Outgoing>) => setOutbox((o) => o.map((x) => (x.localId === localId ? { ...x, ...p } : x)))
   const deliver = async (localId: string, body: string) => {
@@ -500,7 +513,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
                 <h1 className="chat-name">{agent?.name ?? 'Agent'}</h1>
               </div>
               <p className="muted small clip">
-                {agent ? <StateText agent={agent} /> : null}
+                {agent ? <StateText agent={agent} status={chatStatus(agent)} /> : null}
                 {project.data && !wide ? ` · ${project.data.name}` : ''}
                 {agent ? ` · ${agent.cli}${agent.model ? ` · ${agent.model}` : ''}` : ''}
                 {agent && agent.costUsdToday > 0 ? ` · $${agent.costUsdToday.toFixed(2)} today` : ''}
@@ -566,6 +579,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
       <ErrorLine text={error ?? action.error} onClose={() => (setError(null), action.clearError())} />
       {view === 'chat' ? (
         <div
+          ref={body}
           className="chat-body"
           aria-live="polite"
           aria-relevant="additions"
@@ -640,6 +654,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
           ) : null}
         </div>
       )}
+      <SubagentStrip agentId={agentId} announced={agent?.subagentsRunning ?? 0} />
       <form
         className="composer"
         {...imageHandlers(images)}

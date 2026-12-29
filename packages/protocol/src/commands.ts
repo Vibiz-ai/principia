@@ -51,6 +51,7 @@ import {
   Share,
   TimeZone,
   CronExpr,
+  Subagent,
   TranscriptItem,
   Worktree,
 } from './entities.ts'
@@ -378,6 +379,14 @@ export const COMMANDS = [
     args: z.object({ agentId: AgentId, after: z.number().int().min(-1).default(-1), limit }),
     result: z.object({ items: z.array(TranscriptItem), lastSeq: z.number().int().min(-1) }),
     scope: 'guest',
+    ...read,
+  }),
+  cmd({
+    name: 'agent.subagents',
+    summary: "The CLI's own subagents of an agent, running ones first, then the latest: name, model, time, tokens",
+    args: z.object({ agentId: AgentId, limit }),
+    result: z.object({ items: z.array(Subagent), running: z.number().int().min(0), total: z.number().int().min(0), tokens: z.number().int().min(0) }),
+    scope: 'owner',
     ...read,
   }),
   cmd({

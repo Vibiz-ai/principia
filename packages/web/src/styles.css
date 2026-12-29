@@ -292,6 +292,29 @@ select.input { width: auto; padding-right: 32px; }
 .report { margin-top: 16px; border-radius: 18px; background: var(--glass); }
 .report .said { margin-top: 0; }
 .live-step { display: flex; align-items: center; gap: 10px; margin-top: 14px; font-size: 14px; }
+/* the subagents line above the message box: its list opens upwards, so the line stays under the pointer */
+.subs { position: relative; flex: none; min-width: 0; margin: 6px 16px 0; display: flex; flex-direction: column-reverse; border: 1px solid var(--line-2); border-radius: 14px; background: var(--panel); font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.subs-quiet { border-color: transparent; background: none; color: var(--muted); }
+.subs-quiet .subs-head > .status { opacity: 0.6; }
+.subs-quiet:has(.subs-list) { border-color: var(--line-2); background: var(--panel); }
+.subs-head { appearance: none; background: none; border: 0; font: inherit; color: inherit; display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 0 14px; border-radius: 13px; text-align: left; cursor: pointer; }
+.subs-head:hover { color: var(--ink); background: rgba(255, 255, 255, 0.03); }
+.subs-head:focus-visible, .subs-list:focus-visible { outline-offset: -2px; }
+.subs-head > svg:last-child { flex: none; margin-left: auto; }
+.subs-list { max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; padding: 4px 14px; border-bottom: 1px solid var(--line); border-radius: 13px 13px 0 0; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.14) transparent; }
+.subs-list ul { list-style: none; margin: 0; padding: 0; }
+/* over the terminal: opening the list must not resize it */
+.term-wrap + .subs .subs-list { position: absolute; left: -1px; right: -1px; bottom: 100%; border: 1px solid var(--line-2); background: var(--panel); z-index: 5; }
+.sub { display: flex; gap: 9px; padding: 8px 0; }
+.sub + .sub { border-top: 1px solid var(--line); }
+.sub > .status { margin-top: 2px; }
+.sub-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.sub-line { display: flex; align-items: baseline; gap: 12px; }
+.sub-name { flex: 1; min-width: 0; color: var(--ink); }
+.sub-time { flex: none; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.sub-facts { font-size: 12px; color: var(--muted); }
+.sub-now { font-family: var(--mono); font-size: 11.5px; color: var(--faint); }
+.subs-more { padding: 8px 0; font-size: 12px; color: var(--faint); }
 .composer { display: flex; align-items: flex-end; gap: 6px; margin: 8px 16px 12px; padding: 6px 6px 6px 18px; border-radius: 26px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(29, 34, 37, 0.92); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
 .composer textarea { flex: 1; background: none; border: 0; border-radius: 0; min-height: 40px; max-height: 160px; padding: 9px 0; resize: none; field-sizing: content; }
 .composer textarea:focus-visible { outline: none; }
@@ -381,7 +404,7 @@ html.desktop button, html.desktop a, html.desktop input, html.desktop textarea {
 .lib-link:hover { background: rgba(255, 255, 255, 0.1); }
 
 /* ---- wide: chats in the sidebar, the message box in the middle -------------------------------------------------- */
-.composer-info { display: none; }
+.composer-info.composer-meta { display: none; }
 .chat-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .crumb { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; color: var(--muted); }
 .mini { appearance: none; width: auto; max-width: 100%; min-height: 32px; padding: 4px 24px 4px 10px; font-size: 13px; color: var(--soft); border: 1px solid transparent; border-radius: 9px; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' fill='none' stroke='%2398a2a6' stroke-width='1.6'%3E%3Cpath d='M2 3.5l3 3 3-3'/%3E%3C/svg%3E") no-repeat right 9px center; cursor: pointer; text-overflow: ellipsis; }
@@ -439,6 +462,7 @@ html.desktop button, html.desktop a, html.desktop input, html.desktop textarea {
   .tl-ask .tl-name { font-weight: 600; }
   .tl-meta { font-family: var(--mono); font-size: 11px; color: var(--faint); }
   .tl-meta > :first-child { flex: none; }
+  .tl-subs { flex: none; color: var(--muted); }
   .tl-clear { position: absolute; right: 6px; bottom: 5px; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: #24292c; color: var(--soft); cursor: pointer; opacity: 0; }
   .tl:hover .tl-clear, .tl-clear:focus-visible { opacity: 1; }
   .tl-clear:hover { color: var(--ink); background: #30373a; }
@@ -460,6 +484,7 @@ html.desktop button, html.desktop a, html.desktop input, html.desktop textarea {
   .main .chat-head { padding: 9px 16px 9px 20px; }
   .main .chat-name { font-size: 15px; }
   .main .chat-body { padding-left: var(--col); padding-right: var(--col); }
+  .main .subs { margin: 6px var(--col) 0; }
   .main .composer:not(.composer-big) { flex-wrap: wrap; align-items: center; margin: 8px var(--col) 18px; padding: 12px 8px 8px 16px; border-radius: 18px; background: var(--panel); }
   .main .composer:not(.composer-big) textarea { flex: 1 0 100%; min-height: 44px; max-height: 40vh; padding: 0 8px 0 0; }
   .main .composer-info { display: block; margin-left: 0; font-family: var(--mono); font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

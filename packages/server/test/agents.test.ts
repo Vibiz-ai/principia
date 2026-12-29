@@ -394,6 +394,22 @@ describe('limits and account problems', () => {
     expect(state(h, a.id)).toMatchObject({ state: 'failed', stateReason: 'budget' })
     expect(state(h, a.id).costUsdToday).toBe(6)
   })
+
+  it('counts the cost of a message once, though it is written as several lines', async () => {
+    h = await harness({ config: { prices: { 'claude-x': { inputPerMTok: 1_000_000, outputPerMTok: 1_000_000 } } } })
+    const { a } = await launch(h)
+    const t = transcriptFile(h, a.id)
+    const line = (id: string, out: number) => JSON.stringify({ type: 'assistant', message: { id, model: 'claude-x-1', content: [{ type: 'text', text: 'x' }], usage: { input_tokens: 2, output_tokens: out } } }) + '\n'
+    const read = async (text: string) => {
+      appendFileSync(t, text)
+      await hook(h!, a.id, { hook_event_name: 'PostToolUse', tool_name: 'x', tool_input: {}, transcript_path: t })
+      return state(h!, a.id).costUsdToday
+    }
+    expect(await read(line('m1', 1) + line('m1', 1))).toBe(3)
+    // the rest of the same message comes with a later read, its last line with the final count
+    expect(await read(line('m1', 4))).toBe(6)
+    expect(await read(line('m2', 1))).toBe(9)
+  })
 })
 
 describe('worktrees for agents', () => {

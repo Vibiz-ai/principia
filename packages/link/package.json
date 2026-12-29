@@ -16,6 +16,7 @@
     "./images": "./src/images.ts",
     "./markdown": "./src/markdown.ts",
     "./status": "./src/status.ts",
+    "./subagents": "./src/subagents.ts",
     "./thread": "./src/thread.ts",
     "./machine": "./src/machine.ts"
   },

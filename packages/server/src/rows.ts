@@ -66,6 +66,8 @@ export function toAgent(r: Row): Agent {
     avatar: ns(r.avatar),
     pinnedAt: ns(r.pinned_at),
     clearedAt: ns(r.cleared_at),
+    // not in the database: Agents fills it in
+    subagentsRunning: 0,
   }
 }
 

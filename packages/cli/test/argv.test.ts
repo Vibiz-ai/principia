@@ -20,7 +20,7 @@ describe('generated from the registry', () => {
       expect(m?.used).toBe(c.name.split('.').length)
       expect(commandHelp(c)).toContain(c.summary)
     }
-    expect(COMMANDS.length).toBe(90)
+    expect(COMMANDS.length).toBe(91)
   })
 
   it('no command field can shadow a global flag', () => {
@@ -57,6 +57,7 @@ describe('argv parsing', () => {
   })
 
   it('parses kebab flags, numbers, negatives, booleans, lists, json and null', () => {
+    expect(parse(['agent', 'subagents', agt, '--limit', '5'])).toMatchObject({ cmd: 'agent.subagents', args: { agentId: agt, limit: 5 } })
     expect(parse(['agent', 'read', agt, '--after', '-1', '--limit=20']).args).toEqual({ agentId: agt, after: -1, limit: 20 })
     expect(parse(['worktree', 'remove', '--worktree-id', 'wt_x', '--force']).args).toEqual({ worktreeId: 'wt_x', force: true })
     expect(parse(['project', 'list', '--no-include-archived']).args).toEqual({ includeArchived: false })

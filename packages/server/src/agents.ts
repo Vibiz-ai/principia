@@ -45,7 +45,8 @@ import type { Inbox } from './inbox.ts'
 import type { Projects } from './projects.ts'
 import type { Queue } from './queue.ts'
 import { ensureClaudeTrust } from './claude-trust.ts'
-import { toAgent, toRun } from './rows.ts'
+import { toAgent as rowToAgent, toRun } from './rows.ts'
+import { type SubagentList, type SubagentOwner, Subagents } from './subagents.ts'
 import { decodeCursor, encodeCursor, iso, json, KeyedMutex, randomToken, sha256Hex } from './util.ts'
 import type { Worktrees } from './worktrees.ts'
 
@@ -117,6 +118,9 @@ const LOG_MARK_EVERY_MS = 1000
 const TRANSCRIPT_READ_MAX = 4 * 1024 * 1024
 const TRANSCRIPT_TEXT_MAX = 8000
 const TRANSCRIPT_POLL_MS = 700
+const SUBAGENT_POLL_MS = 3000
+/** after a hook an agent's subagents are looked at this long: one may just be starting */
+const SUBAGENT_WATCH_MS = 10_000
 /** a reply still being written is sent whole each time: capped */
 const LIVE_TEXT_MAX = 32_000
 const LIVE_PARTS_MAX = 4_000
@@ -152,10 +156,20 @@ export class Agents {
   /** transcripts whose last read ended inside a line, with the file's size then */
   private unfinished = new Map<string, number>()
   private transcriptTimer: NodeJS.Timeout | null = null
+  private readonly subagents: Subagents
+  /** agents a hook came from, until when their subagents are looked at though none runs */
+  private subagentWatch = new Map<string, number>()
+  private subagentTimer: NodeJS.Timeout | null = null
 
   constructor(core: Core, deps: AgentDeps) {
     this.core = core
     this.d = deps
+    this.subagents = new Subagents({
+      claudeProjectsDir: core.config.claudeProjectsDir,
+      codexHome: core.config.codexHome,
+      redact: (s) => core.redactor.string(s),
+      now: () => core.clock.now(),
+    })
   }
 
   // ---- lifecycle -----------------------------------------------------------------------------------------------
@@ -165,6 +179,8 @@ export class Agents {
     // hooks alone leave gaps (the text between two tools, a reply written after its Stop hook): follow the files too
     this.transcriptTimer = setInterval(() => this.followTranscripts(), TRANSCRIPT_POLL_MS)
     this.transcriptTimer.unref()
+    this.subagentTimer = setInterval(() => this.pollSubagents(), SUBAGENT_POLL_MS)
+    this.subagentTimer.unref()
     this.unsubs.push(this.d.daemon.onEvent((ev) => this.onDaemonEvent(ev)))
     this.unsubs.push(
       this.d.daemon.onConnect(() => {
@@ -191,6 +207,7 @@ export class Agents {
 
   stop(): void {
     if (this.transcriptTimer) clearInterval(this.transcriptTimer)
+    if (this.subagentTimer) clearInterval(this.subagentTimer)
     for (const u of this.unsubs) u()
     for (const l of this.logs.values()) if (l.markTimer) clearTimeout(l.markTimer)
     this.logs.clear()
@@ -224,6 +241,9 @@ export class Agents {
     return l ? { agentId, messageId: l.messageId, afterSeq: l.afterSeq, final: l.final, text: this.core.redactor.string(l.parts.slice(0, whole).join('')).slice(0, LIVE_TEXT_MAX) } : null
   }
 
+  /** the message whose cost was added last, per agent */
+  private readonly lastCost = new Map<string, { id: string; usd: number }>()
+
   private onMessageDisplay(agentId: string, p: { message_id: string; index: number; final: boolean; delta: string }): void {
     let l = this.live.get(agentId)
     if (l?.messageId !== p.message_id) {
@@ -252,12 +272,62 @@ export class Agents {
     }
   }
 
+  // ---- the CLI's own subagents ---------------------------------------------------------------------------------
+
+  private toAgent(r: Record<string, unknown>): Agent {
+    const a = rowToAgent(r)
+    return { ...a, subagentsRunning: this.subagents.running(a.id) }
+  }
+
+  private subagentOwner(r: Record<string, unknown>): SubagentOwner {
+    return {
+      id: String(r.id),
+      cli: String(r.cli) as AgentCli,
+      sessionId: r.session_id ? String(r.session_id) : null,
+      transcriptPath: r.transcript_path ? String(r.transcript_path) : null,
+      cwd: String(r.cwd),
+      sandboxed: Number(r.sandboxed) === 1,
+      createdAt: Date.parse(String(r.created_at)),
+      aliveSince: r.proc_id ? Date.parse(String(r.started_at)) : null,
+    }
+  }
+
+  async listSubagents(agentId: string, limit: number): Promise<SubagentList> {
+    const out = await this.subagents.list(this.subagentOwner(this.row(agentId)), limit)
+    this.refreshSubagents(agentId)
+    return out
+  }
+
+  /** Counts an agent's running subagents again and says so when the number changed. */
+  private refreshSubagents(agentId: string): void {
+    const before = this.subagents.running(agentId)
+    try {
+      this.subagents.refresh(this.subagentOwner(this.row(agentId)))
+    } catch (e) {
+      this.core.log.warn('reading subagents failed', { agentId, error: e })
+    }
+    if (this.subagents.running(agentId) !== before) this.core.bus.publish({ type: 'agent.updated', agent: this.get(agentId) })
+  }
+
+  /** the end of a subagent has no hook we can count on (and Codex has none at all): look while one may be running */
+  private pollSubagents(): void {
+    const now = Date.now()
+    for (const [id, until] of this.subagentWatch) if (until < now) this.subagentWatch.delete(id)
+    try {
+      for (const r of this.core.db.all<{ id: string; cli: string; state: AgentState }>('SELECT id, cli, state FROM agents WHERE proc_id IS NOT NULL AND sandboxed = 0')) {
+        if (this.subagents.running(r.id) > 0 || this.subagentWatch.has(r.id) || (r.cli === 'codex' && WORKING.includes(r.state))) this.refreshSubagents(r.id)
+      }
+    } catch (e) {
+      this.core.log.warn('looking for subagents failed', { error: e })
+    }
+  }
+
   // ---- reads ---------------------------------------------------------------------------------------------------
 
   get(id: string): Agent {
     const r = this.core.db.get('SELECT * FROM agents WHERE id = :id', { id })
     if (!r) throw new PrincipiaError('not_found', `no agent ${id}`)
-    return toAgent(r)
+    return this.toAgent(r)
   }
 
   /** Rename, or set / clear the picture. */
@@ -314,7 +384,7 @@ export class Agents {
 
   byToken(token: string): Agent | null {
     const r = this.core.db.get('SELECT * FROM agents WHERE token_hash = :h', { h: sha256Hex(token) })
-    return r ? toAgent(r) : null
+    return r ? this.toAgent(r) : null
   }
 
   list(o: {
@@ -341,7 +411,7 @@ export class Agents {
         limit: o.limit + 1,
       },
     )
-    const items = rows.slice(0, o.limit).map(toAgent)
+    const items = rows.slice(0, o.limit).map((r) => this.toAgent(r))
     return { items, next: rows.length > o.limit ? encodeCursor(items.at(-1)!.id) : null }
   }
 
@@ -590,7 +660,7 @@ export class Agents {
     const r = this.row(agentId)
     const generation = Number(r.generation) + 1
     const procId = `${agentId}-g${generation}`
-    const limits = toAgent(r).limits
+    const limits = this.toAgent(r).limits
     let file: string
     let args: string[]
     let cwd = String(r.cwd)
@@ -769,10 +839,13 @@ export class Agents {
     this.logs.delete(procId)
     this.core.db.run('UPDATE agents SET proc_id = NULL WHERE id = :id', { id: agentId })
     void this.d.daemon.request('release', { procId }).catch(() => undefined)
-    const a = toAgent(r)
+    const a = this.toAgent(r)
     this.live.delete(agentId)
     this.unfinished.delete(agentId)
     this.ingestTranscript(agentId)
+    // its subagents ended with it
+    this.subagentWatch.delete(agentId)
+    this.refreshSubagents(agentId)
     if (isTerminal(a.state)) return
     // only a failing exit is looked at, and only for the CLI's own error lines (an agent's text can mention logins)
     const problem = exit.oom || exit.code === 0 ? null : detectAccountProblem(stripAnsi(tail).slice(-2000), { strict: true })
@@ -801,6 +874,7 @@ export class Agents {
           if (!this.logs.has(procId)) await this.attachLog(agentId, procId, p)
           // hooks sent while principiad was down are lost: catch up on what the transcript says happened meanwhile
           this.ingestTranscript(agentId)
+          this.refreshSubagents(agentId)
           return
         }
         if (procId && p?.exited) {
@@ -810,7 +884,8 @@ export class Agents {
         }
         // the process is gone without an exit we saw: the machine (or the daemon) restarted
         this.core.db.run('UPDATE agents SET proc_id = NULL WHERE id = :id', { id: agentId })
-        const a = toAgent(r)
+        this.refreshSubagents(agentId)
+        const a = this.toAgent(r)
         if (isTerminal(a.state)) return
         const midTask = MID_TASK.includes(a.state) && a.sessionId !== null
         // parked first, so the run it holds keeps its routine slot and the main checkout while it waits
@@ -839,12 +914,12 @@ export class Agents {
     } catch (e) {
       const err = PrincipiaError.from(e)
       if (err.code === 'paused' || err.code === 'unavailable') {
-        this.setState(agentId, 'interrupted', toAgent(this.row(agentId)).stateReason, 'resumes when the run queue resumes')
+        this.setState(agentId, 'interrupted', this.toAgent(this.row(agentId)).stateReason, 'resumes when the run queue resumes')
         return
       }
       this.core.log.warn('resume of a parked agent failed', { agentId, error: e })
       this.core.db.run('UPDATE agents SET resume_pending = 0 WHERE id = :id', { id: agentId })
-      const a = this.setState(agentId, 'interrupted', toAgent(this.row(agentId)).stateReason, `could not resume: ${err.message}`)
+      const a = this.setState(agentId, 'interrupted', this.toAgent(this.row(agentId)).stateReason, `could not resume: ${err.message}`)
       this.d.inbox.create({ kind: 'failed', title: `${a.name} could not be resumed`, body: err.message, agentId })
     }
   }
@@ -934,7 +1009,7 @@ export class Agents {
   async stopAgent(agentId: string, o: { state?: 'done' | 'failed'; reason?: StateReason; detail?: string | null } = {}): Promise<Agent> {
     return this.locks.run(agentId, async () => {
       const r = this.row(agentId)
-      const a = toAgent(r)
+      const a = this.toAgent(r)
       if (Number(r.resume_pending) === 1) {
         // parked (usage limit, logout, reboot): stopping it means it is not resumed later
         this.core.db.run('UPDATE agents SET resume_pending = 0 WHERE id = :id', { id: agentId })
@@ -959,7 +1034,7 @@ export class Agents {
 
   private async resumeLocked(agentId: string, note: string): Promise<Agent> {
     const r = this.row(agentId)
-    const a = toAgent(r)
+    const a = this.toAgent(r)
     if (r.proc_id) return a
     if (!a.sessionId) throw new PrincipiaError('conflict', 'this agent has no CLI session to resume')
     if (this.d.queue.isPaused()) throw new PrincipiaError('paused', 'the run queue is paused')
@@ -1016,7 +1091,7 @@ export class Agents {
     return this.locks.run(agentId, async () => {
       const body = from ? `[message from ${from}]\n${text}` : text
       const r = this.row(agentId)
-      const a = toAgent(r)
+      const a = this.toAgent(r)
       if (!r.proc_id || isTerminal(a.state)) {
         const agent = await this.resumeLocked(agentId, body)
         return { agent, delivery: 'resumed' as const }
@@ -1091,6 +1166,10 @@ export class Agents {
       if (tp) db.run('UPDATE agents SET transcript_path = :t WHERE id = :id', { id: agentId, t: tp })
       if (p.session_id) db.run('UPDATE agents SET session_id = COALESCE(session_id, :s) WHERE id = :id', { id: agentId, s: p.session_id })
       if (this.ingestTranscript(agentId)) return { ok: true }
+      if (p.hook_event_name !== 'MessageDisplay') {
+        this.subagentWatch.set(agentId, Date.now() + SUBAGENT_WATCH_MS)
+        this.refreshSubagents(agentId)
+      }
       if (p.hook_event_name === 'MessageDisplay') {
         // a subagent's text is not the reply
         if (!p.agent_id) this.onMessageDisplay(agentId, p)
@@ -1117,6 +1196,7 @@ export class Agents {
         this.accountProblem(agentId, problem)
         return { ok: true }
       }
+      this.refreshSubagents(agentId)
     }
 
     const cur = this.get(agentId)
@@ -1173,7 +1253,7 @@ export class Agents {
     }
     if (r.proc_id && this.deliverQueued(agentId, String(r.proc_id))) return
     // a routine's agent ends when its turn ends (nobody is there to talk to it)
-    if (toAgent(r).origin.kind === 'routine') await this.stopAgent(agentId, { state: 'done', reason: 'turn_ended' })
+    if (this.toAgent(r).origin.kind === 'routine') await this.stopAgent(agentId, { state: 'done', reason: 'turn_ended' })
   }
 
   private async permission(agentId: string, tool: string, input: unknown): Promise<HookReply> {
@@ -1302,7 +1382,7 @@ export class Agents {
       }
       const parsed = parseClaudeLine(o)
       items.push(...parsed.items)
-      cost += this.costOf(o)
+      cost += this.newCostOf(agentId, o)
       // only the CLI's own API error lines: the agent's replies can talk about logins and limits freely
       if (o.type === 'assistant' && o.isApiErrorMessage === true) {
         const t = parsed.items.filter((i) => i.role === 'assistant').map((i) => i.text).join('\n')
@@ -1316,6 +1396,16 @@ export class Agents {
       return true
     }
     return false
+  }
+
+  /** the cost a line adds: one API message is written as several lines, each with the usage of the whole message */
+  private newCostOf(agentId: string, o: ClaudeLine): number {
+    const usd = this.costOf(o)
+    const id = o.message?.id
+    if (!usd || !id) return usd
+    const last = this.lastCost.get(agentId)
+    this.lastCost.set(agentId, { id, usd })
+    return last?.id === id ? Math.max(0, usd - last.usd) : usd
   }
 
   private costOf(o: ClaudeLine): number {
@@ -1397,7 +1487,7 @@ export class Agents {
   async tickLimits(now: number): Promise<void> {
     const rows = this.core.db.all(`SELECT * FROM agents WHERE state NOT IN ('done','failed','interrupted')`)
     for (const r of rows) {
-      const a = toAgent(r)
+      const a = this.toAgent(r)
       const started = Date.parse(String(r.started_at))
       // working time only: an interactive agent idling at its prompt for hours is not over its wall time
       const workMs = Number(r.work_ms) + (WORKING.includes(a.state) && r.active_since ? now - Date.parse(String(r.active_since)) : 0)
@@ -1407,8 +1497,13 @@ export class Agents {
       }
       if (a.state === 'busy' || a.state === 'compacting') {
         const last = a.lastEventAt ? Date.parse(a.lastEventAt) : started
-        const quiet = now - last
         const stuckMs = a.limits.stuckAfterMin * 60_000
+        let quiet = now - last
+        if (quiet >= stuckMs) {
+          // it may be waiting for a subagent that is at work: what that one writes is a sign of life too
+          this.refreshSubagents(a.id)
+          quiet = Math.min(quiet, Math.max(0, now - (this.subagents.activeAt(a.id) ?? last)))
+        }
         if (quiet >= 2 * stuckMs) {
           await this.stopAgent(a.id, { state: 'failed', reason: 'stuck', detail: `no hook event for ${Math.round(quiet / 60_000)} minutes` })
         } else if (quiet >= stuckMs && Number(r.stuck_notified) === 0) {
@@ -1491,6 +1586,7 @@ interface ClaudeLine {
   type?: string
   isApiErrorMessage?: boolean
   message?: {
+    id?: string
     role?: string
     model?: string
     content?: string | ClaudeBlock[]

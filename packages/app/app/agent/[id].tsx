@@ -24,6 +24,7 @@ import { BackIcon, ChatIcon, ChevronIcon, ClockIcon, DownIcon, ListIcon, MicIcon
 import { Avatar, Button, Chip, ErrorLine, IconButton, Kicker, s, StatusIcon, Tile } from '../../src/ui/kit.tsx'
 import { Markdown } from '../../src/ui/Markdown.tsx'
 import { paired } from '../../src/ui/Paired.tsx'
+import { SubagentStrip } from '../../src/ui/SubagentStrip.tsx'
 import { TerminalView } from '../../src/ui/TerminalView.tsx'
 import { AttachButton, ImageTray, MessageBody, useImages } from '../../src/ui/Images.tsx'
 import { chatView, type ChatView } from '../../src/native/prefs.ts'
@@ -582,6 +583,8 @@ function AgentScreen() {
             ))}
           </ScrollView>
         ) : null}
+        {/* not over the terminal: the CLI lists them itself, and the strip would resize it */}
+        {view === 'chat' ? <SubagentStrip key={id} agentId={id} said={agent?.subagentsRunning ?? 0} typing={typing} /> : null}
         <ImageTray images={images} />
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, padding: 6, paddingLeft: 16, borderRadius: 26, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: 'rgba(29,34,37,0.92)' }}>
           {voice.state !== 'idle' ? (
