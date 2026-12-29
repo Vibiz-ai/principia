@@ -26,6 +26,7 @@ import {
   RELAY_TICKET_SALT,
   relayTicketInfo,
   RelayToServerMsg,
+  TUNNEL_MAX_FRAME_BYTES,
   TunnelHandshake,
   TunnelInner,
   type RelayServerMsg,
@@ -124,6 +125,8 @@ export interface TunnelDeps {
   revCheckMs?: number
 }
 
+/** the largest message that still fits one relay frame once sealed (16 byte tag), in base64 and in its envelope */
+const MAX_INNER_BYTES = Math.floor(((TUNNEL_MAX_FRAME_BYTES - 1024) * 3) / 4) - 16
 /** principiad pings the relay this often; the relay answers pong */
 export const TUNNEL_PING_MS = 25_000
 /** nothing from the relay for this long: the link is dead (half-open) */
@@ -486,7 +489,31 @@ export class RelayTunnel {
   private sendInner(conn: string, inner: TunnelInner): void {
     const p = this.phones.get(conn)
     if (!p?.keys) return
-    this.raw({ t: 'frame', conn, data: p.keys.send.seal(Buffer.from(JSON.stringify(inner))).toString('base64url') })
+    const plain = Buffer.from(JSON.stringify(inner))
+    if (plain.length > MAX_INNER_BYTES) return this.sendTooBig(conn, inner, plain.length)
+    this.raw({ t: 'frame', conn, data: p.keys.send.seal(plain).toString('base64url') })
+  }
+
+  /**
+   * A message over the relay's frame limit must never leave: the relay closes the socket it came on, and that socket
+   * is every device's. Terminal output is cut in pieces (escape codes and box drawing grow a lot as JSON), an answer
+   * becomes an error, and an event becomes a resync.
+   */
+  private sendTooBig(conn: string, inner: TunnelInner, bytes: number): void {
+    if (inner.t === 'stream.s' && inner.msg.t === 'term.data' && inner.msg.data.length > 1) {
+      const { agentId, start, data } = inner.msg
+      const half = data.length >> 1
+      this.sendInner(conn, { t: 'stream.s', msg: { t: 'term.data', agentId, start, data: data.slice(0, half) } })
+      this.sendInner(conn, { t: 'stream.s', msg: { t: 'term.data', agentId, start: start + half, data: data.slice(half) } })
+      return
+    }
+    this.d.core.log.warn('tunnel: message over the relay limit', { kind: inner.t === 'stream.s' ? inner.msg.t : inner.t, bytes })
+    if (inner.t === 'cmd.res') {
+      const error = new PrincipiaError('too_large', 'the answer is too large for the relay', { hint: 'ask for fewer items at a time' })
+      this.sendInner(conn, { t: 'cmd.res', id: inner.id, res: { status: 'error', error: error.toJSON(), meta: inner.res.meta } })
+    } else if (inner.t === 'stream.s' && inner.msg.t === 'event') {
+      this.sendInner(conn, { t: 'stream.s', msg: { t: 'resync', seq: inner.msg.event.seq } })
+    }
   }
 
   /** a pairing tunnel runs device.pair.complete for its own pairing and key only, as the public caller; then closes */
