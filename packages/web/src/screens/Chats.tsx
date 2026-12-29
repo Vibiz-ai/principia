@@ -73,9 +73,11 @@ export function Chats() {
   const asking = new Set(needs.map((n) => n.agent?.id))
   // marked done (here or on the phone): off the list until something new happens in it; a search still finds it
   const top = matching.filter((a) => (query.trim() || !a.clearedAt) && !a.parentId && !a.pinnedAt && (!asking.has(a.id) || a.state === 'busy' || a.state === 'compacting'))
-  const live = top.filter((a) => !TERMINAL_AGENT_STATES.includes(a.state) && a.state !== 'idle' && chatStatus(a) !== 'done').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  // it just asked something: up there at once, its own item comes a minute later
+  const replies = top.filter((a) => chatStatus(a) === 'reply' && !a.clearedAt).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const live = top.filter((a) => !replies.includes(a) && !TERMINAL_AGENT_STATES.includes(a.state) && a.state !== 'idle' && chatStatus(a) !== 'done').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   const rest = top
-    .filter((a) => !live.includes(a))
+    .filter((a) => !live.includes(a) && !replies.includes(a))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 30)
   const working = all.filter((a) => a.state === 'busy' || a.state === 'compacting').length
@@ -235,10 +237,13 @@ export function Chats() {
         </div>
       ) : null}
       <ErrorLine text={approvals.error ?? inbox.error ?? list.error ?? action.error} onClose={action.error ? action.clearError : undefined} />
-      {needs.length ? (
+      {needs.length + replies.length ? (
         <section aria-labelledby="k-needs">
-          <Kicker id="k-needs" text={`Needs you · ${needs.length}`} />
-          <ul className="rows">{needs.map(renderNeed)}</ul>
+          <Kicker id="k-needs" text={`Needs you · ${needs.length + replies.length}`} />
+          <ul className="rows">
+            {needs.map(renderNeed)}
+            {replies.map(renderAgent)}
+          </ul>
         </section>
       ) : null}
       {pinned.length ? (
@@ -259,7 +264,7 @@ export function Chats() {
           <ul className="rows">{rest.map(renderAgent)}</ul>
         </section>
       ) : null}
-      {loaded && !needs.length && !pinned.length && !live.length && !rest.length ? <Empty>{query ? 'Nothing matches.' : 'Nothing needs you. No agents yet: start one from Projects.'}</Empty> : null}
+      {loaded && !needs.length && !replies.length && !pinned.length && !live.length && !rest.length ? <Empty>{query ? 'Nothing matches.' : 'Nothing needs you. No agents yet: start one from Projects.'}</Empty> : null}
     </div>
   )
 }

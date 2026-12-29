@@ -140,14 +140,17 @@ function Home() {
     const top = matching.filter((a) => !a.parentId && !a.pinnedAt && (!asking.has(a.id) || a.state === 'busy' || a.state === 'compacting'))
     const row = (a: Agent): Row => ({ kind: 'agent', agent: a, project: d.projects.get(a.projectId) ?? '', workers: workers.get(a.id) ?? 0 })
     const isLive = (a: Agent) => a.state === 'busy' || a.state === 'compacting' || a.state === 'needs_permission'
-    const live = top.filter(isLive).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    // it just asked something: up there at once, its own item comes a minute later
+    const replies = top.filter((a) => chatStatus(a) === 'reply' && !a.clearedAt).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    const live = top.filter((a) => isLive(a) && !replies.includes(a)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     const rest = top
-      .filter((a) => !isLive(a))
+      .filter((a) => !isLive(a) && !replies.includes(a))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, 30)
 
     const out: Array<{ key: string; title: string; data: Row[] }> = []
-    if (needs.length) out.push({ key: 'needs', title: `Needs you · ${needs.length}`, data: needs })
+    const all = [...needs, ...replies.map(row)]
+    if (all.length) out.push({ key: 'needs', title: `Needs you · ${all.length}`, data: all })
     if (pinned.length) out.push({ key: 'pinned', title: `Pinned · ${pinned.length}`, data: pinned.map(row) })
     if (live.length) out.push({ key: 'live', title: `Working · ${live.length}`, data: live.map(row) })
     if (rest.length) out.push({ key: 'rest', title: 'Earlier', data: rest.map(row) })

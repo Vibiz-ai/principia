@@ -27,7 +27,7 @@ const NOTES: { label: string; re: RegExp; body?: (m: RegExpExecArray) => string 
   { label: 'Stopped', re: /^\[Request interrupted by user[^\]]*\]/, body: () => 'you stopped it' },
 ]
 const COMMAND = /^(?:<command-(?:name|message|args)>[\s\S]*?<\/command-(?:name|message|args)>\s*)+/
-const REMINDER = /(^|\n)\s*<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)/g
+const REMINDER = /^[ \t]*<system-reminder>[\s\S]*?(?:<\/system-reminder>|(?![\s\S]))/gm
 const PASTED = /<\/?pasted_content\b[^>\n]*>\n?/g
 
 /** What you wrote in a user message, and what Claude Code put there. */
@@ -35,7 +35,7 @@ export function readUser(raw: string): { text: string; notes: { label: string; t
   const notes: { label: string; text: string }[] = []
   // a summary quotes reminders of its own: it is taken whole
   let rest = raw.trimStart()
-  if (!rest.startsWith('This session is being continued')) rest = rest.replace(REMINDER, '$1').trimStart()
+  if (!rest.startsWith('This session is being continued')) rest = rest.replace(REMINDER, '').trimStart()
   next: while (rest) {
     for (const n of NOTES) {
       const m = n.re.exec(rest)

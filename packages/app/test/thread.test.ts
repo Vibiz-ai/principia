@@ -63,6 +63,13 @@ describe('what Claude Code writes as the user', () => {
     expect(kinds([u('<agent-message from="a1">\nlong rep')])).toEqual(['steps:1 agent report'])
   })
 
+  it('reads a text full of blank lines at once', () => {
+    const t = Date.now()
+    expect(kinds([u(`a${'\n'.repeat(200_000)}b`)])).toHaveLength(1)
+    expect(kinds([u('hello\n\n<system-reminder>\na\n\nb\n</system-reminder>\nbye')])[0]).toMatch(/^user:hello\s+bye$/)
+    expect(Date.now() - t).toBeLessThan(500)
+  })
+
   it('keeps what you said next to it, without the tags', () => {
     expect(kinds([u('<system-reminder>x</system-reminder>\nbuy the domains')])).toEqual(['user:buy the domains'])
     expect(kinds([u(`${'<task-notification><summary>ok</summary></task-notification>'}\nand now?`)])).toEqual(['steps:Task update', 'user:and now?'])
