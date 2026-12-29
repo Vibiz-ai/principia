@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { closingQuestion } from '../src/question.ts'
 import { agentCaller, FakeClock, flush, gitRepo, type Harness, harness, hook, project, transcriptFile } from './helpers.ts'
 
 let h: Harness
@@ -116,6 +117,35 @@ describe('state from hooks', () => {
     expect(inbox.items.some((i: any) => i.kind === 'needs_input' && i.agentId === a.id)).toBe(true)
     await hook(h, a.id, { hook_event_name: 'UserPromptSubmit', prompt: 'postgres' })
     expect((await h.ok('inbox.list', {})).items.some((i: any) => i.kind === 'needs_input')).toBe(false)
+  })
+
+  it('a turn that ends with a question asks; one that does not is just over', async () => {
+    h = await harness()
+    const { a } = await launch(h)
+    const idle = { hook_event_name: 'Notification', message: 'Claude is waiting for your input', notification_type: 'idle_prompt' }
+    await hook(h, a.id, { hook_event_name: 'Stop', last_assistant_message: 'All tests pass.\n\nThe PR is open. Want me to **merge** it?' })
+    expect(state(h, a.id)).toMatchObject({ state: 'idle', stateDetail: 'Want me to merge it?' })
+    await hook(h, a.id, idle)
+    expect(state(h, a.id)).toMatchObject({ state: 'needs_input', stateDetail: 'Want me to merge it?' })
+    expect((await h.ok('inbox.list', {})).items.find((i: any) => i.agentId === a.id).body).toBe('Want me to merge it?')
+    await hook(h, a.id, { hook_event_name: 'UserPromptSubmit', prompt: 'yes' })
+    await hook(h, a.id, { hook_event_name: 'Stop', last_assistant_message: 'Merged. Is it live? Yes, checked.\n\nNothing else to do.' })
+    expect(state(h, a.id)).toMatchObject({ state: 'idle', stateDetail: null })
+    // marked done before the notice: the same question does not bring it back
+    await hook(h, a.id, { hook_event_name: 'UserPromptSubmit', prompt: 'x' })
+    await hook(h, a.id, { hook_event_name: 'Stop', last_assistant_message: 'Deploy?' })
+    await h.ok('agent.clear', { agentId: a.id })
+    await hook(h, a.id, idle)
+    expect(state(h, a.id).clearedAt).not.toBeNull()
+  })
+
+  it('finds the closing question', () => {
+    expect(closingQuestion('Done.\n\n1. A\n2. Which one do you want?')).toBe('Which one do you want?')
+    expect(closingQuestion('Shall I go on? Otherwise I wait.')).toBe('Shall I go on?')
+    expect(closingQuestion('See https://x.dev/a?b=1 and `a ? b : c`.')).toBeNull()
+    expect(closingQuestion('Why?\n\n```\nls\n```')).toBeNull()
+    expect(closingQuestion('¿Lo publico?')).toBe('¿Lo publico?')
+    expect(closingQuestion(null)).toBeNull()
   })
 
   it('chats of an archived project leave the list unless the project is named', async () => {

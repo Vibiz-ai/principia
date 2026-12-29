@@ -1,4 +1,4 @@
-import { isIdleNotice, mergeLive, visibleLive } from '@principia/link/live'
+import { isIdleNotice, mergeLive, visibleLive, whyStopped } from '@principia/link/live'
 import { inlineText, parseMarkdown } from '@principia/link/markdown'
 import { gb, meters } from '@principia/link/machine'
 import { sendVoice } from '@principia/link/voice'
@@ -184,5 +184,16 @@ describe('titles', () => {
     expect(parseMarkdown('**Next steps:**\n\n- one').map((b) => b.t)).toEqual(['heading', 'list'])
     expect(parseMarkdown('**All done.**').map((b) => b.t)).toEqual(['p'])
     expect(parseMarkdown('**Done:** three\n\nmore').map((b) => b.t)).toEqual(['p', 'p'])
+  })
+})
+
+describe('why a chat stopped', () => {
+  const a = (state: 'failed' | 'interrupted' | 'busy', stateReason: 'memory_cap' | 'stopped' | 'crash' | null, stateDetail: string | null = null) =>
+    whyStopped({ state, stateReason, stateDetail, limits: { wallTimeMin: 240, stuckAfterMin: 20, dailyBudgetUsd: null, memoryMaxMb: 12288 } })
+  it('says it in words, and nothing when you stopped it', () => {
+    expect(a('failed', 'memory_cap')).toMatch(/out of memory.*12 GB/)
+    expect(a('failed', 'crash', 'exit code 1')).toMatch(/unexpectedly: exit code 1/)
+    expect(a('interrupted', 'stopped')).toBeNull()
+    expect(a('busy', null)).toBeNull()
   })
 })

@@ -1,8 +1,8 @@
 /**
  * The web client's look: the phone's kit (packages/app/src/ui/kit.tsx + theme.ts) as DOM + CSS. Principia v1's
- * stone: near-black, cool greys, white as the only highlight. No warm colour; "needs you" is ink (white).
+ * stone: near-black, cool greys, white as the only highlight. Only the chat statuses are coloured.
  */
-import type { AgentState } from '@principia/protocol'
+import { chatStatus, STATUS_COLOR, STATUS_LABEL, type ChatStatus } from '@principia/link/status'
 import { useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from 'react'
 
 export const colors = {
@@ -16,39 +16,6 @@ export const colors = {
   ok: '#A7C1B0',
   fail: '#E3868F',
   run: '#C3CBCE',
-}
-
-export const STATE_LABEL: Record<AgentState, string> = {
-  idle: 'Idle',
-  busy: 'Working',
-  needs_input: 'Waiting for you',
-  needs_permission: 'Needs approval',
-  compacting: 'Compacting',
-  done: 'Done',
-  failed: 'Failed',
-  interrupted: 'Interrupted',
-}
-
-export const STATE_COLOR: Record<AgentState, string> = {
-  idle: colors.faint,
-  busy: colors.run,
-  needs_input: colors.ink,
-  needs_permission: colors.ink,
-  compacting: colors.run,
-  done: colors.ok,
-  failed: colors.fail,
-  interrupted: colors.fail,
-}
-
-export const STATE_RUNNING: Record<AgentState, boolean> = {
-  idle: false,
-  busy: true,
-  needs_input: false,
-  needs_permission: false,
-  compacting: true,
-  done: false,
-  failed: false,
-  interrupted: false,
 }
 
 /** "4m", "2h", "3d" (no suffix, like the phone). */
@@ -85,23 +52,43 @@ export function Tile({ color, running, size = 8, label }: { color: string; runni
   )
 }
 
-export function StateTile({ state, size }: { state: AgentState; size?: number }) {
-  return <Tile color={STATE_COLOR[state]} running={STATE_RUNNING[state]} size={size} />
+type StatusOf = Parameters<typeof chatStatus>[0]
+
+/** A chat's status: a turning ring while it works, a question bubble when it needs you, a check when it is done. */
+export function StatusIcon({ status, size = 16 }: { status: ChatStatus; size?: number }) {
+  return (
+    <svg className={`status${status === 'working' ? ' status-run' : ''}`} data-status={status} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={STATUS_COLOR[status]} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {status === 'working' ? (
+        <>
+          <circle cx="12" cy="12" r="9" opacity="0.25" />
+          <path d="M12 3a9 9 0 0 1 9 9" />
+        </>
+      ) : status === 'reply' ? (
+        <path d="M7.9 20A9 9 0 1 0 4 16.1L2.5 21.5zM9.2 9.2a2.9 2.9 0 0 1 5.6 1c0 1.9-2.8 2.6-2.8 2.6M12 16.4h.01" />
+      ) : (
+        <>
+          <circle cx="12" cy="12" r="9" />
+          <path d={status === 'done' ? 'M8.3 12.3l2.6 2.6 4.8-5.2' : status === 'failed' ? 'M12 7.5v5M12 16.2h.01' : 'M8.5 12h7'} />
+        </>
+      )}
+    </svg>
+  )
 }
 
-export function StateText({ state }: { state: AgentState }) {
-  return <span style={{ color: STATE_COLOR[state] }}>{STATE_LABEL[state]}</span>
+export function StateText({ agent }: { agent: StatusOf }) {
+  const st = chatStatus(agent)
+  return <span style={{ color: STATUS_COLOR[st] }}>{STATUS_LABEL[st]}</span>
 }
 
-/** Round monogram (or the picture) with the status tile in its corner. */
-export function Avatar({ name, state, size = 44, image }: { name: string; state?: AgentState | undefined; size?: number; image?: string | null | undefined }) {
+/** Round monogram (or the picture) with the status in its corner. */
+export function Avatar({ name, status, size = 44, image }: { name: string; status?: ChatStatus | undefined; size?: number; image?: string | null | undefined }) {
   const letter = (name.trim()[0] ?? '?').toUpperCase()
   return (
     <span className="avatar" style={{ width: size, height: size }} aria-hidden="true">
       {image ? <img src={image} alt="" width={size - 2} height={size - 2} /> : <span className="avatar-letter" style={{ fontSize: Math.round(size * 0.38) }}>{letter}</span>}
-      {state ? (
+      {status ? (
         <span className="avatar-tile">
-          <StateTile state={state} />
+          <StatusIcon status={status} />
         </span>
       ) : null}
     </span>

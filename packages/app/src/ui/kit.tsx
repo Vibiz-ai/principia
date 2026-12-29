@@ -1,7 +1,8 @@
-import type { AgentState } from '@principia/protocol'
+import { STATUS_COLOR, type ChatStatus } from '@principia/link/status'
 import { useEffect, useRef, type ReactNode } from 'react'
-import { ActivityIndicator, Animated, Image, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native'
-import { colors, fonts, STATE_COLOR, STATE_LABEL, STATE_RUNNING } from './theme.ts'
+import { ActivityIndicator, Animated, Easing, Image, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native'
+import Svg, { Circle, Path } from 'react-native-svg'
+import { colors, fonts } from './theme.ts'
 
 /** primary: white pill with black text; secondary: glass; danger: rose text on glass. */
 export function Button(p: { title: string; onPress: () => void; kind?: 'primary' | 'secondary' | 'danger'; busy?: boolean; disabled?: boolean; style?: StyleProp<ViewStyle>; small?: boolean }) {
@@ -66,12 +67,35 @@ export function Tile({ color, running, size = 8 }: { color: string; running?: bo
   return <Animated.View style={{ width: size, height: size, backgroundColor: color, opacity: o }} />
 }
 
-export function StateTile({ state, size }: { state: AgentState; size?: number }) {
-  return <Tile color={STATE_COLOR[state]} running={STATE_RUNNING[state]} size={size} />
+/** A chat's status: a turning ring while it works, a question bubble when it needs you, a check when it is done. */
+export function StatusIcon({ status, size = 16 }: { status: ChatStatus; size?: number }) {
+  const turn = useRef(new Animated.Value(0)).current
+  const running = status === 'working'
+  useEffect(() => {
+    if (!running) return
+    turn.setValue(0)
+    const loop = Animated.loop(Animated.timing(turn, { toValue: 1, duration: 900, easing: Easing.linear, useNativeDriver: true }))
+    loop.start()
+    return () => loop.stop()
+  }, [running, turn])
+  return (
+    <Animated.View style={{ width: size, height: size, transform: running ? [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] : [] }}>
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={STATUS_COLOR[status]} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+        {status === 'reply' ? (
+          <Path d="M7.9 20A9 9 0 1 0 4 16.1L2.5 21.5zM9.2 9.2a2.9 2.9 0 0 1 5.6 1c0 1.9-2.8 2.6-2.8 2.6M12 16.4h.01" />
+        ) : (
+          <>
+            <Circle cx="12" cy="12" r="9" opacity={running ? 0.25 : 1} />
+            <Path d={running ? 'M12 3a9 9 0 0 1 9 9' : status === 'done' ? 'M8.3 12.3l2.6 2.6 4.8-5.2' : status === 'failed' ? 'M12 7.5v5M12 16.2h.01' : 'M8.5 12h7'} />
+          </>
+        )}
+      </Svg>
+    </Animated.View>
+  )
 }
 
-/** Round monogram with the status tile in its corner: an agent as a contact. */
-export function Avatar({ name, state, size = 44, image }: { name: string; state?: AgentState; size?: number; image?: string | null }) {
+/** Round monogram with the status in its corner: an agent as a contact. */
+export function Avatar({ name, status, size = 44, image }: { name: string; status?: ChatStatus; size?: number; image?: string | null }) {
   const letter = (name.trim()[0] ?? '?').toUpperCase()
   return (
     <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' }}>
@@ -80,9 +104,9 @@ export function Avatar({ name, state, size = 44, image }: { name: string; state?
       ) : (
         <Text style={{ fontFamily: fonts.display, fontSize: Math.round(size * 0.38), color: colors.soft }}>{letter}</Text>
       )}
-      {state ? (
-        <View style={{ position: 'absolute', right: -2, bottom: -2, padding: 3, backgroundColor: colors.bg }}>
-          <StateTile state={state} />
+      {status ? (
+        <View style={{ position: 'absolute', right: -5, bottom: -4, padding: 2, borderRadius: 10, backgroundColor: colors.bg }}>
+          <StatusIcon status={status} />
         </View>
       ) : null}
     </View>
@@ -104,15 +128,6 @@ export function Title({ children, style }: { children: ReactNode; style?: StyleP
     <Text accessibilityRole="header" style={[s.display, style]}>
       {children}
     </Text>
-  )
-}
-
-export function StateBadge({ state }: { state: AgentState }) {
-  return (
-    <View style={[s.row, { gap: 6 }]}>
-      <StateTile state={state} />
-      <Text style={[s.muted, { color: STATE_COLOR[state] }]}>{STATE_LABEL[state]}</Text>
-    </View>
   )
 }
 

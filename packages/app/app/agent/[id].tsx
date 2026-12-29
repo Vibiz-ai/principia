@@ -4,7 +4,8 @@
  * terminal, and the live terminal behind the header button. Hold Send (or the clock) to send a message later; it
  * shows as a "Later · Tomorrow 9:00" bubble with Cancel until it goes out.
  */
-import { isIdleNotice, mergeLive, visibleLive } from '@principia/link/live'
+import { isIdleNotice, mergeLive, visibleLive, whyStopped } from '@principia/link/live'
+import { chatStatus, STATUS_COLOR, STATUS_LABEL } from '@principia/link/status'
 import { TERMINAL_AGENT_STATES, writerId, type Agent, type Approval, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
 import { router, useLocalSearchParams } from 'expo-router'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -20,14 +21,14 @@ import { useReady } from '../../src/state/session.tsx'
 import { useQuery } from '../../src/state/useQuery.ts'
 import { useVoice } from '../../src/state/useVoice.ts'
 import { BackIcon, ChatIcon, ChevronIcon, ClockIcon, DownIcon, ListIcon, MicIcon, SendIcon, TerminalIcon } from '../../src/ui/icons.tsx'
-import { Avatar, Button, Chip, ErrorLine, IconButton, Kicker, s, StateTile, Tile } from '../../src/ui/kit.tsx'
+import { Avatar, Button, Chip, ErrorLine, IconButton, Kicker, s, StatusIcon, Tile } from '../../src/ui/kit.tsx'
 import { Markdown } from '../../src/ui/Markdown.tsx'
 import { paired } from '../../src/ui/Paired.tsx'
 import { TerminalView } from '../../src/ui/TerminalView.tsx'
 import { AttachButton, ImageTray, MessageBody, useImages } from '../../src/ui/Images.tsx'
 import { chatView, type ChatView } from '../../src/native/prefs.ts'
 import { VoiceBar } from '../../src/ui/VoiceBar.tsx'
-import { ago, colors, fonts, STATE_COLOR, STATE_LABEL } from '../../src/ui/theme.ts'
+import { ago, colors, fonts } from '../../src/ui/theme.ts'
 
 const PAGE = 500
 
@@ -336,6 +337,7 @@ function AgentScreen() {
   const writerConn = useRef<string | null>(null)
   const list = useRef<FlatList<ThreadBlock>>(null)
   const voice = useVoice((said) => setText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said)))
+  const [away, setAway] = useState(false)
   // the list is upside down: it opens at the newest message and stays there, unless the reader scrolled up
   const blocks = useMemo(() => toThread(items).reverse(), [items])
 
@@ -369,6 +371,7 @@ function AgentScreen() {
     setOutbox((o) => [...o, { localId, text: body, at: Date.now(), status: 'sending' }])
     setText('')
     images.clear()
+    setAway(false)
     list.current?.scrollToOffset({ offset: 0, animated: true })
     void deliver(localId, body)
   }
@@ -464,7 +467,7 @@ function AgentScreen() {
         </IconButton>
         {agent ? (
           <Pressable onPress={more} accessibilityRole="button" accessibilityLabel="Chat options">
-            <Avatar name={agent.name} image={agent.avatar} state={agent.state} size={38} />
+            <Avatar name={agent.name} image={agent.avatar} status={chatStatus(agent)} size={38} />
           </Pressable>
         ) : null}
         <Pressable onPress={more} onLongPress={more} style={{ flex: 1, minWidth: 0 }} accessibilityRole="button" accessibilityHint="Pin, repeat, rename, picture, stop or resume">
@@ -472,7 +475,7 @@ function AgentScreen() {
             {agent?.name ?? 'Agent'}
           </Text>
           <Text style={[s.muted, { fontSize: 12 }]} numberOfLines={1}>
-            {agent ? <Text style={{ color: STATE_COLOR[agent.state] }}>{STATE_LABEL[agent.state]}</Text> : null}
+            {agent ? <Text style={{ color: STATUS_COLOR[chatStatus(agent)] }}>{STATUS_LABEL[chatStatus(agent)]}</Text> : null}
             {project.data ? ` · ${project.data.name}` : ''}
             {agent ? ` · ${agent.cli}` : ''}
           </Text>
@@ -488,7 +491,10 @@ function AgentScreen() {
           data={blocks}
           inverted
           keyExtractor={rowKey}
-          maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 60 }}
+          // at the newest message it follows by itself; further up, what you read stays where it is
+          maintainVisibleContentPosition={away ? { minIndexForVisible: 0 } : undefined}
+          onScroll={(e) => setAway(e.nativeEvent.contentOffset.y > 60)}
+          scrollEventThrottle={64}
           initialNumToRender={12}
           windowSize={11}
           keyboardDismissMode="interactive"
@@ -518,16 +524,24 @@ function AgentScreen() {
               ))}
               {agent && working && !agent.stateDetail && !live.some((l) => !l.final) ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 }}>
-                  <StateTile state={agent.state} />
+                  <StatusIcon status={chatStatus(agent)} />
                   <Text style={{ fontSize: 14, color: colors.muted }}>{agent.state === 'compacting' ? 'Tidying up its memory…' : 'Working…'}</Text>
                 </View>
               ) : null}
               {agent && (working || asks) && agent.stateDetail ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 }}>
-                  <StateTile state={agent.state} />
+                  <StatusIcon status={chatStatus(agent)} />
                   <Text style={{ flex: 1, fontSize: 14, color: agent.state === 'needs_input' ? colors.ink : colors.soft }} numberOfLines={4}>
                     {agent.stateDetail}
                   </Text>
+                </View>
+              ) : null}
+              {agent && whyStopped(agent) ? (
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+                  <View style={{ marginTop: 2 }}>
+                    <StatusIcon status={chatStatus(agent)} />
+                  </View>
+                  <Text style={{ flex: 1, fontSize: 14, lineHeight: 20, color: colors.ink }}>{whyStopped(agent)}</Text>
                 </View>
               ) : null}
             </View>

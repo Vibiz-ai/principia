@@ -4,7 +4,8 @@
  * (Sending / Queued / Not sent, retry), the live terminal behind the header toggle, Stop / Resume, rename and picture,
  * pin, Repeat (turn the chat into a routine) and Send later (the clock next to Send; pending ones show as bubbles).
  */
-import { isIdleNotice, mergeLive, visibleLive } from '@principia/link/live'
+import { chatStatus } from '@principia/link/status'
+import { isIdleNotice, mergeLive, visibleLive, whyStopped } from '@principia/link/live'
 import { TERMINAL_AGENT_STATES, isRetryable, PrincipiaError, writerId, type Agent, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { newIdempotencyKey } from '../lib/client.ts'
@@ -25,7 +26,7 @@ import {
   MoreIcon,
   SendIcon,
   StateText,
-  StateTile,
+  StatusIcon,
   TerminalIcon,
 } from './kit.tsx'
 import { laterLabel, quickPicks } from './later.ts'
@@ -472,7 +473,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
         <a className="icon-btn chat-back" href="#/" aria-label="Back to chats" title="Back to chats">
           <BackIcon size={20} width={2} />
         </a>
-        {agent ? <Avatar name={agent.name} image={agent.avatar} state={agent.state} size={38} /> : null}
+        {agent ? <Avatar name={agent.name} image={agent.avatar} status={chatStatus(agent)} size={38} /> : null}
         <div className="chat-title">
           {renaming !== null ? (
             <form
@@ -499,7 +500,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
                 <h1 className="chat-name">{agent?.name ?? 'Agent'}</h1>
               </div>
               <p className="muted small clip">
-                {agent ? <StateText state={agent.state} /> : null}
+                {agent ? <StateText agent={agent} /> : null}
                 {project.data && !wide ? ` · ${project.data.name}` : ''}
                 {agent ? ` · ${agent.cli}${agent.model ? ` · ${agent.model}` : ''}` : ''}
                 {agent && agent.costUsdToday > 0 ? ` · $${agent.costUsdToday.toFixed(2)} today` : ''}
@@ -590,14 +591,20 @@ export function AgentDetail({ agentId }: { agentId: string }) {
           ))}
           {agent && (working || asks) && agent.stateDetail ? (
             <div className="live-step">
-              <StateTile state={agent.state} />
+              <StatusIcon status={chatStatus(agent)} />
               <span className={agent.state === 'needs_input' ? '' : 'soft'}>{agent.stateDetail}</span>
             </div>
           ) : null}
           {working && !agent?.stateDetail && !live.some((l) => !l.final) ? (
             <div className="live-step">
-              <StateTile state={agent!.state} />
+              <StatusIcon status="working" />
               <span className="muted">{agent!.state === 'compacting' ? 'Tidying up its memory…' : 'Working…'}</span>
+            </div>
+          ) : null}
+          {agent && whyStopped(agent) ? (
+            <div className="live-step">
+              <StatusIcon status={chatStatus(agent)} />
+              <span>{whyStopped(agent)}</span>
             </div>
           ) : null}
           {asksInTerminal ? (

@@ -3,14 +3,15 @@
  * Answer or Clear), then the pinned chats, then the agents by status: Working, then Earlier. A row's preview is what the agent does now.
  * Opening an ask shows it in full (approvals as cards with a note and Deny). Seen asks are marked read.
  */
-import { isIdleNotice, stateNote } from '@principia/link/live'
+import { stateNote } from '@principia/link/live'
+import { chatStatus, isFinishedNews, STATUS_COLOR, STATUS_LABEL } from '@principia/link/status'
 import { TERMINAL_AGENT_STATES, type Agent, type Approval, type InboxItem, type InboxKind } from '@principia/protocol'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { newIdempotencyKey } from '../lib/client.ts'
 import { useAction, useClient, useConnection } from '../lib/hooks.tsx'
 import { useChatData } from './chatData.ts'
 import { ApprovalCard, needsPhone } from './Approval.tsx'
-import { Avatar, Button, Empty, ErrorLine, Kicker, PlusIcon, SearchIcon, STATE_COLOR, STATE_LABEL, XIcon, ago } from './kit.tsx'
+import { Avatar, Button, Empty, ErrorLine, Kicker, PlusIcon, SearchIcon, XIcon, ago } from './kit.tsx'
 import { splitPinned } from './pins.ts'
 import { loadServerInfo } from './serverInfo.ts'
 
@@ -53,6 +54,8 @@ export function Chats() {
       // an approval's own item shows as the approval
       if (i.approvalId && pendingIds.has(i.approvalId)) continue
       const agent = i.agentId ? agents.get(i.agentId) : undefined
+      // a finished turn is not a question: the chat is below, with its green check
+      if (agent && (isFinishedNews(i) || (i.kind === 'failed' && chatStatus(agent) !== 'failed'))) continue
       if (match(`${i.title} ${i.body} ${agent?.name ?? ''}`)) out.push({ kind: 'item', key: i.id, item: i, agent, at: i.createdAt })
     }
     const strong = (n: Need) => n.kind === 'approval' || ASKS.includes(n.item.kind)
@@ -70,9 +73,9 @@ export function Chats() {
   const asking = new Set(needs.map((n) => n.agent?.id))
   // marked done (here or on the phone): off the list until something new happens in it; a search still finds it
   const top = matching.filter((a) => (query.trim() || !a.clearedAt) && !a.parentId && !a.pinnedAt && (!asking.has(a.id) || a.state === 'busy' || a.state === 'compacting'))
-  const live = top.filter((a) => !TERMINAL_AGENT_STATES.includes(a.state) && a.state !== 'idle').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const live = top.filter((a) => !TERMINAL_AGENT_STATES.includes(a.state) && a.state !== 'idle' && chatStatus(a) !== 'done').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   const rest = top
-    .filter((a) => TERMINAL_AGENT_STATES.includes(a.state) || a.state === 'idle')
+    .filter((a) => !live.includes(a))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 30)
   const working = all.filter((a) => a.state === 'busy' || a.state === 'compacting').length
@@ -101,9 +104,9 @@ export function Chats() {
     const agent = n.agent
     const title = n.kind === 'approval' ? n.approval.title : n.item.title
     const name = agent?.name ?? title
-    const what = n.kind === 'approval' ? (agent ? n.approval.title : (n.approval.detail ?? n.approval.kind.replace('_', ' '))) : isIdleNotice(n.item.body) ? 'Finished its turn, waiting for you' : agent ? n.item.title : n.item.body || n.item.kind.replace('_', ' ')
+    const what = n.kind === 'approval' ? (agent ? n.approval.title : (n.approval.detail ?? n.approval.kind.replace('_', ' '))) : agent ? (n.item.kind === 'needs_input' && n.item.body) || n.item.title : n.item.body || n.item.kind.replace('_', ' ')
     const strong = n.kind === 'approval' || ASKS.includes(n.item.kind)
-    const state = agent?.state ?? (n.kind === 'item' && n.item.kind === 'failed' ? 'failed' : 'needs_input')
+    const status = strong ? 'reply' : agent ? chatStatus(agent) : n.kind === 'item' && n.item.kind === 'failed' ? 'failed' : 'reply'
     const isOpen = open === n.key
     let chip: { label: string; run?: () => void; href?: string; busy?: boolean; disabled?: boolean; title?: string }
     if (n.kind === 'approval') {
@@ -118,7 +121,7 @@ export function Chats() {
       <li key={n.key} className={`need${n.kind === 'item' && !n.item.readAt ? ' unread' : ''}`}>
         <div className="row">
           <button type="button" className="row-main-btn" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : n.key)}>
-            <Avatar name={name} image={agent?.avatar} state={state} />
+            <Avatar name={name} image={agent?.avatar} status={status} />
             <span className="row-text">
               <span className="row-line">
                 <span className="row-title">{name}</span>
@@ -174,14 +177,14 @@ export function Chats() {
     return (
       <li key={a.id}>
         <a className="row row-link" href={`#/agents/${a.id}`}>
-          <Avatar name={a.name} image={a.avatar} state={a.state} />
+          <Avatar name={a.name} image={a.avatar} status={chatStatus(a)} />
           <span className="row-text">
             <span className="row-line">
               <span className="row-title">{a.name}</span>
               <span className="muted small">{ago(a.lastEventAt ?? a.updatedAt)}</span>
             </span>
             <span className="row-sub clip">
-              <span style={{ color: STATE_COLOR[a.state] }}>{STATE_LABEL[a.state]}</span>
+              <span style={{ color: STATUS_COLOR[chatStatus(a)] }}>{STATUS_LABEL[chatStatus(a)]}</span>
               {now ? ' · ' : ''}
               <span className={a.state === 'busy' ? 'mono' : undefined}>{now}</span>
             </span>

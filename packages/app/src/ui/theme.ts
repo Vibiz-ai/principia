@@ -3,7 +3,7 @@ import { Platform } from 'react-native'
 
 /**
  * Principia's look, taken from v1's iOS Theme.swift: near-black stone, cool greys, white as the only highlight.
- * No warm colour anywhere; "needs you" is ink (white), never amber.
+ * Only the chat statuses are coloured (@principia/link/status).
  */
 export const colors = {
   bg: '#0A0C0D',
@@ -35,41 +35,6 @@ export const fonts = {
   display: 'Cinzel-SemiBold',
   displayMedium: 'Cinzel-Medium',
   mono: Platform.select({ ios: 'Menlo', default: 'monospace' }),
-}
-
-export const STATE_LABEL: Record<AgentState, string> = {
-  idle: 'Idle',
-  busy: 'Working',
-  needs_input: 'Waiting for you',
-  needs_permission: 'Needs approval',
-  compacting: 'Compacting',
-  done: 'Done',
-  failed: 'Failed',
-  interrupted: 'Interrupted',
-}
-
-/** The square status tile's colour. */
-export const STATE_COLOR: Record<AgentState, string> = {
-  idle: colors.faint,
-  busy: colors.run,
-  needs_input: colors.ink,
-  needs_permission: colors.ink,
-  compacting: colors.run,
-  done: colors.ok,
-  failed: colors.fail,
-  interrupted: colors.fail,
-}
-
-/** Tiles that pulse. */
-export const STATE_RUNNING: Record<AgentState, boolean> = {
-  idle: false,
-  busy: true,
-  needs_input: false,
-  needs_permission: false,
-  compacting: true,
-  done: false,
-  failed: false,
-  interrupted: false,
 }
 
 /** Attention first, then running, then ended. */

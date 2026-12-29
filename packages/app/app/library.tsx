@@ -2,6 +2,7 @@
  * The Library: what agents produced, newest first, by day. Each finished agent's report (first lines) with the links
  * it left as chips (pull requests, issues, pages) that open in the browser; tap a row for the chat. Filter by project.
  */
+import { chatStatus } from '@principia/link/status'
 import type { LibraryItem } from '@principia/protocol'
 import { router } from 'expo-router'
 import { useMemo, useState } from 'react'
@@ -12,7 +13,7 @@ import { useReady } from '../src/state/session.tsx'
 import { useQuery } from '../src/state/useQuery.ts'
 import { useDrawer } from '../src/ui/Drawer.tsx'
 import { MenuIcon } from '../src/ui/icons.tsx'
-import { Button, Chip, Empty, ErrorLine, IconButton, Kicker, s, StateTile } from '../src/ui/kit.tsx'
+import { Button, Chip, Empty, ErrorLine, IconButton, Kicker, s, StatusIcon } from '../src/ui/kit.tsx'
 import { paired } from '../src/ui/Paired.tsx'
 import { clock, colors } from '../src/ui/theme.ts'
 
@@ -58,7 +59,7 @@ function Library() {
   const row = (e: LibraryEntry) => (
     <Pressable key={e.agentId} onPress={() => router.push(`/agent/${e.agentId}`)} style={({ pressed }) => ({ flexDirection: 'row', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderColor: 'rgba(255,255,255,0.06)', opacity: pressed ? 0.7 : 1 })}>
       <View style={{ paddingTop: 6 }}>
-        <StateTile state={e.state} />
+        <StatusIcon status={chatStatus({ state: e.state })} />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>

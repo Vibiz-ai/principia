@@ -1,9 +1,10 @@
+import { chatStatus } from '@principia/link/status'
 import { isIdleNotice } from '@principia/link/live'
 import { type Agent } from '@principia/protocol'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { errorText, useAction, useClient, useConnection, useEvents, useReconnect } from '../lib/hooks.tsx'
 import { Thread, useAgentThread } from './AgentDetail.tsx'
-import { ArchMark, Avatar, ChatIcon, ErrorLine, IconButton, SendIcon, StateText, StateTile, TerminalIcon, Tile, ago, colors } from './kit.tsx'
+import { ArchMark, Avatar, ChatIcon, ErrorLine, IconButton, SendIcon, StateText, StatusIcon, TerminalIcon, Tile, ago, colors } from './kit.tsx'
 
 const TerminalView = lazy(() => import('./Terminal.tsx').then((m) => ({ default: m.TerminalView })))
 
@@ -96,11 +97,11 @@ export function GuestView() {
       <div className="chat">
         <header className="chat-head">
           <ArchMark size={28} />
-          {agent ? <Avatar name={agent.name} image={agent.avatar} state={agent.state} size={38} /> : null}
+          {agent ? <Avatar name={agent.name} image={agent.avatar} status={chatStatus(agent)} size={38} /> : null}
           <div className="chat-title">
             <h1 className="chat-name">{agent?.name ?? '…'}</h1>
             <p className="muted small clip">
-              {agent ? <StateText state={agent.state} /> : null}
+              {agent ? <StateText agent={agent} /> : null}
               {agent ? ` · ${ago(agent.lastEventAt ?? agent.updatedAt)} ago` : ''}
               {self ? ` · link valid until ${new Date(self.expiresAt).toLocaleString()}` : ''}
             </p>
@@ -118,7 +119,7 @@ export function GuestView() {
             {agent && items.length === 0 ? <p className="empty">No messages yet.</p> : null}
             {agent && (agent.state === 'busy' || agent.state === 'compacting' || agent.state === 'needs_input') && agent.stateDetail && !isIdleNotice(agent.stateDetail) ? (
               <div className="live-step">
-                <StateTile state={agent.state} />
+                <StatusIcon status={chatStatus(agent)} />
                 <span className="soft">{agent.stateDetail}</span>
               </div>
             ) : null}

@@ -84,17 +84,21 @@ code { color: var(--soft); background: var(--glass); padding: 1px 5px; border-ra
 .page-sub { padding-top: 4px; }
 
 /* ---- status tile, avatar ------------------------------------------------------------------------------------- */
+.status { display: block; flex: none; }
+.status-run { animation: turn 0.9s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
 .tile { display: inline-block; flex: none; vertical-align: middle; }
 .tile-run { animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) {
   .tile-run { animation: none; }
+  .status-run { animation-duration: 6s; }
   * { scroll-behavior: auto !important; transition: none !important; }
 }
 .avatar { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.22); }
 .avatar img { border-radius: 50%; object-fit: cover; display: block; }
 .avatar-letter { font-family: var(--display); font-weight: 600; color: var(--soft); line-height: 1; }
-.avatar-tile { position: absolute; right: -2px; bottom: -2px; padding: 3px; background: var(--bg); display: flex; }
+.avatar-tile { position: absolute; right: -5px; bottom: -4px; padding: 2px; border-radius: 50%; background: var(--bg); display: flex; }
 
 /* ---- buttons ------------------------------------------------------------------------------------------------- */
 .btn { appearance: none; font: inherit; font-weight: 600; font-size: 15px; min-height: 44px; padding: 10px 20px; border-radius: 999px; border: 1px solid transparent; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-align: center; white-space: nowrap; transition: opacity 0.12s, background 0.12s; }
@@ -423,7 +427,8 @@ html.desktop button, html.desktop a, html.desktop input, html.desktop textarea {
   .tl-all:hover { color: var(--ink); }
   .tl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
   .tl { position: relative; }
-  .tl-link { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 9px; }
+  .tl-link { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px 8px 38px; border-radius: 9px; }
+  .tl-status { position: absolute; left: 11px; top: 27px; }
   .tl-link:hover { background: rgba(255, 255, 255, 0.04); }
   .tl.on .tl-link { background: rgba(255, 255, 255, 0.09); }
   .tl-link:focus-visible { outline-offset: -2px; }
@@ -434,7 +439,6 @@ html.desktop button, html.desktop a, html.desktop input, html.desktop textarea {
   .tl-ask .tl-name { font-weight: 600; }
   .tl-meta { font-family: var(--mono); font-size: 11px; color: var(--faint); }
   .tl-meta > :first-child { flex: none; }
-  .tl-why { color: var(--ink); }
   .tl-clear { position: absolute; right: 6px; bottom: 5px; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: #24292c; color: var(--soft); cursor: pointer; opacity: 0; }
   .tl:hover .tl-clear, .tl-clear:focus-visible { opacity: 1; }
   .tl-clear:hover { color: var(--ink); background: #30373a; }

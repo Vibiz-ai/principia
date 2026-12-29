@@ -3,7 +3,8 @@
  * chats, then the agents by status (Orca): working, then the rest. A row's preview is what the agent does right now.
  * Drag a row to the left when you are done with it: it leaves the list until something new happens in it.
  */
-import { isIdleNotice, stateNote } from '@principia/link/live'
+import { stateNote } from '@principia/link/live'
+import { chatStatus, isFinishedNews, STATUS_COLOR, STATUS_LABEL } from '@principia/link/status'
 import { TERMINAL_AGENT_STATES, type Agent, type Approval, type InboxItem, type InboxKind } from '@principia/protocol'
 import { router } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -22,7 +23,7 @@ import { MenuIcon, PlusIcon, SearchIcon, XIcon } from '../src/ui/icons.tsx'
 import { Avatar, Empty, ErrorLine, IconButton, Kicker, s } from '../src/ui/kit.tsx'
 import { paired } from '../src/ui/Paired.tsx'
 import { SwipeDone } from '../src/ui/SwipeDone.tsx'
-import { ago, colors, fonts, STATE_COLOR, STATE_LABEL } from '../src/ui/theme.ts'
+import { ago, colors, fonts } from '../src/ui/theme.ts'
 
 /** Inbox kinds that ask for a decision or an answer: shown with a white chip. */
 const ASKS: InboxKind[] = ['approval', 'needs_input', 'peer_request']
@@ -122,6 +123,11 @@ function Home() {
     const match = (t: string) => !query || t.toLowerCase().includes(query.toLowerCase())
 
     const needs: Row[] = d.inbox
+      // a finished turn is not a question: the chat is below, with its green check
+      .filter((i) => {
+        const a = i.agentId ? byId.get(i.agentId) : undefined
+        return !a || !(isFinishedNews(i) || (i.kind === 'failed' && chatStatus(a) !== 'failed'))
+      })
       .filter((i) => match(`${i.title} ${i.body} ${i.agentId ? byId.get(i.agentId)?.name ?? '' : ''}`))
       .sort((a, b) => Number(ASKS.includes(b.kind)) - Number(ASKS.includes(a.kind)) || b.createdAt.localeCompare(a.createdAt))
       .map((item) => ({ kind: 'need', item, agent: item.agentId ? byId.get(item.agentId) : undefined, approval: item.approvalId ? d.approvals.get(item.approvalId) : undefined }))
@@ -157,7 +163,7 @@ function Home() {
   const renderNeed = (r: Extract<Row, { kind: 'need' }>) => {
     const { item, agent, approval } = r
     const name = agent?.name ?? item.title
-    const what = isIdleNotice(item.body) ? 'Finished its turn, waiting for you' : agent ? item.title : item.body || item.kind.replace('_', ' ')
+    const what = agent ? (item.kind === 'needs_input' && item.body) || item.title : item.body || item.kind.replace('_', ' ')
     const open = () => (item.approvalId ? router.push(`/approval/${item.approvalId}`) : item.agentId ? router.push(`/agent/${item.agentId}`) : undefined)
     let chip: { label: string; run: () => void; busy?: boolean }
     if (approval) chip = { label: needsPresence(approval) ? 'Approve ·  Face ID' : 'Approve', run: () => void decide(approval, 'approve'), busy: busy === approval.id }
@@ -166,7 +172,7 @@ function Home() {
     const strong = ASKS.includes(item.kind)
     const body = (
       <Pressable onPress={open} onLongPress={() => (agent ? chatMenu(agent, { withOpen: true }) : undefined)} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]}>
-        <Avatar name={name} image={agent?.avatar} state={agent?.state ?? (item.kind === 'failed' ? 'failed' : 'needs_input')} />
+        <Avatar name={name} image={agent?.avatar} status={strong ? 'reply' : agent ? chatStatus(agent) : item.kind === 'failed' ? 'failed' : 'reply'} />
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
             <Text style={[s.title, { flexShrink: 1 }]} numberOfLines={1}>
@@ -210,7 +216,7 @@ function Home() {
     const now = stateNote(a)
     const body = (
       <Pressable onPress={() => router.push(`/agent/${a.id}`)} onLongPress={() => chatMenu(a, { withOpen: true })} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]}>
-        <Avatar name={a.name} image={a.avatar} state={a.state} />
+        <Avatar name={a.name} image={a.avatar} status={chatStatus(a)} />
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
             <Text style={[s.title, { flexShrink: 1 }]} numberOfLines={1}>
@@ -219,7 +225,7 @@ function Home() {
             <Text style={[s.muted, { fontSize: 12 }]}>{ago(a.lastEventAt ?? a.updatedAt)}</Text>
           </View>
           <Text style={s.muted} numberOfLines={1}>
-            <Text style={{ color: STATE_COLOR[a.state] }}>{STATE_LABEL[a.state]}</Text>
+            <Text style={{ color: STATUS_COLOR[chatStatus(a)] }}>{STATUS_LABEL[chatStatus(a)]}</Text>
             {now ? ' · ' : ''}
             <Text style={{ fontFamily: a.state === 'busy' ? fonts.mono : undefined, fontSize: a.state === 'busy' ? 12 : 13 }}>{now}</Text>
           </Text>

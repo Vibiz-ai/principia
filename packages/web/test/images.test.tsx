@@ -116,4 +116,9 @@ describe('terminal or chat', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
     expect(screen.getByRole('button', { name: 'Show less' })).toBeTruthy()
   })
+
+  it('says why a chat stopped', async () => {
+    renderWith(setup({ 'agent.get': () => agent({ state: 'failed', stateReason: 'memory_cap', procId: null }) }).client, <AgentDetail agentId={ids.agent} />)
+    expect(await screen.findByText(/It ran out of memory/)).toBeTruthy()
+  })
 })

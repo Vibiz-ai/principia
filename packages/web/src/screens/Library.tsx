@@ -3,10 +3,11 @@
  * (first lines) with the links it left (pull requests, issues, pages) as chips that open in a new tab; the row opens
  * the chat. Filter by project; Load more pages back.
  */
+import { chatStatus } from '@principia/link/status'
 import type { LibraryItem } from '@principia/protocol'
 import { useMemo, useState } from 'react'
 import { errorText, useClient, useEvents, useQuery } from '../lib/hooks.tsx'
-import { Button, Empty, ErrorLine, Kicker, StateTile, Title, clock } from './kit.tsx'
+import { Button, Empty, ErrorLine, Kicker, StatusIcon, Title, clock } from './kit.tsx'
 import { byDay, groupByAgent, preview } from './library.ts'
 
 const PAGE = 40
@@ -66,7 +67,7 @@ export function Library() {
           <ul className="rows">
             {sec.data.map((e) => (
               <li key={e.agentId} className="lib-row">
-                <StateTile state={e.state} />
+                <StatusIcon status={chatStatus({ state: e.state })} />
                 <div className="lib-main">
                   <a className="row-line" href={`#/agents/${e.agentId}`}>
                     <span className="row-title">{e.agentName}</span>
