@@ -7,13 +7,13 @@
 import { isIdleNotice, mergeLive, visibleLive } from '@principia/link/live'
 import { TERMINAL_AGENT_STATES, writerId, type Agent, type Approval, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
 import { router, useLocalSearchParams } from 'expo-router'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { laterLabel, pickedTime, pickerDays, quickPicks } from '../../src/lib/later.ts'
 import { pendingOutgoing, type Outgoing } from '../../src/lib/outbox.ts'
 import { needsPresence } from '../../src/lib/presence.ts'
-import { stepFailed, stepLine, toThread, type ThreadBlock } from '../../src/lib/thread.ts'
+import { sameBlock, stepFailed, stepLine, toThread, type ThreadBlock } from '../../src/lib/thread.ts'
 import { useChatMenu } from '../../src/state/chatMenu.ts'
 import { useDecide } from '../../src/state/decide.ts'
 import { useReady } from '../../src/state/session.tsx'
@@ -98,9 +98,9 @@ function useAgent(agentId: string) {
 }
 
 function Steps({ block }: { block: Extract<ThreadBlock, { kind: 'steps' }> }) {
-  const [open, setOpen] = useState(block.failed)
+  const [open, setOpen] = useState(false)
   const [detail, setDetail] = useState<number | null>(null)
-  const color = block.failed ? colors.fail : colors.muted
+  const color = colors.muted
   return (
     <View style={{ marginTop: 10 }}>
       <Pressable
@@ -119,11 +119,11 @@ function Steps({ block }: { block: Extract<ThreadBlock, { kind: 'steps' }> }) {
       </Pressable>
       {open ? (
         <View style={{ marginTop: 4, marginLeft: 6, paddingLeft: 12, borderLeftWidth: 1, borderColor: colors.line, gap: 2 }}>
-          {block.steps.map((st) => {
+          {block.steps.map((st, i) => {
             const failed = stepFailed(st)
-            const shown = detail === st.seq
+            const shown = detail === i
             return (
-              <Pressable key={st.seq} onPress={() => setDetail(shown ? null : st.seq)} style={{ paddingVertical: 4 }}>
+              <Pressable key={i} onPress={() => setDetail(shown ? null : i)} style={{ paddingVertical: 4 }}>
                 <Text style={[s.mono, { color: failed ? colors.fail : st.role === 'tool_use' ? colors.soft : colors.muted }]} numberOfLines={shown ? undefined : 1} selectable={shown}>
                   {shown ? `${st.toolName ?? st.role}\n${st.text}` : stepLine(st)}
                 </Text>
@@ -135,6 +135,26 @@ function Steps({ block }: { block: Extract<ThreadBlock, { kind: 'steps' }> }) {
     </View>
   )
 }
+
+const Row = memo(
+  function Row({ b }: { b: ThreadBlock }) {
+    if (b.kind === 'steps') return <Steps block={b} />
+    if (b.kind === 'text')
+      return (
+        <View style={{ marginTop: 14 }}>
+          <Markdown text={b.text} />
+        </View>
+      )
+    return (
+      <View style={{ alignSelf: 'flex-end', maxWidth: '84%', marginTop: 14, paddingVertical: 11, paddingHorizontal: 15, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: colors.glassLine }}>
+        <MessageBody text={b.text} />
+      </View>
+    )
+  },
+  (x, y) => sameBlock(x.b, y.b),
+)
+const renderRow = ({ item }: { item: ThreadBlock }) => <Row b={item} />
+const rowKey = (b: ThreadBlock) => b.key
 
 function ApprovalCard({ a, onDone }: { a: Approval; onDone: () => void }) {
   const { decide, busy } = useDecide(onDone)
@@ -289,11 +309,9 @@ function AgentScreen() {
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setTyping(true))
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setTyping(false))
-    const shown = Keyboard.addListener('keyboardDidShow', () => follow.current && list.current?.scrollToEnd({ animated: true }))
     return () => {
       show.remove()
       hide.remove()
-      shown.remove()
     }
   }, [])
   const { agent, setAgent, items, live, error } = useAgent(id)
@@ -317,10 +335,9 @@ function AgentScreen() {
   /** the connection that holds the terminal: a reconnect gets a new id, so the next key takes it again */
   const writerConn = useRef<string | null>(null)
   const list = useRef<FlatList<ThreadBlock>>(null)
-  /** follow the newest text, unless the reader scrolled up */
-  const follow = useRef(true)
   const voice = useVoice((said) => setText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said)))
-  const blocks = useMemo(() => toThread(items), [items])
+  // the list is upside down: it opens at the newest message and stays there, unless the reader scrolled up
+  const blocks = useMemo(() => toThread(items).reverse(), [items])
 
   // your message shows at once; it leaves the outbox when the transcript has it
   const unsent = useMemo(() => pendingOutgoing(outbox, items, now), [outbox, items, now])
@@ -352,8 +369,7 @@ function AgentScreen() {
     setOutbox((o) => [...o, { localId, text: body, at: Date.now(), status: 'sending' }])
     setText('')
     images.clear()
-    follow.current = true
-    list.current?.scrollToEnd({ animated: true })
+    list.current?.scrollToOffset({ offset: 0, animated: true })
     void deliver(localId, body)
   }
 
@@ -470,34 +486,18 @@ function AgentScreen() {
         <FlatList
           ref={list}
           data={blocks}
-          keyExtractor={(b) => b.key}
-          onContentSizeChange={() => follow.current && list.current?.scrollToEnd({ animated: false })}
-          onLayout={() => follow.current && list.current?.scrollToEnd({ animated: false })}
-          onScrollBeginDrag={() => (follow.current = false)}
-          onScroll={(e) => {
-            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent
-            if (contentSize.height - contentOffset.y - layoutMeasurement.height < 40) follow.current = true
-          }}
-          scrollEventThrottle={32}
+          inverted
+          keyExtractor={rowKey}
+          maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 60 }}
+          initialNumToRender={12}
+          windowSize={11}
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 16 }}
-          renderItem={({ item: b }) =>
-            b.kind === 'user' ? (
-              <View style={{ alignSelf: 'flex-end', maxWidth: '84%', marginTop: 14, paddingVertical: 11, paddingHorizontal: 15, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: colors.glassLine }}>
-                <MessageBody text={b.text} />
-              </View>
-            ) : b.kind === 'text' ? (
-              <View style={{ marginTop: 14 }}>
-                <Markdown text={b.text} />
-              </View>
-            ) : (
-              <Steps block={b} />
-            )
-          }
-          ListEmptyComponent={agent && !unsent.length && !live.length ? <Text style={[s.muted, { marginTop: 24, textAlign: 'center' }]}>No messages yet.</Text> : undefined}
-          ListFooterComponent={
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 }}
+          renderItem={renderRow}
+          ListHeaderComponent={
             <View>
+              {agent && !blocks.length && !unsent.length && !live.length ? <Text style={[s.muted, { marginBottom: 24, textAlign: 'center' }]}>No messages yet.</Text> : null}
               {live.map((l) => (
                 <View key={l.messageId} style={{ marginTop: 14 }}>
                   <Markdown text={l.text} />

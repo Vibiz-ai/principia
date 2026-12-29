@@ -1,5 +1,6 @@
 /** Pictures in a message: add them, see them before sending, and see the ones that were sent. */
 import { fetchImage, IMAGES_PER_MESSAGE, sendImage, splitImages, withImages } from '@principia/link/images'
+import { isLong } from '@principia/link/thread'
 import { useEffect, useState } from 'react'
 import { ActionSheetIOS, Alert, Image, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { pickImages, shrinkImage, type ImageSource, type Picked } from '../native/images.ts'
@@ -137,11 +138,25 @@ export function MessageBody({ text, color = colors.ink }: { text: string; color?
       {m.images.map((id) => (
         <SentImage key={id} id={id} />
       ))}
-      {m.text ? (
-        <Text style={{ fontSize: 15, lineHeight: 21, color }} selectable>
-          {m.text}
-        </Text>
-      ) : null}
+      {m.text ? <LongText text={m.text} color={color} /> : null}
     </View>
+  )
+}
+
+/** A long paste shows its beginning; the rest is one tap away. */
+function LongText({ text, color }: { text: string; color: string }) {
+  const [open, setOpen] = useState(false)
+  const long = isLong(text)
+  return (
+    <>
+      <Text style={{ fontSize: 15, lineHeight: 21, color }} selectable numberOfLines={long && !open ? 10 : undefined}>
+        {text}
+      </Text>
+      {long ? (
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen((o) => !o)} hitSlop={8}>
+          <Text style={{ fontSize: 13, fontWeight: '600', color: colors.soft }}>{open ? 'Show less' : 'Show more'}</Text>
+        </Pressable>
+      ) : null}
+    </>
   )
 }

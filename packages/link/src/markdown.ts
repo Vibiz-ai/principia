@@ -152,7 +152,23 @@ const isTableRule = (line: string, columns: number): boolean => {
   return c.length === columns && c.every((x) => /^:?-+:?$/.test(x))
 }
 
+/** A short line that is all bold, with something below it, is a title. */
+function title(b: Block): Inline[] | null {
+  const only = b.t === 'p' && b.children.length === 1 ? b.children[0]! : null
+  if (only?.t !== 'bold') return null
+  const text = inlineText(only.children)
+  return text.length <= 80 && !text.includes('\n') ? only.children : null
+}
+
 export function parseMarkdown(src: string): Block[] {
+  const out = readBlocks(src)
+  return out.map((b, i) => {
+    const t = i < out.length - 1 ? title(b) : null
+    return t ? { t: 'heading', level: 3, children: t } : b
+  })
+}
+
+function readBlocks(src: string): Block[] {
   const lines = src.replace(/\r\n?/g, '\n').split('\n')
   const out: Block[] = []
   let para: string[] = []

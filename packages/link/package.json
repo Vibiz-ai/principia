@@ -15,6 +15,7 @@
     "./voice": "./src/voice.ts",
     "./images": "./src/images.ts",
     "./markdown": "./src/markdown.ts",
+    "./thread": "./src/thread.ts",
     "./machine": "./src/machine.ts"
   },
   "scripts": {

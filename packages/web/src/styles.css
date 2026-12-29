@@ -234,6 +234,8 @@ select.input { width: auto; padding-right: 32px; }
 .thread { display: flex; flex-direction: column; }
 .bubble-row { display: flex; flex-direction: column; align-items: flex-end; margin-top: 14px; gap: 4px; }
 .bubble { max-width: 84%; padding: 11px 15px; border-radius: 20px; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line-2); white-space: pre-wrap; word-break: break-word; font-size: 15px; line-height: 1.4; }
+.clamp-long { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 10; overflow: hidden; }
+.show-more { display: block; margin-top: 6px; font-size: 13px; color: var(--soft); }
 .bubble-failed { border-color: var(--fail); }
 .bubble-sending { opacity: 0.6; }
 .bubble-status { font-size: 11.5px; color: var(--muted); }
@@ -276,7 +278,6 @@ select.input { width: auto; padding-right: 32px; }
 .bar span { display: block; height: 100%; background: var(--soft); }
 .bar-full span { background: var(--fail); }
 .steps { margin-top: 10px; color: var(--muted); }
-.steps-failed { color: var(--fail); }
 .steps-head { appearance: none; background: none; border: 0; font: inherit; color: inherit; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 4px; margin-left: -4px; border-radius: 8px; cursor: pointer; }
 .steps-list { list-style: none; margin: 4px 0 0 6px; padding: 0 0 0 12px; border-left: 1px solid var(--line); }
 .step { appearance: none; background: none; border: 0; text-align: left; width: 100%; padding: 4px 0; font-family: var(--mono); font-size: 12px; color: var(--muted); cursor: pointer; display: block; }
@@ -460,8 +461,8 @@ html.desktop button, html.desktop a, html.desktop input, html.desktop textarea {
   .main .composer-info { display: block; margin-left: 0; font-family: var(--mono); font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 .get-vm { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
-.steps { margin: 4px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 16px; color: var(--soft); }
-.steps .code { margin: 8px 0 10px; font-size: 12px; word-break: break-all; }
+.vm-steps { margin: 4px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 16px; color: var(--soft); }
+.vm-steps .code { margin: 8px 0 10px; font-size: 12px; word-break: break-all; }
 
 /* ---- pictures in messages, the terminal's notes ------------------------------------------------------------------ */
 .tray { flex: 1 0 100%; list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 2px 0 8px; }

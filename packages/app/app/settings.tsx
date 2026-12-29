@@ -13,7 +13,7 @@ function Settings() {
   const { pairing, client, connected, push, unpair } = useReady()
   const insets = useSafeAreaInsets()
   const drawer = useDrawer()
-  const [view, setView] = useState<ChatView>('terminal')
+  const [view, setView] = useState<ChatView>('chat')
   useEffect(() => void chatView().then(setView), [])
   const confirmUnpair = () =>
     Alert.alert('Unpair this phone?', 'The VM revokes this phone’s keys. You can pair again with a new code.', [
@@ -48,8 +48,8 @@ function Settings() {
           value={view}
           onChange={(v) => (setView(v), void rememberChatView(v))}
           options={[
-            { value: 'terminal', label: 'Terminal' },
             { value: 'chat', label: 'Chat' },
+            { value: 'terminal', label: 'Terminal' },
           ]}
         />
         <Text style={[s.muted, { marginTop: 8 }]}>The button at the top of a chat switches just that one.</Text>

@@ -564,7 +564,7 @@ function ChatViewSection() {
     <section aria-labelledby="k-view">
       <Kicker id="k-view" text="Chats open as" />
       <div className="chips" role="radiogroup" aria-labelledby="k-view">
-        {(['terminal', 'chat'] as const).map((v) => (
+        {(['chat', 'terminal'] as const).map((v) => (
           <button key={v} type="button" role="radio" aria-checked={view === v} className={`chip${view === v ? ' chip-strong' : ''}`} onClick={() => setView(v)}>
             {v === 'terminal' ? 'Terminal' : 'Chat'}
           </button>

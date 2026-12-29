@@ -91,7 +91,7 @@ function block(b: Block, i: number): ReactNode {
       )
     case 'heading':
       return (
-        <Text key={i} accessibilityRole="header" selectable style={{ fontSize: b.level <= 2 ? 19 : 16.5, lineHeight: b.level <= 2 ? 26 : 24, fontWeight: '700', color: colors.ink, marginTop: i ? 8 : 0 }}>
+        <Text key={i} accessibilityRole="header" selectable style={{ fontSize: b.level <= 2 ? 19 : 16.5, lineHeight: b.level <= 2 ? 26 : 24, fontWeight: '700', color: colors.ink, marginTop: i ? 10 : 0 }}>
           {inline(b.children)}
         </Text>
       )

@@ -6,7 +6,7 @@
  */
 import { isIdleNotice, mergeLive, visibleLive } from '@principia/link/live'
 import { TERMINAL_AGENT_STATES, isRetryable, PrincipiaError, writerId, type Agent, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { newIdempotencyKey } from '../lib/client.ts'
 import { errorText, useAction, useClient, useEvents, useQuery, useReconnect, useWide, useConnection } from '../lib/hooks.tsx'
 import { ApprovalCard } from './Approval.tsx'
@@ -35,7 +35,7 @@ import { AttachButton, imageHandlers, ImageTray, MessageBody, useImages } from '
 import { Markdown } from './Markdown.tsx'
 import { pendingOutgoing, type Outgoing } from './outbox.ts'
 import { RepeatDialog } from './Repeat.tsx'
-import { stepFailed, stepLine, toThread, type ThreadBlock } from './thread.ts'
+import { sameBlock, stepFailed, stepLine, toThread, type ThreadBlock } from './thread.ts'
 import { MicButton, useVoice, VoiceBar } from './Voice.tsx'
 
 const TerminalView = lazy(() => import('./Terminal.tsx').then((m) => ({ default: m.TerminalView })))
@@ -44,10 +44,10 @@ const PAGE = 500
 const MAX_PAGES = 20
 
 function Steps({ block }: { block: Extract<ThreadBlock, { kind: 'steps' }> }) {
-  const [open, setOpen] = useState(block.failed)
+  const [open, setOpen] = useState(false)
   const [detail, setDetail] = useState<number | null>(null)
   return (
-    <div className={`steps${block.failed ? ' steps-failed' : ''}`}>
+    <div className="steps">
       <button type="button" className="steps-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <ListIcon size={15} />
         <span>
@@ -58,12 +58,12 @@ function Steps({ block }: { block: Extract<ThreadBlock, { kind: 'steps' }> }) {
       </button>
       {open ? (
         <ul className="steps-list">
-          {block.steps.map((st) => {
-            const shown = detail === st.seq
+          {block.steps.map((st, i) => {
+            const shown = detail === i
             const cls = stepFailed(st) ? 'step step-failed' : st.role === 'tool_use' ? 'step step-use' : 'step'
             return (
-              <li key={st.seq}>
-                <button type="button" className={cls} aria-expanded={shown} onClick={() => setDetail(shown ? null : st.seq)}>
+              <li key={i}>
+                <button type="button" className={cls} aria-expanded={shown} onClick={() => setDetail(shown ? null : i)}>
                   {shown ? <pre>{`${st.toolName ?? st.role}\n${st.text}`}</pre> : <span className="clip">{stepLine(st)}</span>}
                 </button>
               </li>
@@ -75,31 +75,36 @@ function Steps({ block }: { block: Extract<ThreadBlock, { kind: 'steps' }> }) {
   )
 }
 
+const Row = memo(
+  function Row({ b }: { b: ThreadBlock }) {
+    if (b.kind === 'text') return <Markdown text={b.text} />
+    if (b.kind === 'steps') return <Steps block={b} />
+    return (
+      <div className="bubble-row">
+        <div className="bubble">
+          <MessageBody text={b.text} />
+        </div>
+      </div>
+    )
+  },
+  (x, y) => sameBlock(x.b, y.b),
+)
+
 /** The conversation: messages, text and folded tool steps. Also used by the guest view. */
-export function Thread({ items, live = [] }: { items: TranscriptItem[]; live?: LiveMessage[] }) {
+export const Thread = memo(function Thread({ items, live = [] }: { items: TranscriptItem[]; live?: LiveMessage[] }) {
   const blocks = useMemo(() => toThread(items), [items])
   if (blocks.length === 0 && live.length === 0) return null
   return (
     <div className="thread">
-      {blocks.map((b) =>
-        b.kind === 'user' ? (
-          <div key={b.key} className="bubble-row">
-            <div className="bubble">
-              <MessageBody text={b.text} />
-            </div>
-          </div>
-        ) : b.kind === 'text' ? (
-          <Markdown key={b.key} text={b.text} />
-        ) : (
-          <Steps key={b.key} block={b} />
-        ),
-      )}
+      {blocks.map((b) => (
+        <Row key={b.key} b={b} />
+      ))}
       {live.map((l) => (
         <Markdown key={`live-${l.messageId}`} text={l.text} live={!l.final} />
       ))}
     </div>
   )
-}
+})
 
 /** Loads an agent and its transcript, and keeps both live from the stream. */
 export function useAgentThread(agentId: string | null, onError: (e: unknown) => void) {

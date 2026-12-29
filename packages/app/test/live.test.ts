@@ -178,3 +178,11 @@ it('machine sizes read as people say them', () => {
   const m = { hostname: 'x', os: 'Ubuntu', arch: 'x64', cpu: { model: 'AMD', cores: 8, usedPct: 3 }, memory: { total: 32 * 1024 ** 3, used: 2 * 1024 ** 3 }, swap: null, disk: { total: 0, used: null }, bootedAt: '2026-12-18T09:00:00.000Z', cloud: null }
   expect(meters(m).map((x) => x.pct)).toEqual([3, 6.25, null])
 })
+
+describe('titles', () => {
+  it('reads a short bold line above something as a title', () => {
+    expect(parseMarkdown('**Next steps:**\n\n- one').map((b) => b.t)).toEqual(['heading', 'list'])
+    expect(parseMarkdown('**All done.**').map((b) => b.t)).toEqual(['p'])
+    expect(parseMarkdown('**Done:** three\n\nmore').map((b) => b.t)).toEqual(['p', 'p'])
+  })
+})

@@ -57,7 +57,7 @@ export function GetVm({ relayUrl }: { relayUrl: string }) {
           ))}
         </select>
       </div>
-      <ol className="steps">
+      <ol className="vm-steps">
         <li>
           Copy this command.
           <pre className="code">{command}</pre>
