@@ -5,12 +5,14 @@
  * softly), CRON_SECRET (optional, enables GET /v1/cron/purge), RELAY_TRUST_PROXY=1
  * behind a proxy that appends the client address to X-Forwarded-For (Cloud Run): per-address caps use that address.
  * RELAY_WEB_DIR (optional): the built web client (packages/web/dist) to serve at `/` (the image sets /app/web).
+ * RELAY_VMS (optional): the VMs whose size the app may change, see vms.ts.
  */
 import type { IncomingMessage } from 'node:http'
 import { apnsConfigFromEnv, apnsSender } from './apns.ts'
 import { pushRouter } from './push.ts'
 import { startRelay } from './server.ts'
 import { storeFromEnv } from './store.ts'
+import { computeEngine, Vms, vmsFromEnv } from './vms.ts'
 
 /** The address the proxy saw: the LAST X-Forwarded-For entry (earlier ones are whatever the client sent). */
 function forwardedFor(req: IncomingMessage): string {
@@ -20,6 +22,7 @@ function forwardedFor(req: IncomingMessage): string {
 }
 
 const store = await storeFromEnv()
+const places = vmsFromEnv(process.env.RELAY_VMS)
 const relay = await startRelay({
   store,
   push: pushRouter({ apns: apnsSender({ config: apnsConfigFromEnv(), log: (m) => console.log(`[relay] ${m}`) }) }),
@@ -29,6 +32,7 @@ const relay = await startRelay({
   ...(process.env.RELAY_TRUST_PROXY === '1' ? { clientIp: forwardedFor } : {}),
   ...(process.env.K_REVISION ? { revision: process.env.K_REVISION } : {}),
   ...(process.env.RELAY_WEB_DIR ? { webDir: process.env.RELAY_WEB_DIR } : {}),
+  ...(places.size ? { vms: new Vms({ store, places, cloud: computeEngine(), log: (m) => console.log(`[relay] ${m}`) }) } : {}),
   log: (m) => console.log(`[relay] ${m}`),
 })
 console.log(`[relay] listening on :${relay.port} (${store.db.dialect})${process.env.RELAY_WEB_DIR ? `, web client from ${process.env.RELAY_WEB_DIR}` : ''}`)

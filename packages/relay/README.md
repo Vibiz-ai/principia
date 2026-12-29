@@ -11,6 +11,10 @@ sees serverId / deviceId / conn ids only), content-free pushes straight to Apple
   `APNS_KEY_P8` + `APNS_KEY_ID` (the APNs .p8 key; without them pushes fail softly with a log line), `APNS_TEAM_ID`
   (49N6AJM729), `APNS_TOPIC` (ai.vibiz.principia.v2dev), `APNS_ENV` (sandbox | production, default sandbox), `CRON_SECRET` (optional, enables `GET /v1/cron/purge`), `RELAY_TRUST_PROXY=1`
   (per-address caps use the last `X-Forwarded-For` entry; set in the image for Cloud Run).
+- `RELAY_VMS` (optional): `{"<serverId>": {"project", "zone", "name"}}`, the Google Cloud VMs whose size the app may change
+  (Connections → Your VM → Change size). The relay turns the VM off, changes it and turns it on again; if the new size is
+  not available it goes back to the old one. A server can only change the VM listed under its own id. The relay's service
+  account needs a role with `compute.instances.{get,start,stop,setMachineType}`, bound **on that VM only**.
 - `RELAY_WEB_DIR` (optional): the built web client (`packages/web/dist`) served at `/` (static files, SPA fallback,
   `no-cache` index.html, immutable `/assets/*`, a strict CSP whose `connect-src` is this origin and its `wss://`).
   A browser with no Tailscale opens the relay URL, sees `/v1/health` answer like a relay, and talks to principiad

@@ -3,9 +3,9 @@
  * accounts.tsx), paired devices (pair a new one with a QR), coworkers (invites, contacts and their requests), and
  * this server itself.
  */
-import type { AccountInfo, AccountTool, Contact, Device, Invite, LoginSession, PeerMessage } from '@principia/protocol'
+import type { VM_SIZES, AccountInfo, AccountTool, Contact, Device, Invite, LoginSession, PeerMessage } from '@principia/protocol'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { machineFacts, meters } from '@principia/link/machine'
+import { machineFacts, meters, RESIZE_NOTE, RESIZING, sizeChoices } from '@principia/link/machine'
 import { useAction, useConnection, useEvents, useQuery } from '../lib/hooks.tsx'
 import { useChatView } from '../lib/prefs.ts'
 import { useWhere } from '../lib/servers.tsx'
@@ -476,6 +476,77 @@ function Coworkers() {
 
 // ---- d. this server -------------------------------------------------------------------------------------------
 
+/** Pick another size for the VM. Not shown when the relay cannot change this VM. */
+function VmSize({ zone }: { zone: string | null }) {
+  const action = useAction()
+  const q = useQuery('server.size', {})
+  const { reload } = q
+  const [open, setOpen] = useState(false)
+  const [picked, setPicked] = useState<string | null>(null)
+  /** asked from here: the VM is about to go off, so nothing answers until it is back */
+  const [asked, setAsked] = useState<{ type: string; before: unknown } | null>(null)
+  const vm = q.data?.vm
+  const changing = vm?.changingTo ?? null
+  useEffect(() => {
+    if (!asked && !changing) return
+    const t = setInterval(reload, 5000)
+    return () => clearInterval(t)
+  }, [asked, changing, reload])
+  useEffect(() => {
+    // `before` is what was known when it was asked: an old error in it says nothing about this change
+    if (asked && vm && vm !== asked.before && !vm.changingTo && (vm.type === asked.type || vm.error)) setAsked(null)
+  }, [asked, vm])
+  if (!vm) return null
+  if (asked || changing) {
+    return (
+      <p className="small" role="status">
+        {RESIZING}
+      </p>
+    )
+  }
+  const sizes = sizeChoices(vm.type, zone)
+  const choice = sizes.find((s) => s.type === picked)
+  const change = async () => {
+    if (!choice) return
+    const r = await action.run('server.resize', 'server.resize', { type: choice.type as (typeof VM_SIZES)[number]['type'] })
+    if (r?.status !== 'ok') return
+    setAsked({ type: choice.type, before: vm })
+    setOpen(false)
+    setPicked(null)
+  }
+  return (
+    <div className="vm-size">
+      <ErrorLine text={vm.error} />
+      {!open ? (
+        <Button small kind="secondary" onClick={() => setOpen(true)}>
+          Change size
+        </Button>
+      ) : (
+        <>
+          <div className="size-list" role="radiogroup" aria-label="VM size">
+            {sizes.map((s) => (
+              <button key={s.type} type="button" role="radio" aria-checked={picked === s.type} disabled={s.current} className="size-row" onClick={() => setPicked(s.type)}>
+                <span>{s.label}</span>
+                <span className="muted small">{[s.current ? 'now' : null, s.usd === null ? null : `about $${s.usd} a month`].filter(Boolean).join(' · ')}</span>
+              </button>
+            ))}
+          </div>
+          <p className="muted small">{RESIZE_NOTE}</p>
+          <ErrorLine text={action.error} />
+          <div className="form-row">
+            <Button small disabled={!choice} busy={action.busy('server.resize')} onClick={() => void change()}>
+              {choice ? `Change to ${choice.label}` : 'Pick a size'}
+            </Button>
+            <Button small kind="secondary" onClick={() => (setOpen(false), setPicked(null))}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 /** How big the server is and how full, read again every few seconds while on screen. */
 function Machine() {
   const where = useWhere()
@@ -506,6 +577,7 @@ function Machine() {
               </div>
             ))}
           </div>
+          {where === 'this Mac' ? null : <VmSize zone={m.cloud?.zone ?? null} />}
           <dl className="facts">
             {[...machineFacts(m), ['Running since', relative(m.bootedAt)] as [string, string]].map(([k, v]) => (
               <div className="fact" key={k}>

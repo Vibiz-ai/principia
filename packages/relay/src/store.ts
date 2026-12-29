@@ -4,6 +4,7 @@
  *
  * Tables
  *  - push_tokens  one token per (serverId, deviceId) + the last collapse key, for burst collapsing
+ *  - vm_jobs      the last size change of each server's VM (one row per server)
  *  - mailbox      peer envelopes; ack clears the envelope body at once, the row (for rate counting) goes at expiry
  */
 import type { PeerEnvelope, PushRegister } from '@principia/protocol'
@@ -21,6 +22,8 @@ const SCHEMA = {
     `CREATE TABLE IF NOT EXISTS relay_mailbox (seq BIGSERIAL PRIMARY KEY, recipient TEXT NOT NULL, sender TEXT NOT NULL,
       env_id TEXT NOT NULL, envelope TEXT, received_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, acked_at BIGINT,
       UNIQUE (recipient, env_id))`,
+    `CREATE TABLE IF NOT EXISTS relay_vm_jobs (server_id TEXT PRIMARY KEY, from_type TEXT NOT NULL, to_type TEXT NOT NULL,
+      state TEXT NOT NULL, error TEXT, updated_at BIGINT NOT NULL)`,
   ],
   sqlite: [
     `CREATE TABLE IF NOT EXISTS relay_push_tokens (server_id TEXT NOT NULL, device_id TEXT NOT NULL, provider TEXT NOT NULL,
@@ -28,6 +31,8 @@ const SCHEMA = {
     `CREATE TABLE IF NOT EXISTS relay_mailbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL, sender TEXT NOT NULL,
       env_id TEXT NOT NULL, envelope TEXT, received_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, acked_at INTEGER,
       UNIQUE (recipient, env_id))`,
+    `CREATE TABLE IF NOT EXISTS relay_vm_jobs (server_id TEXT PRIMARY KEY, from_type TEXT NOT NULL, to_type TEXT NOT NULL,
+      state TEXT NOT NULL, error TEXT, updated_at INTEGER NOT NULL)`,
   ],
 } as const
 const INDEXES = [
@@ -41,6 +46,14 @@ export interface PushTarget {
   token: string
   lastCollapse: string | null
   lastSentAt: number | null
+}
+
+export interface VmJob {
+  serverId: string
+  fromType: string
+  toType: string
+  state: 'running' | 'done' | 'failed'
+  error: string | null
 }
 
 export type PutResult = { stored: true; seq: number; expiresAt: number } | { stored: false; duplicateOf: number; expiresAt: number }
@@ -134,6 +147,39 @@ export class RelayStore {
       [recipient, now, ...seqs],
     )
     return rows.length
+  }
+
+  // ---- VM size ----
+
+  /** false: one is already running */
+  async startVmJob(j: { serverId: string; fromType: string; toType: string }, now: number): Promise<boolean> {
+    const rows = await this.db.query(
+      `INSERT INTO relay_vm_jobs (server_id, from_type, to_type, state, error, updated_at) VALUES ($1, $2, $3, 'running', NULL, $4)
+       ON CONFLICT (server_id) DO UPDATE SET from_type = excluded.from_type, to_type = excluded.to_type, state = 'running', error = NULL, updated_at = excluded.updated_at
+       WHERE relay_vm_jobs.state <> 'running' RETURNING server_id`,
+      [j.serverId, j.fromType, j.toType, now],
+    )
+    return rows.length > 0
+  }
+
+  async endVmJob(serverId: string, error: string | null, now: number): Promise<void> {
+    await this.db.query(`UPDATE relay_vm_jobs SET state = $2, error = $3, updated_at = $4 WHERE server_id = $1`, [serverId, error ? 'failed' : 'done', error, now])
+  }
+
+  async vmJob(serverId: string): Promise<VmJob | null> {
+    return (await this.vmJobs('server_id = $1', [serverId]))[0] ?? null
+  }
+
+  runningVmJobs(): Promise<VmJob[]> {
+    return this.vmJobs(`state = 'running'`, [])
+  }
+
+  private async vmJobs(where: string, params: unknown[]): Promise<VmJob[]> {
+    const rows = await this.db.query<{ server_id: string; from_type: string; to_type: string; state: VmJob['state']; error: string | null }>(
+      `SELECT server_id, from_type, to_type, state, error FROM relay_vm_jobs WHERE ${where}`,
+      params,
+    )
+    return rows.map((r) => ({ serverId: r.server_id, fromType: r.from_type, toType: r.to_type, state: r.state, error: r.error }))
   }
 
   /** Delete everything past retention. */

@@ -40,6 +40,9 @@ export const RELAY_PATHS = {
   /** PUT one envelope; GET pending (?after=); POST /ack */
   mailbox: '/v1/mailbox/:recipient',
   mailboxAck: '/v1/mailbox/:recipient/ack',
+  /** GET: the size of the server's own VM; POST /resize: change it */
+  vm: '/v1/vm',
+  vmResize: '/v1/vm/resize',
 } as const
 
 export const MAILBOX_RETENTION_DAYS = 7

@@ -25,6 +25,7 @@ import type { Runtimes } from './runtimes.ts'
 import type { Terminals } from './terminals.ts'
 import { decodeCursor, encodeCursor, iso } from './util.ts'
 import type { Images } from './images.ts'
+import type { RelayClient } from './relay-client.ts'
 import type { Voice } from './voice.ts'
 import type { Worktrees } from './worktrees.ts'
 
@@ -50,6 +51,8 @@ export interface Services {
   github: GitHubRepos
   voice: Voice
   images: Images
+  /** null: no relay is set */
+  relay: RelayClient | null
   importer: ImporterApi | null
   people: PeopleApi | null
   startedAt: number
@@ -93,6 +96,16 @@ export function buildHandlers(s: Services): HandlerTable {
       }
     },
 
+    async 'server.size'() {
+      return { vm: (await s.relay?.vm()) ?? null }
+    },
+    async 'server.resize'(a, ctx) {
+      // it costs money: a person on a paired device asks for it, never something running on the VM itself
+      if (ctx.caller.kind !== 'owner' || !ctx.caller.deviceId) throw new PrincipiaError('forbidden', 'change the size from the app on a paired device')
+      if (!s.relay) throw new PrincipiaError('unavailable', 'this server has no relay')
+      core.log.info('the VM changes size', { type: a.type, deviceId: ctx.caller.deviceId })
+      return s.relay.resizeVm(a.type)
+    },
     async 'server.machine'() {
       return machineInfo(core.config.dataDir)
     },

@@ -21,6 +21,7 @@ import {
   RELAY_AUTH_HEADERS,
   RELAY_PATHS,
   RELAY_PROTOCOL,
+  VmResize,
   DeviceId,
   relayAuthString,
   type ErrorCode,
@@ -29,6 +30,7 @@ import { z } from 'zod'
 import { serverIdOfKey, sha256Hex, verifyDetached, verifyEnvelope } from './crypto.ts'
 import { SUPPORTED_PROVIDERS, type PushSender } from './push.ts'
 import type { RelayStore } from './store.ts'
+import type { Vms } from './vms.ts'
 import { serveWeb } from './web.ts'
 
 export const AUTH_SKEW_MS = 60_000
@@ -47,6 +49,8 @@ export interface RelayAppOptions {
   revision?: string
   /** the built web client (packages/web/dist) to serve at `/`; unset = no web client (routes outside /v1 are 404) */
   webDir?: string
+  /** the VMs whose size this relay may change; unset = none */
+  vms?: Vms
 }
 
 /** Contract gap filler: the unregister body (relay.ts names the path but no schema). */
@@ -184,6 +188,12 @@ export function createRelayApp(opts: RelayAppOptions): Hono<Env> {
     const acked = await store.ack(recipient, body.seqs, now())
     return c.json({ ok: true, acked })
   })
+
+  // ---- the server's own VM ----
+
+  const vms = () => opts.vms ?? fail('not_found', 'this relay does not manage VMs')
+  app.get(RELAY_PATHS.vm, signed, async (c) => c.json(await vms().status(serverIdOfKey(c.get('key')))))
+  app.post(RELAY_PATHS.vmResize, signed, async (c) => c.json(await vms().resize(serverIdOfKey(c.get('key')), parse(VmResize, c.get('raw')).type)))
 
   // ---- retention ----
 

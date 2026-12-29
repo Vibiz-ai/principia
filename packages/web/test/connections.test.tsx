@@ -254,4 +254,24 @@ describe('Connections: the machine', () => {
     expect(within(s).getByText('4.0 GB used · 28 GB free')).toBeTruthy()
     expect(within(s).getByText('e2-standard-8 · Google Cloud, europe-west8-b')).toBeTruthy()
   })
+
+  it('changes the size: pick one, confirm, and says the VM is off until it is back', async () => {
+    let vm = { type: 'e2-standard-8', changingTo: null as string | null, error: null }
+    const m = setup({ 'server.size': () => ({ vm }), 'server.resize': (a) => (vm = { ...vm, changingTo: a.type }) })
+    renderWith(m.client, <Connections />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Change size' }))
+    expect((screen.getByRole('radio', { name: /8 cores · 32 GB/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Pick a size' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: /8 cores · 64 GB.*about \$305 a month/ }))
+    expect(m.callsOf('server.resize')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Change to 8 cores · 64 GB' }))
+    expect(await screen.findByText(/Your VM is off for a few minutes/)).toBeTruthy()
+    expect(m.callsOf('server.resize')[0]!.args).toEqual({ type: 'e2-highmem-8' })
+  })
+
+  it('has no size button when the relay cannot change this VM', async () => {
+    renderWith(setup({ 'server.size': () => ({ vm: null }) }).client, <Connections />)
+    await screen.findByText('8 cores')
+    expect(screen.queryByRole('button', { name: 'Change size' })).toBeNull()
+  })
 })

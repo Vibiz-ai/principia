@@ -8,6 +8,7 @@ import { serve } from '@hono/node-server'
 import { createRelayApp } from './app.ts'
 import type { PushSender } from './push.ts'
 import type { RelayStore } from './store.ts'
+import type { Vms } from './vms.ts'
 import { TunnelHub } from './tunnel.ts'
 
 export interface RelayServerOptions {
@@ -30,6 +31,7 @@ export interface RelayServerOptions {
   revision?: string
   /** the built web client to serve at `/` (RELAY_WEB_DIR) */
   webDir?: string
+  vms?: Vms
 }
 
 export interface RunningRelay {
@@ -51,6 +53,7 @@ export async function startRelay(opts: RelayServerOptions): Promise<RunningRelay
     opts.store.purge(now()).catch((e: Error) => opts.log?.(`purge failed: ${e.message}`))
   }, opts.purgeEveryMs ?? 3_600_000)
   purge.unref()
+  opts.vms?.resume().catch((e: Error) => opts.log?.(`vm jobs: ${e.message}`))
   return {
     port: (http.address() as AddressInfo).port,
     hub,

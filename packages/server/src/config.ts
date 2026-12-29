@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, totalmem } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { daemon, DEFAULT_PORT, PermissionMode, SERVER_SOCKET_NAME } from '@principia/protocol'
+import { chatMemoryMb, daemon, DEFAULT_PORT, PermissionMode, SERVER_SOCKET_NAME } from '@principia/protocol'
 
 /** packages/web's production build next to this package (pnpm --filter @principia/web build), if it exists */
 function bundledWebDir(): string | null {
@@ -89,6 +89,8 @@ export interface Config {
   prices: Record<string, Price>
   /** server default for AgentLimits.dailyBudgetUsd = null */
   defaultDailyBudgetUsd: number | null
+  /** what an agent with no memory limit of its own may use */
+  chatMemoryMb: number
   /** how long a held `wait` call or an agent-command approval may stay pending */
   approvalTtlS: number
   /** Claude Code's transcripts (<dir>/<project>/<session>.jsonl): the only files a hook's transcript_path may name */
@@ -164,6 +166,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     relayUrl: env.PRINCIPIA_RELAY_URL ?? null,
     tailnetUrl: env.PRINCIPIA_TAILNET_URL ?? null,
     prices,
+    chatMemoryMb: chatMemoryMb(totalmem()),
     defaultDailyBudgetUsd: env.PRINCIPIA_DAILY_BUDGET_USD ? num(env.PRINCIPIA_DAILY_BUDGET_USD, 0) : null,
     approvalTtlS: num(env.PRINCIPIA_APPROVAL_TTL_S, 24 * 3600),
     claudeProjectsDir: join(env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects'),
