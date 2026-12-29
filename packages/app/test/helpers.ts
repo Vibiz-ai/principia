@@ -35,6 +35,7 @@ export function agent(over: Partial<Agent> = {}): Agent {
     endedAt: null,
     pinnedAt: null,
     clearedAt: null,
+    subagentsRunning: 0,
     ...over,
   }
 }

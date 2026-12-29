@@ -178,6 +178,8 @@ export const Agent = z.object({
   pinnedAt: Timestamp.nullable(),
   /** the owner marked it done (agent.clear): off the chat lists until something new happens in it */
   clearedAt: Timestamp.nullable().default(null),
+  /** the CLI's own subagents at work right now (agent.subagents lists them) */
+  subagentsRunning: z.number().int().min(0).default(0),
 })
 export type Agent = z.infer<typeof Agent>
 
@@ -232,6 +234,34 @@ export const LibraryItem = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('link'), ...LibraryBase, url: z.string(), title: z.string() }),
 ])
 export type LibraryItem = z.infer<typeof LibraryItem>
+
+/**
+ * A subagent the CLI itself started inside an agent (Claude Code's Agent tool, Codex's spawned threads), read from the
+ * files the CLI keeps. Not an agent of the server: it cannot be messaged or stopped on its own.
+ */
+export const Subagent = z.object({
+  id: z.string().min(1).max(200),
+  /** what it was asked to do, in a few words */
+  name: z.string().max(300),
+  /** its type ("general-purpose", "Explore"); null when the CLI does not say */
+  kind: z.string().max(100).nullable(),
+  model: z.string().nullable(),
+  /** stopped: it ended with its agent, without finishing */
+  status: z.enum(['running', 'done', 'stopped']),
+  startedAt: Timestamp,
+  lastActivityAt: Timestamp,
+  endedAt: Timestamp.nullable(),
+  /** every token it used: input, cache reads and writes, output */
+  tokens: z.number().int().min(0),
+  /** the output part of `tokens` */
+  outputTokens: z.number().int().min(0),
+  toolUses: z.number().int().min(0),
+  /** its latest step in a few words ("Bash pnpm test"); null when unknown */
+  now: z.string().max(300).nullable(),
+  /** 1: started by the agent; 2 and more: by another subagent */
+  depth: z.number().int().min(1),
+})
+export type Subagent = z.infer<typeof Subagent>
 
 /** One entry of an agent's transcript as clients show it (parsed from the CLI's transcript file, never the screen). */
 export const TranscriptItem = z.object({
