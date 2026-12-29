@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmSync, statSync, truncateSync, appendFileSync, writeFileSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import {
+  DEFAULT_MEMORY_MB,
   type Agent,
   type AgentCli,
   AgentLimits,
@@ -276,6 +277,7 @@ export class Agents {
 
   private toAgent(r: Record<string, unknown>): Agent {
     const a = rowToAgent(r)
+    if (a.limits.memoryMaxMb === DEFAULT_MEMORY_MB) a.limits.memoryMaxMb = this.core.config.chatMemoryMb
     return { ...a, subagentsRunning: this.subagents.running(a.id) }
   }
 

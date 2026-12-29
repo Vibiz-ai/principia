@@ -25,6 +25,7 @@ import { Library } from './library.ts'
 import { ensurePrivateDir, isOwnerToken, removeOwnerToken, writeOwnerToken } from './local-auth.ts'
 import { createLogger, type Level } from './log.ts'
 import type { ImporterApi, PeopleApi } from './plugins.ts'
+import { type FetchLike, RelayClient } from './relay-client.ts'
 import { Projects } from './projects.ts'
 import { Queue } from './queue.ts'
 import { Redactor } from './redact.ts'
@@ -61,6 +62,8 @@ export interface PrincipiadOptions {
   runtimeExec?: RuntimeExec
   /** how logins run their CLIs (tests pass a fake) */
   loginExec?: LoginExec
+  /** tests answer for the relay */
+  relayFetch?: FetchLike
   /** tests: a transcriber double */
   voice?: Voice
   diskUsedPct?: (path: string) => number
@@ -123,7 +126,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   const github = new GitHubRepos(o.loginExec ?? systemLoginExec, core.config.ghBin, () => clock.now())
   const voice = o.voice ?? new Voice(voiceEngines(core.config), (m, e) => log.warn(m, e))
   const startedAt = clock.now()
-  devices.identity()
+  const { relayUrl, serverId } = devices.identity()
 
   const services: Services = {
     core,
@@ -146,6 +149,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     github,
     voice,
     images: new Images(core.config.imagesDir),
+    relay: relayUrl ? new RelayClient({ relayUrl, signer: devices.keyPairs().sign, serverId, ...(o.relayFetch ? { fetchImpl: o.relayFetch } : {}) }) : null,
     importer: o.importer ?? null,
     people: null,
     startedAt,

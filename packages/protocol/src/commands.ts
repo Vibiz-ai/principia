@@ -52,6 +52,8 @@ import {
   TimeZone,
   CronExpr,
   Subagent,
+  VmResize,
+  VmStatus,
   TranscriptItem,
   Worktree,
 } from './entities.ts'
@@ -131,6 +133,25 @@ export const VOICE_MAX_PARTS = 120
 export const COMMANDS = [
   // ---- status ------------------------------------------------------------------------------------------------
   cmd({ name: 'status', summary: 'Server, daemon, queue, agents and runtimes at a glance', args: empty, result: ServerStatus, scope: 'agent', ...read }),
+  cmd({
+    name: 'server.size',
+    summary: "Whether the VM's size can be changed from here, the size it has and any change going on",
+    args: empty,
+    /** null: this VM is not one the relay can change */
+    result: z.object({ vm: VmStatus.nullable() }),
+    scope: 'owner',
+    ...read,
+  }),
+  cmd({
+    name: 'server.resize',
+    summary: 'Change the size of the VM: it goes off for a few minutes and comes back with its files and chats. Only from a paired device',
+    args: VmResize,
+    result: VmStatus,
+    scope: 'owner',
+    approval: 'none',
+    mutates: true,
+    idempotent: true,
+  }),
   cmd({ name: 'server.machine', summary: "The server's CPU, memory and disk: how big it is and how much is in use", args: empty, result: MachineInfo, scope: 'owner', ...read }),
 
   // ---- voice -------------------------------------------------------------------------------------------------

@@ -100,9 +100,12 @@ export const AgentLimits = z.object({
   stuckAfterMin: z.number().int().min(1).max(24 * 60).default(20),
   /** daily spend ceiling in USD measured from hook/transcript usage; null = the server default */
   dailyBudgetUsd: z.number().min(0).nullable().default(null),
-  /** systemd-run --scope -p MemoryMax for this agent's process tree (12 GB: real repos' builds and tests need it) */
+  /** systemd-run --scope -p MemoryMax for this agent's process tree. The default stands for chatMemoryMb: it grows with the VM */
   memoryMaxMb: z.number().int().min(256).max(65536).default(12288),
 })
+export const DEFAULT_MEMORY_MB = 12288
+/** What one agent may use when nobody set a limit: three quarters of the machine, the rest is for the system and Principia. */
+export const chatMemoryMb = (totalBytes: number): number => Math.min(65536, Math.max(4096, Math.floor((totalBytes / 1024 ** 3) * 0.75) * 1024))
 export type AgentLimits = z.infer<typeof AgentLimits>
 
 /** Who started an agent. */
@@ -738,6 +741,26 @@ export const MachineInfo = z.object({
   cloud: z.object({ provider: z.literal('Google Cloud'), machineType: z.string(), zone: z.string() }).nullable(),
 })
 export type MachineInfo = z.infer<typeof MachineInfo>
+
+/** The sizes a VM can be given from the app, smallest first. */
+export const VM_SIZES = [
+  { type: 'e2-standard-2', cores: 2, memoryGb: 8 },
+  { type: 'e2-standard-4', cores: 4, memoryGb: 16 },
+  { type: 'e2-standard-8', cores: 8, memoryGb: 32 },
+  { type: 'e2-highmem-8', cores: 8, memoryGb: 64 },
+  { type: 'e2-standard-16', cores: 16, memoryGb: 64 },
+  { type: 'e2-highmem-16', cores: 16, memoryGb: 128 },
+  { type: 'e2-standard-32', cores: 32, memoryGb: 128 },
+] as const
+export const VmStatus = z.object({
+  type: z.string(),
+  /** the size it is changing to now */
+  changingTo: z.string().nullable(),
+  /** why the last change did not work */
+  error: z.string().nullable(),
+})
+export type VmStatus = z.infer<typeof VmStatus>
+export const VmResize = z.object({ type: z.enum(VM_SIZES.map((s) => s.type)) })
 
 /** v1 migration: what the importer found in hive.db (read-only) and what it proposes. */
 export const ImportPlanItem = z.object({
