@@ -190,7 +190,7 @@ export function buildHandlers(s: Services): HandlerTable {
       return { items: await s.logins.list() }
     },
     async 'connector.list'() {
-      return { items: s.connectors.list() }
+      return { items: s.connectors.list(), callbackUrl: s.connectors.callbackUrl() }
     },
     async 'connector.connect'(a) {
       return s.connectors.connect(a)

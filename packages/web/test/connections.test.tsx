@@ -304,6 +304,32 @@ describe('Connections: apps', () => {
     vi.unstubAllGlobals()
   })
 
+  it('Slack: opens the filled-in app page, checks what is pasted, then signs in', async () => {
+    const opened = vi.fn()
+    vi.stubGlobal('open', opened)
+    const m = setup({
+      'connector.list': () => ({ items: [], callbackUrl: 'https://relay.example/oauth/callback' }),
+      'connector.connect': () => ({ connector: linear({ slug: 'slack', name: 'Slack', state: 'waiting' }), authUrl: 'https://slack.com/oauth/v2_user/authorize?x=1' }),
+    })
+    renderWith(m.client, <Connections />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect Slack' }))
+    const form = screen.getByRole('form', { name: 'Connect Slack' })
+    fireEvent.click(within(form).getByRole('button', { name: 'Create the Slack app' }))
+    const manifest = JSON.parse(new URL(opened.mock.calls[0]![0]).searchParams.get('manifest_json')!)
+    expect(manifest.oauth_config.redirect_urls).toEqual(['https://relay.example/oauth/callback'])
+    expect(manifest.settings.is_mcp_enabled).toBe(true)
+    expect(manifest.oauth_config.scopes.user).toEqual(expect.arrayContaining(['chat:write', 'im:write', 'search:read.public']))
+    const set = (l: string, value: string) => fireEvent.change(within(form).getByLabelText(l), { target: { value } })
+    set('Client ID', 'A123')
+    expect(within(form).getByText(/two numbers/)).toBeTruthy()
+    set('Client ID', ' 12.34 ')
+    set('Client Secret', 'c'.repeat(32))
+    fireEvent.submit(form)
+    await waitFor(() => expect(m.callsOf('connector.connect')[0]?.args).toEqual({ slug: 'slack', clientId: '12.34', clientSecret: 'c'.repeat(32) }))
+    await waitFor(() => expect(opened).toHaveBeenCalledTimes(2))
+    vi.unstubAllGlobals()
+  })
+
   it('adds any other app by its address and key', async () => {
     const m = setup({ 'connector.connect': () => ({ connector: linear({ slug: 'my-tools', name: 'My tools!', auth: 'key' }), authUrl: null }) })
     renderWith(m.client, <Connections />)

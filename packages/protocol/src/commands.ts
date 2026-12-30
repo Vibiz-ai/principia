@@ -752,7 +752,8 @@ export const COMMANDS = [
     name: 'connector.list',
     summary: 'The apps (Linear, Notion, …) agents on this server can use, and sign-ins under way',
     args: empty,
-    result: z.object({ items: z.array(Connector) }),
+    /** callbackUrl: where sign-ins come back, for an app whose client the owner makes (Slack) */
+    result: z.object({ items: z.array(Connector), callbackUrl: z.string().optional() }),
     scope: 'owner',
     ...read,
   }),
@@ -766,6 +767,9 @@ export const COMMANDS = [
       name: z.string().trim().min(1).max(60).optional(),
       /** an API key or token, for apps without a sign-in page */
       key: z.string().trim().min(1).max(8192).optional(),
+      /** the owner's own OAuth client, for apps that register none (Slack); remembered once it worked */
+      clientId: z.string().trim().min(1).max(500).optional(),
+      clientSecret: z.string().trim().min(1).max(500).optional(),
     }),
     result: z.object({ connector: Connector, authUrl: z.string().nullable() }),
     scope: 'owner',

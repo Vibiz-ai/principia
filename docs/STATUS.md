@@ -42,7 +42,8 @@ Connections → Logins.
 - **Apps** (Connections, on the Mac and in the browser): connect Linear, Notion, thelastapi… once for every agent, Claude and Codex, or
   any MCP server by its address. principiad signs in and keeps the login (`server/src/connectors.ts`); agents reach the app at
   `/v1/mcp/<slug>` with their own token. The sign-in comes back through the relay (`/oauth/callback`), which cannot use it: the PKCE
-  verifier stays on the server. New chats get it; an open one after Stop and Resume. Not for sandboxed agents. Only finish a sign-in
+  verifier stays on the server. Slack takes only a workspace's own app: the owner makes it from a filled-in page and pastes its
+  client id and secret. New chats get it; an open one after Stop and Resume. Not for sandboxed agents. Only finish a sign-in
   you started yourself: like any device login, a link somebody else sends you would connect your account to their server.
 - **Connections**: how big the VM is and how full (CPU, RAM, disk, machine type), logins on the server, devices (pair by QR or link, revoke), coworkers (invite link or code, join,
   remove), this server.
