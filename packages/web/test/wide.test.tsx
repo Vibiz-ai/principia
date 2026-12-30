@@ -95,14 +95,38 @@ describe('a wide window', () => {
     expect(m.callsOf('agent.clear')).toHaveLength(1)
   })
 
+  it('right-click on a chat: rename, pin, done; no extra buttons on the row', async () => {
+    const m = setup({ 'agent.pin': () => agent({ pinnedAt: '2026-12-18T09:02:00.000Z' }) })
+    renderWith(m.client, <App />)
+    const chats = screen.getByRole('navigation', { name: 'Chats' })
+    const row = (await within(chats).findByText('fix-bug')).closest('a')!
+    expect(within(chats).queryByRole('button', { name: /Rename/ })).toBeNull()
+    fireEvent.contextMenu(row, { clientX: 40, clientY: 90 })
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Rename', 'Pin', 'Done'])
+    expect(document.activeElement?.textContent).toBe('Rename')
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.contextMenu(row)
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.contextMenu(row)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Pin' }))
+    await waitFor(() => expect(m.callsOf('agent.pin').map((c) => c.args)).toEqual([{ agentId: ids.agent, pinned: true }]))
+    fireEvent.contextMenu(row)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Done' }))
+    await waitFor(() => expect(m.callsOf('agent.clear')).toHaveLength(1))
+  })
+
   it('renames a chat from the sidebar: Enter or a click elsewhere saves, Escape does not', async () => {
     let name = 'fix-bug'
     const m = setup({ 'agent.list': (a) => page(a.pinned ? [] : [agent({ name })]), 'agent.update': (a) => agent({ name: (name = a.name) }) })
     renderWith(m.client, <App />)
     const chats = screen.getByRole('navigation', { name: 'Chats' })
     const type = async (from: string, to: string) => {
-      fireEvent.click(await within(chats).findByRole('button', { name: `Rename: ${from}` }))
+      fireEvent.contextMenu(await within(chats).findByText(from))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
       const box = within(chats).getByRole('textbox', { name: `New name for ${from}` })
+      expect(document.activeElement).toBe(box)
       fireEvent.change(box, { target: { value: to } })
       return box
     }

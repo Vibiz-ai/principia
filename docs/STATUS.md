@@ -32,7 +32,7 @@ Connections → Logins.
 - **Terminal or chat**: a running chat opens in its terminal; Connections (Settings on the phone) can make it open as
   chat, per device. The device in front sets the terminal's size.
 - **Chat names**: a chat nobody named takes the title Claude Code gives its session (Codex has none: the first words stay).
-  A name you choose stays. Rename: click the name on top, or the pencil on a chat in the sidebar.
+  A name you choose stays. Rename: click the name on top, or right-click a chat in the sidebar (Rename, Pin, Done).
 - **Chat menu** (long-press, or the header): rename, picture (a routine's picture carries to its next runs),
   stop / resume.
 - **Pin** a chat (own section under "Needs you"); **Later**: send a message at a time (clock by Send);
