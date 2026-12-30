@@ -29,15 +29,42 @@ export interface CatalogApp {
   about: string
   /** open without a login */
   open?: boolean
+  /** takes no unknown clients: the owner makes the app's own client once, in their account, and pastes its id and secret */
+  ownClient?: { scopes: readonly string[] }
+}
+
+/** What Slack's MCP tools use (docs.slack.dev/ai/slack-mcp-server): read, search and send as the person who allows it. */
+const SLACK_SCOPES = [
+  ...['channels', 'groups', 'im', 'mpim'].flatMap((c) => [`${c}:history`, `${c}:read`, `${c}:write`]),
+  ...['public', 'private', 'im', 'mpim', 'files', 'users'].map((c) => `search:read.${c}`),
+  ...['canvases', 'files', 'lists', 'pins', 'reactions', 'todos'].flatMap((c) => [`${c}:read`, `${c}:write`]),
+  'chat:write',
+  'emoji:read',
+  'users:read',
+  'users:read.email',
+]
+
+/**
+ * Slack's "create an app" page with everything filled in. Slack lets only marketplace apps and a workspace's own apps
+ * use its MCP server, so one app of ours cannot serve everybody: each workspace makes its own.
+ */
+export function slackAppPage(callbackUrl: string): string {
+  const manifest = {
+    display_information: { name: 'Principia', description: 'Your Principia agents read and send messages as you' },
+    oauth_config: { redirect_urls: [callbackUrl], scopes: { user: SLACK_SCOPES } },
+    settings: { org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false, is_mcp_enabled: true },
+  }
+  return `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(manifest))}`
 }
 
 /**
  * The apps offered by name. Each accepts a sign-in from any Principia (open client registration, checked 2026-12-30);
- * apps that only let approved clients in (Slack, Figma, Vercel, Intercom, HubSpot, Canva…) are not here.
+ * apps that only let approved clients in (Figma, Vercel, Intercom, HubSpot, Canva…) are not here.
  */
 export const CONNECTOR_CATALOG: readonly CatalogApp[] = [
   { slug: 'thelastapi', name: 'thelastapi', url: 'https://thelastapi.dev/mcp', about: 'Deploy, databases, email, payments, ads and web data' },
   { slug: 'linear', name: 'Linear', url: 'https://mcp.linear.app/mcp', about: 'Issues, projects and cycles' },
+  { slug: 'slack', name: 'Slack', url: 'https://mcp.slack.com/mcp', about: 'Read, search and send messages as you', ownClient: { scopes: SLACK_SCOPES } },
   { slug: 'notion', name: 'Notion', url: 'https://mcp.notion.com/mcp', about: 'Pages, docs and databases' },
   { slug: 'sentry', name: 'Sentry', url: 'https://mcp.sentry.dev/mcp', about: 'Errors and performance' },
   { slug: 'stripe', name: 'Stripe', url: 'https://mcp.stripe.com', about: 'Payments, customers and subscriptions' },

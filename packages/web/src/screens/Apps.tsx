@@ -2,7 +2,7 @@
  * Apps agents can use (Linear, Notion, …), connected once for every agent of either CLI: pick one, sign in on its own
  * page, done. "Add your own" takes any MCP server's address.
  */
-import { CONNECTOR_CATALOG, type Connector } from '@principia/protocol'
+import { CONNECTOR_CATALOG, slackAppPage, type Connector } from '@principia/protocol'
 import { useRef, useState, type FormEvent } from 'react'
 import { useAction, useEvents, useQuery } from '../lib/hooks.tsx'
 import { useWhere } from '../lib/servers.tsx'
@@ -45,6 +45,9 @@ export function Apps() {
   const where = useWhere()
   const [query, setQuery] = useState('')
   const [adding, setAdding] = useState(false)
+  /** Slack: its own app first. What was pasted stays here, so a second try does not start over */
+  const [setup, setSetup] = useState(false)
+  const [client, setClient] = useState({ id: '', secret: '' })
   const [confirm, setConfirm] = useState<string | null>(null)
   /** sign-in pages opened from here, to open again */
   const [pages, setPages] = useState<Record<string, string>>({})
@@ -61,7 +64,7 @@ export function Apps() {
   const find = query.trim().toLowerCase()
   const more = CONNECTOR_CATALOG.filter((a) => !has.has(a.slug) && (!find || `${a.name} ${a.about}`.toLowerCase().includes(find)))
 
-  const connect = async (args: { slug: string; address?: string; name?: string; key?: string }) => {
+  const connect = async (args: { slug: string; address?: string; name?: string; key?: string; clientId?: string; clientSecret?: string }) => {
     const r = await action.run(`connect:${args.slug}:${n.current}`, 'connector.connect', args)
     if (r?.status !== 'ok') return false
     n.current++
@@ -118,7 +121,7 @@ export function Apps() {
               ) : c.state !== 'connected' ? (
                 <div className="actions tight">
                   {c.auth === 'key' ? null : (
-                    <Button small kind="primary" busy={connecting(c.slug)} aria-label={`Connect ${c.name} again`} onClick={() => void connect({ slug: c.slug })}>
+                    <Button small kind="primary" busy={connecting(c.slug)} aria-label={`Connect ${c.name} again`} onClick={() => (c.state === 'failed' && BY_SLUG.get(c.slug)?.ownClient ? setSetup(true) : void connect({ slug: c.slug }))}>
                       Connect
                     </Button>
                   )}
@@ -145,6 +148,16 @@ export function Apps() {
         </ul>
       ) : null}
       {fresh ? <p className="note small">New chats have it. For a chat that is already open: Stop, then Resume.</p> : null}
+      {setup ? (
+        <SlackSetup
+          callbackUrl={q.data?.callbackUrl}
+          client={client}
+          onClient={setClient}
+          busy={connecting('slack')}
+          onConnect={async () => (await connect({ slug: 'slack', clientId: client.id.trim(), clientSecret: client.secret.trim() })) && setSetup(false)}
+          onClose={() => setSetup(false)}
+        />
+      ) : null}
       <div className="apps-tools">
         <label className="apps-search">
           <SearchIcon size={16} />
@@ -158,7 +171,7 @@ export function Apps() {
       <ul className="apps">
         {more.map((a) => (
           <li key={a.slug}>
-            <button type="button" className="app-card" aria-label={`Connect ${a.name}`} disabled={connecting(a.slug)} aria-busy={connecting(a.slug) || undefined} onClick={() => void connect({ slug: a.slug })}>
+            <button type="button" className="app-card" aria-label={`Connect ${a.name}`} disabled={connecting(a.slug)} aria-busy={connecting(a.slug) || undefined} onClick={() => (a.ownClient ? setSetup(true) : void connect({ slug: a.slug }))}>
               <AppLogo slug={a.slug} name={a.name} />
               <span className="app-text">
                 <span className="app-name">{a.name}</span>
@@ -171,6 +184,51 @@ export function Apps() {
       </ul>
       {find && !more.length ? <p className="muted small">No app called that here. If it has an MCP address, use Add your own.</p> : null}
     </section>
+  )
+}
+
+/** Slack only lets a workspace's own app in: make it (all filled in), paste its id and secret, then sign in. */
+function SlackSetup({ callbackUrl, client, onClient, busy, onConnect, onClose }: { callbackUrl: string | undefined; client: { id: string; secret: string }; onClient: (c: { id: string; secret: string }) => void; busy: boolean; onConnect: () => Promise<unknown>; onClose: () => void }) {
+  const id = client.id.trim()
+  const secret = client.secret.trim()
+  const badId = !!id && !/^\d+\.\d+$/.test(id)
+  const badSecret = !!secret && !/^[0-9a-f]{32}$/i.test(secret)
+  return (
+    <form
+      className="card add-app"
+      aria-label="Connect Slack"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void onConnect()
+      }}
+    >
+      <div className="app-setup-head">
+        <AppLogo slug="slack" name="Slack" />
+        <p className="soft small">Slack only lets in apps that belong to your workspace, so you make one, once. It is already filled in.</p>
+      </div>
+      <ol className="app-steps">
+        <li>
+          <span>Open Slack, pick your workspace, then Next and Create.</span>
+          <Button small disabled={!callbackUrl} onClick={() => callbackUrl && open(slackAppPage(callbackUrl))}>
+            Create the Slack app
+          </Button>
+        </li>
+        <li>On the page that opens, under App Credentials, copy these two:</li>
+      </ol>
+      <input className="input mono" aria-label="Client ID" placeholder="Client ID" autoComplete="off" spellCheck={false} value={client.id} onChange={(e) => onClient({ ...client, id: e.target.value })} />
+      {badId ? <p className="fail small">The Client ID is two numbers with a dot between them.</p> : null}
+      <input className="input mono" type="password" aria-label="Client Secret" placeholder="Client Secret" autoComplete="off" value={client.secret} onChange={(e) => onClient({ ...client, secret: e.target.value })} />
+      {badSecret ? <p className="fail small">The Client Secret is 32 letters and numbers. (Not the Signing Secret.)</p> : null}
+      <p className="muted small">Agents will read and send messages as you.</p>
+      <div className="actions">
+        <Button kind="primary" small type="submit" disabled={!id || !secret || badId || badSecret} busy={busy}>
+          Connect Slack
+        </Button>
+        <Button small onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   )
 }
 

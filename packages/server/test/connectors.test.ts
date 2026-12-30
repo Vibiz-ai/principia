@@ -206,6 +206,47 @@ describe('connected apps', () => {
     expect(h.srv.services.connectors.ready()).toEqual([])
   })
 
+  it('Slack: the owner’s own client, its secret kept, and reused when it must be signed in to again', async () => {
+    const posts: URLSearchParams[] = []
+    let good = 'a'.repeat(32)
+    h = await harness({
+      connectorFetch: async (url, i) => {
+        const u = new URL(url)
+        if (u.pathname.startsWith('/.well-known/oauth-protected-resource')) return json({ resource: 'https://mcp.slack.com', authorization_servers: ['https://mcp.slack.com'], scopes_supported: ['admin'] })
+        if (u.pathname.startsWith('/.well-known/oauth-authorization-server')) return json({ issuer: 'https://mcp.slack.com', authorization_endpoint: 'https://slack.com/oauth/v2_user/authorize', token_endpoint: 'https://slack.com/api/oauth.v2.user.access', code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['client_secret_post'] })
+        if (u.pathname === '/api/oauth.v2.user.access') {
+          const q = new URLSearchParams(String(i!.body))
+          posts.push(q)
+          // Slack answers 200 either way
+          return q.get('client_secret') === good ? json({ ok: true, access_token: 'xoxp-the-token', token_type: 'Bearer' }) : json({ ok: false, error: 'bad_client_secret' })
+        }
+        if (new Headers(i?.headers).get('authorization') !== 'Bearer xoxp-the-token') return json({}, 401)
+        const m = JSON.parse(String(i!.body))
+        return m.id === undefined ? new Response(null, { status: 202 }) : json({ jsonrpc: '2.0', id: m.id, result: m.method === 'tools/list' ? { tools: [{ name: 'slack_send_message' }] } : { protocolVersion: '2025-06-18' } })
+      },
+    })
+    const back = async (authUrl: string) => {
+      const state = new URL(authUrl).searchParams.get('state')!
+      await h.srv.app('tcp').request(`/oauth/callback?state=${state}&code=c`)
+      return until(() => connector('slack'), (c: any) => c.state !== 'waiting')
+    }
+    expect((await h.ok('connector.list')).callbackUrl).toBe(`${h.config.agentUrl}/oauth/callback`)
+    expect(JSON.stringify(await h.call('connector.connect', { slug: 'slack' }))).toMatch(/client id and secret/)
+    const wrong = await h.ok('connector.connect', { slug: 'slack', clientId: '1.2', clientSecret: 'b'.repeat(32) })
+    expect(await back(wrong.authUrl)).toMatchObject({ state: 'failed', error: expect.stringMatching(/Copy them again/) })
+
+    const r = await h.ok('connector.connect', { slug: 'slack', clientId: '1.2', clientSecret: good })
+    const q = new URL(r.authUrl).searchParams
+    expect([q.get('client_id'), q.has('code_challenge')]).toEqual(['1.2', false])
+    expect(q.get('scope')).toContain('chat:write')
+    expect(q.get('scope')).not.toContain('admin')
+    expect(await back(r.authUrl)).toMatchObject({ state: 'connected', tools: 1 })
+    expect([posts.at(-1)!.get('client_id'), posts.at(-1)!.has('code_verifier')]).toEqual(['1.2', false])
+    // again later: nothing to paste
+    expect((await h.ok('connector.connect', { slug: 'slack' })).authUrl).toContain('client_id=1.2')
+    expect(JSON.stringify([h.logs, await h.ok('audit.list'), await h.ok('connector.list')])).not.toMatch(/xoxp|aaaaaaaa|bbbbbbbb/)
+  })
+
   it('with a relay, collects the answer from it', async () => {
     const app = fakeApp()
     let answer: unknown = null

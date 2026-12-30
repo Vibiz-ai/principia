@@ -439,6 +439,9 @@ html.desktop button, html.desktop a, html.desktop input, html.desktop textarea {
 .app-name { font-weight: 600; }
 .app-go { flex: none; font-size: 13px; font-weight: 600; color: var(--soft); }
 .app-card:hover .app-go { color: var(--ink); }
+.app-setup-head { display: flex; align-items: center; gap: 12px; }
+.app-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+.app-steps li > span { display: block; margin-bottom: 8px; }
 .add-app { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
 .bubble-later { background: none; border-style: dashed; border-color: rgba(255, 255, 255, 0.22); color: var(--soft); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }

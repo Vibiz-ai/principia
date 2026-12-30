@@ -38,6 +38,7 @@ interface SignIn {
   connector: Connector
   state: string
   verifier: string
+  pkce: boolean
   issuer: string
   issRequired: boolean
   redirectUri: string
@@ -118,6 +119,11 @@ export class Connectors {
     return this.signIns.get(slug)?.connector ?? this.failed.get(slug) ?? (r ? this.toConnector(r) : null)
   }
 
+  /** where the browser comes back to */
+  callbackUrl(): string {
+    return new URL(OAUTH_CALLBACK_PATH, this.relay?.url ?? this.core.config.agentUrl).toString()
+  }
+
   list(): Connector[] {
     const slugs = new Set([...this.core.db.all<{ slug: string }>('SELECT slug FROM connectors ORDER BY connected_at').map((r) => r.slug), ...this.signIns.keys(), ...this.failed.keys()])
     return [...slugs].map((s) => this.find(s)!)
@@ -143,7 +149,7 @@ export class Connectors {
 
   // ---- connect -------------------------------------------------------------------------------------------------
 
-  async connect(a: { slug: string; address?: string | undefined; name?: string | undefined; key?: string | undefined }): Promise<{ connector: Connector; authUrl: string | null }> {
+  async connect(a: { slug: string; address?: string | undefined; name?: string | undefined; key?: string | undefined; clientId?: string | undefined; clientSecret?: string | undefined }): Promise<{ connector: Connector; authUrl: string | null }> {
     const app = CONNECTOR_CATALOG.find((c) => c.slug === a.slug)
     const had = this.row(a.slug)
     if (app && a.address && a.address !== app.url) throw new PrincipiaError('conflict', `${app.name} is already an app in the list; pick another name`)
@@ -151,6 +157,9 @@ export class Connectors {
     if (!url) throw new PrincipiaError('invalid_args', `no app called ${a.slug}; give its address`)
     if (!app && had && a.address && a.address !== String(had.url)) throw new PrincipiaError('conflict', `${a.slug} is already connected to another address; pick another name`)
     const u = safeUrl(url, 'the address')
+    // the owner's own client: given now, or the one that worked before
+    const own = a.clientId ? { id: a.clientId, ...(a.clientSecret ? { secret: a.clientSecret } : {}) } : app?.ownClient && had ? this.secret(a.slug).client : undefined
+    if (app?.ownClient && !own?.secret) throw new PrincipiaError('invalid_args', `${app.name} needs the client id and secret of an app in your own account`)
     this.drop(a.slug)
     const base = { slug: a.slug, name: app?.name ?? a.name ?? (had ? String(had.name) : a.slug), url: u.toString() }
 
@@ -163,15 +172,18 @@ export class Connectors {
     // an app of the owner's own that asks for no login
     if (!app && first.ok) return { connector: this.save({ ...base, auth: 'none' }, {}, await this.hello(base.url, {})), authUrl: null }
     if (!app && first.status !== 401) throw new PrincipiaError('unavailable', `that address does not answer like an MCP server (HTTP ${first.status})`)
-    return this.signIn(base, first.headers.get('www-authenticate') ?? '')
+    return this.signIn(base, first.headers.get('www-authenticate') ?? '', own, app?.ownClient?.scopes)
   }
 
-  private async signIn(base: { slug: string; name: string; url: string }, challenge: string): Promise<{ connector: Connector; authUrl: string }> {
-    const { meta, resource, scopes } = await this.discover(base, challenge)
-    const redirectUri = new URL(OAUTH_CALLBACK_PATH, this.relay?.url ?? this.core.config.agentUrl).toString()
-    const client = await this.register(base.name, meta, redirectUri)
+  private async signIn(base: { slug: string; name: string; url: string }, challenge: string, own?: { id: string; secret?: string }, ownScopes?: readonly string[]): Promise<{ connector: Connector; authUrl: string }> {
+    const { meta, resource, scopes: offered } = await this.discover(base, challenge)
+    const scopes = ownScopes ? [...ownScopes] : offered
+    const redirectUri = this.callbackUrl()
+    const client = own ? ownClient(own, meta) : await this.register(base.name, meta, redirectUri)
     const state = `${this.serverId}.${b64u(32)}`
     const verifier = b64u(48)
+    // Slack refuses PKCE to an app not switched to a public client; there the client's secret, which only we hold, guards the code
+    const pkce = !ownScopes
     const page = safeUrl(meta.authorization_endpoint, 'the sign-in page')
     const asked = scopes?.length && meta.scopes_supported?.includes('offline_access') ? [...new Set([...scopes, 'offline_access'])] : scopes
     const q: Record<string, string | undefined> = {
@@ -179,8 +191,8 @@ export class Connectors {
       client_id: client.id,
       redirect_uri: redirectUri,
       state,
-      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
-      code_challenge_method: 'S256',
+      code_challenge: pkce ? createHash('sha256').update(verifier).digest('base64url') : undefined,
+      code_challenge_method: pkce ? 'S256' : undefined,
       scope: asked?.length ? asked.join(' ') : undefined,
       resource,
     }
@@ -192,6 +204,7 @@ export class Connectors {
       connector,
       state,
       verifier,
+      pkce,
       issuer: meta.issuer,
       issRequired: meta.authorization_response_iss_parameter_supported === true,
       redirectUri,
@@ -309,8 +322,8 @@ export class Connectors {
     try {
       if (a.iss !== null ? a.iss !== s.issuer : s.issRequired) throw new PrincipiaError('forbidden', 'The answer did not come from the right sign-in page.')
       if (!a.code) throw new PrincipiaError('forbidden', a.error === 'access_denied' || !a.error ? 'You did not allow it.' : `${name} said: ${a.error}`)
-      const got = await this.token(s.secret, { grant_type: 'authorization_code', code: a.code, redirect_uri: s.redirectUri, code_verifier: verifier })
-      if (got === 'refused') throw new PrincipiaError('unavailable', `${name} did not accept the sign-in. Try again.`)
+      const got = await this.token(s.secret, { grant_type: 'authorization_code', code: a.code, redirect_uri: s.redirectUri, ...(s.pkce ? { code_verifier: verifier } : {}) })
+      if ('refused' in got) throw new PrincipiaError('unavailable', /secret|client/.test(got.refused) ? `${name} did not accept the client id and secret. Copy them again.` : `${name} did not accept the sign-in${got.refused ? ` (${got.refused})` : ''}. Try again.`)
       const secret: Secret = { ...s.secret, ...got }
       const tools = await this.hello(url, secret)
       // canceled or started again while we asked
@@ -369,7 +382,7 @@ export class Connectors {
 
   // ---- tokens --------------------------------------------------------------------------------------------------
 
-  private async token(s: Secret & { client: Client; tokenUrl: string }, grant: Record<string, string>): Promise<Pick<Secret, 'access' | 'refresh' | 'expiresAt'> | 'refused'> {
+  private async token(s: Secret & { client: Client; tokenUrl: string }, grant: Record<string, string>): Promise<Pick<Secret, 'access' | 'refresh' | 'expiresAt'> | { refused: string }> {
     const { client } = s
     const body = new URLSearchParams({ ...grant, ...(s.resource ? { resource: s.resource } : {}) })
     const headers: Record<string, string> = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }
@@ -382,7 +395,7 @@ export class Connectors {
     if (!r || r.status >= 500 || r.status === 429) throw new PrincipiaError('unavailable', 'the sign-in server did not answer')
     const j = (await r.json().catch(() => null)) as Record<string, unknown> | null
     const access = text(j?.access_token)
-    if (!r.ok || !access) return 'refused'
+    if (!r.ok || !access) return { refused: (text(j?.error) ?? '').replace(/[^\w .-]/g, '').slice(0, 80) }
     const ttl = Number(j!.expires_in)
     const refresh = text(j!.refresh_token)
     return { access, ...(refresh ? { refresh } : {}), ...(Number.isFinite(ttl) && ttl > 0 ? { expiresAt: this.core.clock.now() + ttl * 1000 } : {}) }
@@ -397,8 +410,8 @@ export class Connectors {
     if (running) return running
     const p = (async () => {
       const { client, tokenUrl, refresh } = cur
-      const got = client && tokenUrl && refresh ? await this.token({ ...cur, client, tokenUrl }, { grant_type: 'refresh_token', refresh_token: refresh }) : 'refused'
-      if (got === 'refused') throw this.signedOut(slug, used)
+      const got = client && tokenUrl && refresh ? await this.token({ ...cur, client, tokenUrl }, { grant_type: 'refresh_token', refresh_token: refresh }) : { refused: '' }
+      if ('refused' in got) throw this.signedOut(slug, used)
       const { expiresAt: _old, ...rest } = cur
       const next: Secret = { ...rest, ...got }
       this.core.db.run('UPDATE connectors SET secret = :secret WHERE slug = :slug AND secret = :before', { slug, secret: JSON.stringify(next), before: JSON.stringify(cur) })
@@ -504,6 +517,12 @@ export class Connectors {
     }
     return new Response(res.body, { status: res.status, headers })
   }
+}
+
+/** The owner's own client, with the way to show its secret that the app takes. */
+function ownClient(own: { id: string; secret?: string }, meta: Meta): Client {
+  if (!own.secret) return { id: own.id, method: 'none' }
+  return { id: own.id, secret: own.secret, method: meta.token_endpoint_auth_methods_supported?.includes('client_secret_post') ? 'client_secret_post' : 'client_secret_basic' }
 }
 
 /** The JSON-RPC answer to request `id`, from a JSON body or an event stream (read only as far as needed). */

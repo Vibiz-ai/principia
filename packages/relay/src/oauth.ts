@@ -1,7 +1,7 @@
 /**
  * App sign-ins (protocol connectors.ts): the app sends the browser to /oauth/callback here, and the server that
  * started it collects the answer once, with a signed call. Held in memory for ten minutes. The code alone is
- * worthless: exchanging it takes the PKCE verifier, which stays on that server.
+ * worthless: exchanging it takes the PKCE verifier (or, for Slack, the client secret), which stays on that server.
  */
 import { OAUTH_STATE, type OAuthAnswer } from '@principia/protocol'
 
