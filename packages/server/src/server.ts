@@ -9,6 +9,7 @@ import { Agents } from './agents.ts'
 import { Approvals } from './approvals.ts'
 import type { Caller, CallerRef } from './auth.ts'
 import { Backups } from './backups.ts'
+import { Connectors, type WebFetch } from './connectors.ts'
 import type { Config } from './config.ts'
 import type { Core } from './core.ts'
 import type { DaemonClient } from './daemon/types.ts'
@@ -64,6 +65,8 @@ export interface PrincipiadOptions {
   loginExec?: LoginExec
   /** tests answer for the relay */
   relayFetch?: FetchLike
+  /** tests answer for the connected apps */
+  connectorFetch?: WebFetch
   /** tests: a transcriber double */
   voice?: Voice
   diskUsedPct?: (path: string) => number
@@ -114,7 +117,8 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   const queue = new Queue(core)
   const projects = new Projects(core)
   const worktrees = new Worktrees(core, projects)
-  const agents = new Agents(core, { daemon: o.daemon, projects, worktrees, inbox, approvals, queue, diskUsedPct: o.diskUsedPct ?? diskUsedPct })
+  const connectors = new Connectors(core, o.connectorFetch)
+  const agents = new Agents(core, { daemon: o.daemon, projects, worktrees, inbox, approvals, queue, connectors, diskUsedPct: o.diskUsedPct ?? diskUsedPct })
   const routines = new Routines(core, { agents, projects, queue, inbox })
   const backups = new Backups(core, inbox)
   const laters = new Laters(core, { agents, inbox })
@@ -127,6 +131,9 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   const voice = o.voice ?? new Voice(voiceEngines(core.config), (m, e) => log.warn(m, e))
   const startedAt = clock.now()
   const { relayUrl, serverId } = devices.identity()
+
+  const relay = relayUrl ? new RelayClient({ relayUrl, signer: devices.keyPairs().sign, serverId, ...(o.relayFetch ? { fetchImpl: o.relayFetch } : {}) }) : null
+  connectors.wire(serverId, relay && relayUrl ? { url: relayUrl, answer: (state) => relay.oauthAnswer(state) } : null)
 
   const services: Services = {
     core,
@@ -149,7 +156,8 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     github,
     voice,
     images: new Images(core.config.imagesDir),
-    relay: relayUrl ? new RelayClient({ relayUrl, signer: devices.keyPairs().sign, serverId, ...(o.relayFetch ? { fetchImpl: o.relayFetch } : {}) }) : null,
+    relay,
+    connectors,
     importer: o.importer ?? null,
     people: null,
     startedAt,
@@ -192,7 +200,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
   const ownerCheck = (t: string | null): boolean => isOwnerToken(ownerToken, t)
   const dispatcher = new Dispatcher(core, { handlers: buildHandlers(services), approvals, agents, queue, resolveRef })
   const stream = new Stream({ core, agents, daemon: o.daemon, terminals, serverId: () => devices.identity().serverId, resolveBearer, isOwnerToken: ownerCheck })
-  const httpDeps = { dispatcher, agents, log, resolveBearer, isOwnerToken: ownerCheck, webDir: config.webDir, corsOrigins: config.corsOrigins }
+  const httpDeps = { dispatcher, agents, connectors, log, resolveBearer, isOwnerToken: ownerCheck, webDir: config.webDir, corsOrigins: config.corsOrigins }
   const tunnel = config.relayUrl
     ? new RelayTunnel({ core, devices, dispatcher, stream, relayUrl: config.relayUrl, keys: devices.keyPairs(), guests: services.people?.guestRelays ?? null })
     : null
@@ -337,6 +345,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
       if (ownerToken) removeOwnerToken(config.socketPath, ownerToken)
       tunnel?.close()
       logins.close()
+      connectors.close()
       stream.close()
       laters.stop()
       sessions.stop()

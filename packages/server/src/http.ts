@@ -7,9 +7,10 @@ import { existsSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
 import { Hono } from 'hono'
-import { HookRequest, MAX_REQUEST_BYTES, PROTOCOL_VERSION, PrincipiaError, HEADERS, API_PATHS, ERROR_CODES } from '@principia/protocol'
+import { HookRequest, MAX_REQUEST_BYTES, PROTOCOL_VERSION, PrincipiaError, HEADERS, API_PATHS, ERROR_CODES, OAUTH_CALLBACK_PATH, OAUTH_PAGE_HEADERS, oauthAnswerOf, oauthDonePage } from '@principia/protocol'
 import type { Caller } from './auth.ts'
 import type { Agents } from './agents.ts'
+import type { Connectors } from './connectors.ts'
 import type { Dispatcher } from './dispatch.ts'
 import type { Logger } from './log.ts'
 
@@ -18,6 +19,7 @@ export type Transport = 'unix' | 'tcp'
 export interface HttpDeps {
   dispatcher: Dispatcher
   agents: Agents
+  connectors: Connectors
   log: Logger
   /** bearer token -> caller (throws unauthorized / revoked) */
   resolveBearer: (token: string) => Caller
@@ -120,6 +122,29 @@ export function buildApp(d: HttpDeps, transport: Transport): Hono {
       if (err.code === 'internal') d.log.error('hook failed', { error: err })
       return c.json({ error: err.toJSON() }, ERROR_CODES[err.code].http as 400)
     }
+  })
+
+  // an agent's connected app (connectors.ts): its MCP client talks to this address with the agent's own token
+  app.all('/v1/mcp/:slug', async (c) => {
+    try {
+      const caller = callerFor(c.req.header(HEADERS.authorization))
+      if (caller.kind !== 'agent') throw new PrincipiaError('unauthorized', 'connected apps are for agents, with their own token')
+      if (caller.agent.sandboxed) throw new PrincipiaError('forbidden', 'a sandboxed agent has no connected apps')
+      const { method } = c.req
+      if (!['GET', 'POST', 'DELETE'].includes(method)) return c.body(null, 405)
+      return await d.connectors.forward(c.req.param('slug'), { method, headers: c.req.raw.headers, body: method === 'POST' ? await readBody(c.req.raw) : null, signal: c.req.raw.signal })
+    } catch (e) {
+      const err = PrincipiaError.from(e)
+      if (err.code === 'internal') d.log.error('connector call failed', { error: err })
+      return c.json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: err.message } }, ERROR_CODES[err.code].http as 400)
+    }
+  })
+
+  // an app's sign-in comes back here when this server has no relay
+  app.get(OAUTH_CALLBACK_PATH, (c) => {
+    const got = oauthAnswerOf(new URL(c.req.url).searchParams)
+    const ok = !!got && d.connectors.answer(got.state, got.answer)
+    return c.body(oauthDonePage(ok), ok ? 200 : 400, OAUTH_PAGE_HEADERS)
   })
 
   app.get('*', async (c) => {

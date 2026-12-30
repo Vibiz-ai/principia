@@ -43,6 +43,8 @@ export const RELAY_PATHS = {
   /** GET: the size of the server's own VM; POST /resize: change it */
   vm: '/v1/vm',
   vmResize: '/v1/vm/resize',
+  /** POST: collect the answer of an app sign-in (connectors.ts) */
+  oauthClaim: '/v1/oauth/claim',
 } as const
 
 export const MAILBOX_RETENTION_DAYS = 7

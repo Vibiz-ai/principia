@@ -22,12 +22,18 @@ import {
   RELAY_PATHS,
   RELAY_PROTOCOL,
   VmResize,
+  OAUTH_CALLBACK_PATH,
+  OAUTH_PAGE_HEADERS,
+  oauthAnswerOf,
+  OAuthClaim,
+  oauthDonePage,
   DeviceId,
   relayAuthString,
   type ErrorCode,
 } from '@principia/protocol'
 import { z } from 'zod'
 import { serverIdOfKey, sha256Hex, verifyDetached, verifyEnvelope } from './crypto.ts'
+import { OAuthAnswers } from './oauth.ts'
 import { SUPPORTED_PROVIDERS, type PushSender } from './push.ts'
 import type { RelayStore } from './store.ts'
 import type { Vms } from './vms.ts'
@@ -194,6 +200,20 @@ export function createRelayApp(opts: RelayAppOptions): Hono<Env> {
   const vms = () => opts.vms ?? fail('not_found', 'this relay does not manage VMs')
   app.get(RELAY_PATHS.vm, signed, async (c) => c.json(await vms().status(serverIdOfKey(c.get('key')))))
   app.post(RELAY_PATHS.vmResize, signed, async (c) => c.json(await vms().resize(serverIdOfKey(c.get('key')), parse(VmResize, c.get('raw')).type)))
+
+  // ---- app sign-ins ----
+
+  const answers = new OAuthAnswers(now)
+  app.get(OAUTH_CALLBACK_PATH, (c) => {
+    const got = oauthAnswerOf(new URL(c.req.url).searchParams)
+    if (got) answers.put(got.state, got.answer)
+    return c.body(oauthDonePage(!!got), got ? 200 : 400, OAUTH_PAGE_HEADERS)
+  })
+  app.post(RELAY_PATHS.oauthClaim, signed, (c) => {
+    const answer = answers.take(parse(OAuthClaim, c.get('raw')).state, serverIdOfKey(c.get('key')))
+    if (answer === 'forbidden') fail('forbidden', 'another server started this sign-in')
+    return c.json({ answer })
+  })
 
   // ---- retention ----
 

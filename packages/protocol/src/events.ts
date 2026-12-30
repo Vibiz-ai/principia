@@ -6,6 +6,7 @@
  */
 import { z } from 'zod'
 import { AccountInfo, Agent, Approval, Device, InboxItem, Later, LoginSession, PeerMessage, QueueState, Routine, Run, Share } from './entities.ts'
+import { Connector } from './connectors.ts'
 import { AgentId, DeviceId, Timestamp } from './ids.ts'
 
 export const EventBody = z.discriminatedUnion('type', [
@@ -31,6 +32,8 @@ export const EventBody = z.discriminatedUnion('type', [
   /** a login on the server moved (link shown, done, failed) */
   z.object({ type: z.literal('account.login'), login: LoginSession }),
   z.object({ type: z.literal('account.updated'), account: AccountInfo }),
+  /** an app was connected, signed out of, removed (connector null) or its sign-in moved */
+  z.object({ type: z.literal('connector.updated'), slug: z.string(), connector: Connector.nullable() }),
   z.object({ type: z.literal('terminal.writer'), agentId: AgentId, writer: z.string().nullable(), deviceId: DeviceId.nullable() }),
 ])
 export type EventBody = z.infer<typeof EventBody>

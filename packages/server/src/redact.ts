@@ -16,6 +16,7 @@ export const SECRET_ARG_FIELDS: Record<string, readonly string[]> = {
   // a recording never goes to the audit log
   'voice.transcribe': ['audio'],
   'image.upload': ['data'],
+  'connector.connect': ['key'],
 }
 
 /** Values shorter than this are not substituted (a secret "1" would redact every digit). */
@@ -23,17 +24,30 @@ const MIN_SECRET_LEN = 4
 
 export class Redactor {
   private values: string[] = []
+  private env: string[] = []
+  private connectors: string[] = []
 
   /** Replace the set of known secret values (all projects' env values). */
   setSecrets(values: Iterable<string>): void {
+    this.env = [...values]
+    this.rebuild()
+  }
+
+  /** the connected apps' logins (connectors.ts), kept apart so a change of env values does not forget them */
+  setConnectorSecrets(values: Iterable<string>): void {
+    this.connectors = [...values]
+    this.rebuild()
+  }
+
+  private rebuild(): void {
     const uniq = new Set<string>()
-    for (const v of values) if (v.length >= MIN_SECRET_LEN) uniq.add(v)
+    for (const v of [...this.env, ...this.connectors]) if (v.length >= MIN_SECRET_LEN) uniq.add(v)
     // longest first so a secret containing another is replaced whole
     this.values = [...uniq].sort((a, b) => b.length - a.length)
   }
 
   addSecret(v: string): void {
-    if (v.length >= MIN_SECRET_LEN && !this.values.includes(v)) this.setSecrets([...this.values, v])
+    if (v.length >= MIN_SECRET_LEN && !this.values.includes(v)) this.setSecrets([...this.env, v])
   }
 
   string(s: string): string {

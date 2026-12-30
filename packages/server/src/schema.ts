@@ -180,4 +180,11 @@ ALTER TABLE agents ADD COLUMN cleared_at TEXT;
   `
 ALTER TABLE agents ADD COLUMN auto_name INTEGER;
 `,
+  // 11: apps agents can use (connectors.ts). secret: the login (JSON), never returned or logged
+  `
+CREATE TABLE connectors (
+  slug TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, auth TEXT NOT NULL, state TEXT NOT NULL, error TEXT,
+  tools INTEGER, secret TEXT NOT NULL, connected_at TEXT NOT NULL
+);
+`,
 ]
