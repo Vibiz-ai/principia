@@ -4,11 +4,12 @@
  */
 import { chatStatus, isFinishedNews, STATUS_COLOR, STATUS_LABEL } from '@principia/link/status'
 import { TERMINAL_AGENT_STATES, type Agent, type InboxItem } from '@principia/protocol'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useAction } from '../lib/hooks.tsx'
 import { useChatData } from './chatData.ts'
 import { CheckIcon, ChevronIcon, ErrorLine, PencilIcon, SearchIcon, StatusIcon, XIcon, ago } from './kit.tsx'
 import { splitPinned } from './pins.ts'
+import { RowMenu } from './RowMenu.tsx'
 import { subagentCount } from './subagents.ts'
 
 const FINISHED_MAX = 60
@@ -22,6 +23,8 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
   const [query, setQuery] = useState('')
   const [finished, setFinished] = useState(false)
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
+  /** the chat that was right-clicked, and where */
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
   const search = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -78,10 +81,18 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
   const ready = top.filter((a) => !isWorking(a) && !finishedNow(a))
   const done = top.filter((a) => !isWorking(a) && finishedNow(a))
 
-  const clear = async (a: Agent) => {
-    await action.run(`clear:${a.id}`, 'agent.clear', { agentId: a.id })
+  const clear = async (a: Agent, cleared = true) => {
+    await action.run(`clear:${a.id}`, 'agent.clear', { agentId: a.id, cleared })
     d.inbox.reload()
     d.list.reload()
+  }
+  const pin = async (a: Agent) => {
+    if (await action.run(`pin:${a.id}`, 'agent.pin', { agentId: a.id, pinned: !a.pinnedAt })) d.list.reload()
+  }
+  const askOf = (a: Agent) => (isWorking(a) && !needsYou(a) ? undefined : asks.get(a.id))
+  const canClear = (a: Agent) => {
+    const ask = askOf(a)
+    return (!isWorking(a) || !!ask) && !ask?.approval && (!!ask || (!a.pinnedAt && !finishedNow(a)))
   }
 
   /** the field closes once: taking it away blurs it, which would save after Escape or twice after Enter */
@@ -102,12 +113,21 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
     if (await action.run(`rename:${a.id}:${name}`, 'agent.update', { agentId: a.id, name })) d.list.reload()
   }
 
+  const openMenu = (e: MouseEvent<HTMLElement>, a: Agent) => {
+    e.preventDefault()
+    // the keyboard's menu key has no pointer: open under the row
+    const r = e.currentTarget.getBoundingClientRect()
+    setMenu({ id: a.id, x: e.clientX || r.left + 38, y: e.clientY || r.bottom })
+  }
+  const closeMenu = useCallback(() => setMenu(null), [])
+  const menuChat = menu ? d.agents.get(menu.id) : undefined
+
   const row = (a: Agent) => {
-    const ask = isWorking(a) && !needsYou(a) ? undefined : asks.get(a.id)
+    const ask = askOf(a)
     const status = ask?.approval ? 'reply' : chatStatus(a)
     const open = renaming?.id === a.id
     return (
-      <li key={a.id} className={`tl${a.id === agentId ? ' on' : ''}${ask ? ' tl-ask' : ''}${open ? ' tl-editing' : ''}`}>
+      <li key={a.id} className={`tl${a.id === agentId ? ' on' : ''}${ask ? ' tl-ask' : ''}${open ? ' tl-editing' : ''}${menu?.id === a.id ? ' tl-menu' : ''}`}>
         {open ? (
           <input
             className="tl-rename"
@@ -125,7 +145,7 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
             }}
           />
         ) : null}
-        <a className="tl-link" href={`#/agents/${a.id}`} aria-current={a.id === agentId ? 'page' : undefined} onClick={onNavigate}>
+        <a className="tl-link" href={`#/agents/${a.id}`} aria-current={a.id === agentId ? 'page' : undefined} onClick={onNavigate} onContextMenu={(e) => openMenu(e, a)}>
           <span className="tl-status">
             <StatusIcon status={status} size={17} />
           </span>
@@ -147,10 +167,7 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
             </span>
           </span>
         </a>
-        <button type="button" className="tl-clear tl-edit" aria-label={`Rename: ${a.name}`} title="Rename" onClick={() => edit(a)}>
-          <PencilIcon size={14} width={2} />
-        </button>
-        {(!isWorking(a) || ask) && !ask?.approval && (ask || (!a.pinnedAt && !finishedNow(a))) ? (
+        {canClear(a) ? (
           <button type="button" className="tl-clear" aria-label={`Done: ${a.name}`} title="Done: moves to Older until something new happens" disabled={action.busy(`clear:${a.id}`)} onClick={() => void clear(a)}>
             <CheckIcon size={14} width={2.2} />
           </button>
@@ -223,6 +240,20 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
           <span className="tl-count">{done.length}</span>
           <ChevronIcon size={14} />
         </button>
+      ) : null}
+      {menu && menuChat ? (
+        <RowMenu
+          key={`${menu.id}:${menu.x}:${menu.y}`}
+          label={`Options for ${menuChat.name}`}
+          x={menu.x}
+          y={menu.y}
+          onClose={closeMenu}
+          items={[
+            { label: 'Rename', run: () => edit(menuChat) },
+            { label: menuChat.pinnedAt ? 'Unpin' : 'Pin', run: () => void pin(menuChat) },
+            ...(menuChat.clearedAt ? [{ label: 'Back to the list', run: () => void clear(menuChat, false) }] : canClear(menuChat) ? [{ label: 'Done', run: () => void clear(menuChat) }] : []),
+          ]}
+        />
       ) : null}
     </div>
   )

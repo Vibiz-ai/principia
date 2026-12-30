@@ -235,6 +235,9 @@ select.input { width: auto; padding-right: 32px; }
 .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; min-width: 220px; padding: 6px; border-radius: 18px; background: var(--raised); border: 1px solid var(--line-2); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; }
 .menu button { appearance: none; background: none; border: 0; font: inherit; color: var(--ink); text-align: left; min-height: 44px; padding: 0 14px; border-radius: 12px; cursor: pointer; }
 .menu button:hover { background: rgba(255, 255, 255, 0.06); }
+.row-menu { position: fixed; right: auto; z-index: 60; min-width: 168px; padding: 4px; border-radius: 11px; }
+.row-menu button { min-height: 32px; padding: 0 10px; border-radius: 7px; font-size: 14px; }
+.row-menu button:focus-visible { outline: none; background: rgba(255, 255, 255, 0.06); }
 .menu-note { padding: 6px 14px 8px; font-size: 12.5px; color: var(--muted); }
 .chat-body { flex: 1; overflow-y: auto; padding: 8px 20px 20px; }
 .thread { display: flex; flex-direction: column; }
@@ -483,7 +486,7 @@ html.desktop button, html.desktop a, html.desktop input, html.desktop textarea {
   .tl { position: relative; }
   .tl-link { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px 8px 38px; border-radius: 9px; }
   .tl-status { position: absolute; left: 11px; top: 27px; }
-  .tl-link:hover { background: rgba(255, 255, 255, 0.04); }
+  .tl-link:hover, .tl-menu .tl-link { background: rgba(255, 255, 255, 0.04); }
   .tl.on .tl-link { background: rgba(255, 255, 255, 0.09); }
   .tl-link:focus-visible { outline-offset: -2px; }
   .tl-top, .tl-meta { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; color: var(--muted); }
@@ -497,8 +500,6 @@ html.desktop button, html.desktop a, html.desktop input, html.desktop textarea {
   .tl-clear { position: absolute; right: 6px; bottom: 5px; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: #24292c; color: var(--soft); cursor: pointer; opacity: 0; }
   .tl:hover .tl-clear, .tl-clear:focus-visible { opacity: 1; }
   .tl-clear:hover { color: var(--ink); background: #30373a; }
-  .tl-edit { right: 36px; }
-  .tl-edit:last-child { right: 6px; }
   .tl-editing .tl-name { visibility: hidden; }
   .tl-editing .tl-clear { display: none; }
   .tl-rename { position: absolute; z-index: 1; left: 30px; right: 6px; top: 25px; height: 26px; padding: 0 7px; font: inherit; font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid rgba(255, 255, 255, 0.4); border-radius: 7px; }
