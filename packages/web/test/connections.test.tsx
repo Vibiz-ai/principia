@@ -1,6 +1,6 @@
 import { newId, PrincipiaError, type AccountInfo, type Device, type LoginSession } from '@principia/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Connections } from '../src/screens/Connections.tsx'
 import { saveServerInfo } from '../src/screens/serverInfo.ts'
 import { approval, contact, ids, peerRequest, queueOk } from './fixtures.ts'
@@ -63,6 +63,7 @@ const machine = {
 
 function setup(over: Record<string, (a: any) => unknown> = {}) {
   return mockClient({
+    'connector.list': () => ({ items: [] }),
     'account.list': () => ({ items: [account({}), account({ tool: 'gh', loggedIn: true, who: 'octocat' }), account({ tool: 'codex', installed: false })] }),
     'device.list': () => ({ items: [] }),
     'contact.list': () => ({ items: [] }),
@@ -273,5 +274,48 @@ describe('Connections: the machine', () => {
     renderWith(setup({ 'server.size': () => ({ vm: null }) }).client, <Connections />)
     await screen.findByText('8 cores')
     expect(screen.queryByRole('button', { name: 'Change size' })).toBeNull()
+  })
+})
+
+describe('Connections: apps', () => {
+  const linear = (over: object = {}) => ({ slug: 'linear', name: 'Linear', url: 'https://mcp.linear.app/mcp', auth: 'oauth', state: 'connected', error: null, tools: 23, connectedAt: null, ...over })
+
+  it('connects one from the list: opens its page, waits, and says it is connected', async () => {
+    let items: any[] = []
+    const opened = vi.fn()
+    vi.stubGlobal('open', opened)
+    const m = setup({ 'connector.list': () => ({ items }), 'connector.connect': () => ((items = [linear({ state: 'waiting', tools: null })]), { connector: items[0], authUrl: 'https://mcp.linear.app/authorize?x=1' }), 'connector.remove': () => ({ items: (items = []) }) })
+    renderWith(m.client, <Connections />)
+    const cards = await screen.findAllByRole('button', { name: /^Connect / })
+    expect(cards[0]!.getAttribute('aria-label')).toBe('Connect thelastapi')
+    // every app shows its own logo
+    expect(cards.every((c) => c.querySelector('img'))).toBe(true)
+    fireEvent.change(screen.getByLabelText('Search apps'), { target: { value: 'issues' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Linear' }))
+    await screen.findByText(/Waiting for you to allow it/)
+    expect(opened).toHaveBeenCalledWith('https://mcp.linear.app/authorize?x=1', '_blank', 'noopener,noreferrer')
+    items = [linear()]
+    act(() => m.emit({ type: 'connector.updated', slug: 'linear', connector: items[0] } as never))
+    await screen.findByText('Connected · 23 tools')
+    expect(screen.queryByRole('button', { name: 'Connect Linear' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Linear' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, disconnect' }))
+    await screen.findByRole('button', { name: 'Connect Linear' })
+    vi.unstubAllGlobals()
+  })
+
+  it('adds any other app by its address and key', async () => {
+    const m = setup({ 'connector.connect': () => ({ connector: linear({ slug: 'my-tools', name: 'My tools!', auth: 'key' }), authUrl: null }) })
+    renderWith(m.client, <Connections />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add your own' }))
+    const form = screen.getByRole('form', { name: 'Add your own app' })
+    const set = (l: string, value: string) => fireEvent.change(within(form).getByLabelText(l), { target: { value } })
+    set('Name', 'Linear')
+    expect(within(form).getByText(/already an app/)).toBeTruthy()
+    set('Name', 'My tools!')
+    set('MCP address', 'https://tools.example/mcp')
+    set('Key', 'k-1')
+    fireEvent.submit(form)
+    await waitFor(() => expect(m.callsOf('connector.connect')[0]?.args).toEqual({ slug: 'my-tools', address: 'https://tools.example/mcp', name: 'My tools!', key: 'k-1' }))
   })
 })

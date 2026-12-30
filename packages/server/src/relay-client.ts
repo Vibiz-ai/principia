@@ -3,7 +3,7 @@
  * over relayAuthString(method, <pathname + ?query>, at, sha256(body)) (protocol relay.ts). Pushes carry no content:
  * only the unresolved inbox count as the badge.
  */
-import { PushRegister, PushRegisterResult, PushSendResult, VmStatus, RELAY_AUTH_HEADERS, RELAY_PATHS, PrincipiaError } from '@principia/protocol'
+import { PushRegister, PushRegisterResult, PushSendResult, VmStatus, OAuthClaimResult, type OAuthAnswer, RELAY_AUTH_HEADERS, RELAY_PATHS, PrincipiaError } from '@principia/protocol'
 import type { z } from 'zod'
 import { relayAuth, type KeyPair } from './people/crypto.ts'
 
@@ -63,6 +63,11 @@ export class RelayClient {
 
   resizeVm(type: string): Promise<VmStatus> {
     return this.post(RELAY_PATHS.vmResize, { type }, VmStatus)
+  }
+
+  /** the answer of an app sign-in once the browser came back; null: not yet */
+  async oauthAnswer(state: string): Promise<OAuthAnswer | null> {
+    return (await this.post(RELAY_PATHS.oauthClaim, { state }, OAuthClaimResult)).answer
   }
 
   register(deviceId: string, provider: PushRegister['provider'], token: string): Promise<z.infer<typeof PushRegisterResult>> {

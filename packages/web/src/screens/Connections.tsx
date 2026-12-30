@@ -10,6 +10,7 @@ import { useAction, useConnection, useEvents, useQuery } from '../lib/hooks.tsx'
 import { useChatView } from '../lib/prefs.ts'
 import { useWhere } from '../lib/servers.tsx'
 import { Button, CopyButton, Empty, ErrorLine, Kicker, Tile, Title, ago, colors, relative } from './kit.tsx'
+import { Apps } from './Apps.tsx'
 import { QrCode } from './Qr.tsx'
 import { fromQr, loadServerInfo, saveServerInfo, type ServerInfo } from './serverInfo.ts'
 import { ServersSection } from './Servers.tsx'
@@ -652,7 +653,8 @@ export function Connections() {
   const [info, setInfo] = useState<ServerInfo>(() => loadServerInfo())
   return (
     <div className="page">
-      <Title sub={`Logins, devices and coworkers: what ${where} is connected to, and where to add more.`}>Connections</Title>
+      <Title sub={`Apps, logins, devices and coworkers: what ${where} is connected to, and where to add more.`}>Connections</Title>
+      <Apps />
       <ServersSection />
       <ChatViewSection />
       <Machine />

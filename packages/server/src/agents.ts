@@ -41,6 +41,7 @@ import {
 import { closingQuestion } from './question.ts'
 import { type AccountProblem, DEFAULT_USAGE_RETRY_MS, detectAccountProblem, stripAnsi } from './account.ts'
 import type { Approvals } from './approvals.ts'
+import type { Connectors } from './connectors.ts'
 import type { Core } from './core.ts'
 import type { DaemonClient } from './daemon/types.ts'
 import type { Inbox } from './inbox.ts'
@@ -91,6 +92,7 @@ export interface AgentDeps {
   inbox: Inbox
   approvals: Approvals
   queue: Queue
+  connectors: Pick<Connectors, 'ready'>
   diskUsedPct: (path: string) => number
 }
 
@@ -141,7 +143,7 @@ interface ProcLog {
 
 /** what every Claude agent is told about how its owner reaches it */
 export const CHAT_NOTE =
-  'The owner talks to you through a chat on their phone, not this terminal: to ask them something, write the question (with the options, if any) in your reply and end your turn; their answer comes as the next message.'
+  'The owner talks to you through a chat on their phone, not this terminal: to ask them something, write the question (with the options, if any) in your reply and end your turn; their answer comes as the next message. If you need an app you have no tools for (Linear, Notion…), tell them to add it in Principia under Connections; chats started after that have it.'
 
 export class Agents {
   private readonly core: Core
@@ -633,6 +635,24 @@ export class Agents {
     return path
   }
 
+  /** the connected apps (connectors.ts) as MCP servers on principiad; the token is the agent's own, read from its env */
+  private mcpUrl(slug: string): string {
+    return `${this.core.config.agentUrl}/v1/mcp/${slug}`
+  }
+
+  private claudeMcp(agentId: string): string[] {
+    const slugs = this.d.connectors.ready()
+    if (!slugs.length) return []
+    const path = join(this.agentDir(agentId), 'mcp.json')
+    const headers = { Authorization: `Bearer \${${AGENT_ENV.token}}` }
+    writeFileSync(path, JSON.stringify({ mcpServers: Object.fromEntries(slugs.map((s) => [s, { type: 'http', url: this.mcpUrl(s), headers }])) }, null, 2), { mode: 0o600 })
+    return ['--mcp-config', path]
+  }
+
+  private codexMcp(): string[] {
+    return this.d.connectors.ready().flatMap((s) => ['-c', `mcp_servers.${s}.url=${JSON.stringify(this.mcpUrl(s))}`, '-c', `mcp_servers.${s}.bearer_token_env_var=${JSON.stringify(AGENT_ENV.token)}`])
+  }
+
   private agentDir(agentId: string): string {
     const dir = join(this.core.config.dataDir, 'agents', agentId)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -669,7 +689,7 @@ export class Agents {
     const { config } = this.core
     const model = r.model ? String(r.model) : null
     if (String(r.cli) === 'codex') {
-      const base = ['-c', `notify=${JSON.stringify([config.hookBin, 'notify'])}`, ...(model ? ['-m', model] : [])]
+      const base = ['-c', `notify=${JSON.stringify([config.hookBin, 'notify'])}`, ...this.codexMcp(), ...(model ? ['-m', model] : [])]
       // '--' ends the options: a prompt or note starting with '-' is text, never a CLI flag
       if (mode.kind === 'new') return { file: config.codexBin, args: [...base, '--', mode.prompt] }
       if (!r.session_id) throw new PrincipiaError('conflict', 'this codex agent never reported its session id; it cannot be resumed')
@@ -685,6 +705,8 @@ export class Agents {
     }
     const permissionMode = r.permission_mode ? String(r.permission_mode) : null
     const base = [
+      // takes any number of files: another option must follow it
+      ...this.claudeMcp(String(r.id)),
       '--settings',
       settingsPath,
       '--append-system-prompt',

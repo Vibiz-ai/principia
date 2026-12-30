@@ -14,6 +14,7 @@ import type { Inbox } from './inbox.ts'
 import type { Laters } from './laters.ts'
 import type { Library } from './library.ts'
 import type { GitHubRepos } from './github.ts'
+import type { Connectors } from './connectors.ts'
 import type { Logins } from './logins.ts'
 import { machineInfo } from './machine.ts'
 import { type ImportMovePorts, type ImporterApi, PEOPLE_COMMANDS, type PeopleApi } from './plugins.ts'
@@ -48,6 +49,7 @@ export interface Services {
   runtimes: Runtimes
   terminals: Terminals
   logins: Logins
+  connectors: Connectors
   github: GitHubRepos
   voice: Voice
   images: Images
@@ -186,6 +188,15 @@ export function buildHandlers(s: Services): HandlerTable {
     },
     async 'account.list'() {
       return { items: await s.logins.list() }
+    },
+    async 'connector.list'() {
+      return { items: s.connectors.list() }
+    },
+    async 'connector.connect'(a) {
+      return s.connectors.connect(a)
+    },
+    async 'connector.remove'(a) {
+      return { items: s.connectors.remove(a.slug) }
     },
     async 'github.repos'(a) {
       return s.github.list(a.query, a.limit, s.projects.list(false))

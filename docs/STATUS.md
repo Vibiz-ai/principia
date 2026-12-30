@@ -39,6 +39,11 @@ Connections → Logins.
   **Repeat…**: turn a chat into a routine (every day / weekdays / weekly / every N hours).
 - **Library**: what finished agents produced, by day: their reports, branches and links (PRs, issues).
 - **Schedule**: 7-day strip, enable / pause, run now, last run.
+- **Apps** (Connections, on the Mac and in the browser): connect Linear, Notion, thelastapi… once for every agent, Claude and Codex, or
+  any MCP server by its address. principiad signs in and keeps the login (`server/src/connectors.ts`); agents reach the app at
+  `/v1/mcp/<slug>` with their own token. The sign-in comes back through the relay (`/oauth/callback`), which cannot use it: the PKCE
+  verifier stays on the server. New chats get it; an open one after Stop and Resume. Not for sandboxed agents. Only finish a sign-in
+  you started yourself: like any device login, a link somebody else sends you would connect your account to their server.
 - **Connections**: how big the VM is and how full (CPU, RAM, disk, machine type), logins on the server, devices (pair by QR or link, revoke), coworkers (invite link or code, join,
   remove), this server.
 - **Guest links** (share a chat): Watch (read-only) or Work here (may message that one agent), with an expiry, revocable.

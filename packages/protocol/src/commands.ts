@@ -8,6 +8,7 @@
  */
 import { IMAGE_ID, IMAGE_MAX_PARTS, IMAGE_PART_CHARS } from './images.ts'
 import { z } from 'zod'
+import { Connector, ConnectorSlug } from './connectors.ts'
 import {
   AccountInfo,
   GitHubRepo,
@@ -746,6 +747,41 @@ export const COMMANDS = [
     result: z.object({ items: z.array(AccountInfo) }),
     scope: 'owner',
     ...read,
+  }),
+  cmd({
+    name: 'connector.list',
+    summary: 'The apps (Linear, Notion, …) agents on this server can use, and sign-ins under way',
+    args: empty,
+    result: z.object({ items: z.array(Connector) }),
+    scope: 'owner',
+    ...read,
+  }),
+  cmd({
+    name: 'connector.connect',
+    summary: 'Connect an app for every agent: one from the catalog by slug, or any MCP server by address. Returns the sign-in page to open, if it needs one',
+    args: z.object({
+      slug: ConnectorSlug,
+      /** not in the catalog: its MCP address */
+      address: z.string().trim().max(2000).optional(),
+      name: z.string().trim().min(1).max(60).optional(),
+      /** an API key or token, for apps without a sign-in page */
+      key: z.string().trim().min(1).max(8192).optional(),
+    }),
+    result: z.object({ connector: Connector, authUrl: z.string().nullable() }),
+    scope: 'owner',
+    approval: 'none',
+    mutates: true,
+    idempotent: false,
+  }),
+  cmd({
+    name: 'connector.remove',
+    summary: 'Disconnect an app, or stop a sign-in under way',
+    args: z.object({ slug: ConnectorSlug }),
+    result: z.object({ items: z.array(Connector) }),
+    scope: 'owner',
+    approval: 'none',
+    mutates: true,
+    idempotent: true,
   }),
   cmd({
     name: 'github.repos',
