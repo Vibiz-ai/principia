@@ -227,6 +227,8 @@ select.input { width: auto; padding-right: 32px; }
 .chat-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
 .chat-title { flex: 1; min-width: 0; }
 .chat-name { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-rename { appearance: none; background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: text; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; border-radius: 4px; }
+.chat-rename:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 4px; }
 .rename { display: flex; gap: 6px; align-items: center; }
 .rename .input { flex: 1; }
 .menu-wrap { position: relative; }
@@ -495,6 +497,12 @@ html.desktop button, html.desktop a, html.desktop input, html.desktop textarea {
   .tl-clear { position: absolute; right: 6px; bottom: 5px; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: #24292c; color: var(--soft); cursor: pointer; opacity: 0; }
   .tl:hover .tl-clear, .tl-clear:focus-visible { opacity: 1; }
   .tl-clear:hover { color: var(--ink); background: #30373a; }
+  .tl-edit { right: 36px; }
+  .tl-edit:last-child { right: 6px; }
+  .tl-editing .tl-name { visibility: hidden; }
+  .tl-editing .tl-clear { display: none; }
+  .tl-rename { position: absolute; z-index: 1; left: 30px; right: 6px; top: 25px; height: 26px; padding: 0 7px; font: inherit; font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid rgba(255, 255, 255, 0.4); border-radius: 7px; }
+  .tl-rename:focus-visible { outline: none; }
   .tl-note { display: block; margin: 4px 0; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line-2); font-size: 13px; color: var(--soft); }
   .tl-empty { padding: 16px 10px; font-size: 13px; color: var(--muted); }
   .tl-done { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }

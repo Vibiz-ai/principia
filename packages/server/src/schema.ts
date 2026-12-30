@@ -175,4 +175,9 @@ UPDATE routines SET limits = json_set(limits, '$.memoryMaxMb', 12288) WHERE json
   `
 ALTER TABLE agents ADD COLUMN cleared_at TEXT;
 `,
+  // 10: a chat nobody named takes the title Claude Code gives its session (1); a name somebody chose stays (0).
+  // NULL: made before this, not looked at yet (Agents.nameOldChats)
+  `
+ALTER TABLE agents ADD COLUMN auto_name INTEGER;
+`,
 ]

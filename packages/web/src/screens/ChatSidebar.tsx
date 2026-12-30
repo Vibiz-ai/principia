@@ -21,6 +21,7 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
   const action = useAction()
   const [query, setQuery] = useState('')
   const [finished, setFinished] = useState(false)
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
   const search = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -83,11 +84,47 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
     d.list.reload()
   }
 
+  /** the field closes once: taking it away blurs it, which would save after Escape or twice after Enter */
+  const editing = useRef(false)
+  const edit = (a: Agent) => {
+    editing.current = true
+    setRenaming({ id: a.id, name: a.name })
+  }
+  const stopEditing = () => {
+    editing.current = false
+    setRenaming(null)
+  }
+  const rename = async (a: Agent) => {
+    if (!editing.current || renaming?.id !== a.id) return
+    const name = renaming.name.trim()
+    stopEditing()
+    if (!name || name === a.name) return
+    if (await action.run(`rename:${a.id}:${name}`, 'agent.update', { agentId: a.id, name })) d.list.reload()
+  }
+
   const row = (a: Agent) => {
     const ask = isWorking(a) && !needsYou(a) ? undefined : asks.get(a.id)
     const status = ask?.approval ? 'reply' : chatStatus(a)
+    const open = renaming?.id === a.id
     return (
-      <li key={a.id} className={`tl${a.id === agentId ? ' on' : ''}${ask ? ' tl-ask' : ''}`}>
+      <li key={a.id} className={`tl${a.id === agentId ? ' on' : ''}${ask ? ' tl-ask' : ''}${open ? ' tl-editing' : ''}`}>
+        {open ? (
+          <input
+            className="tl-rename"
+            aria-label={`New name for ${a.name}`}
+            value={renaming.name}
+            maxLength={80}
+            autoFocus
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => setRenaming({ id: a.id, name: e.target.value })}
+            onBlur={() => void rename(a)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'Enter') void rename(a)
+              else if (e.key === 'Escape') stopEditing()
+            }}
+          />
+        ) : null}
         <a className="tl-link" href={`#/agents/${a.id}`} aria-current={a.id === agentId ? 'page' : undefined} onClick={onNavigate}>
           <span className="tl-status">
             <StatusIcon status={status} size={17} />
@@ -97,7 +134,9 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
             <span className="grow" />
             <span className="tl-time">{ago(a.lastEventAt ?? a.updatedAt)}</span>
           </span>
-          <span className="tl-name clip">{a.name}</span>
+          <span className="tl-name clip" title={a.name} onDoubleClick={() => edit(a)}>
+            {a.name}
+          </span>
           <span className="tl-meta">
             <span style={{ color: STATUS_COLOR[status] }}>{ask?.approval ? 'Needs your OK' : STATUS_LABEL[status]}</span>
             {a.subagentsRunning > 0 ? <span className="tl-subs">{subagentCount(a.subagentsRunning)}</span> : null}
@@ -108,6 +147,9 @@ export function ChatSidebar({ agentId, onNavigate }: { agentId: string | null; o
             </span>
           </span>
         </a>
+        <button type="button" className="tl-clear tl-edit" aria-label={`Rename: ${a.name}`} title="Rename" onClick={() => edit(a)}>
+          <PencilIcon size={14} width={2} />
+        </button>
         {(!isWorking(a) || ask) && !ask?.approval && (ask || (!a.pinnedAt && !finishedNow(a))) ? (
           <button type="button" className="tl-clear" aria-label={`Done: ${a.name}`} title="Done: moves to Older until something new happens" disabled={action.busy(`clear:${a.id}`)} onClick={() => void clear(a)}>
             <CheckIcon size={14} width={2.2} />

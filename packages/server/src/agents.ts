@@ -11,8 +11,9 @@
  *  - messages: delivered into the terminal when the agent is idle, queued while it is busy.
  */
 import { randomUUID } from 'node:crypto'
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmSync, statSync, truncateSync, appendFileSync, writeFileSync } from 'node:fs'
+import { closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmSync, statSync, truncateSync, appendFileSync, writeFileSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
+import { createInterface } from 'node:readline'
 import {
   DEFAULT_MEMORY_MB,
   type Agent,
@@ -163,6 +164,7 @@ export class Agents {
   /** agents a hook came from, until when their subagents are looked at though none runs */
   private subagentWatch = new Map<string, number>()
   private subagentTimer: NodeJS.Timeout | null = null
+  private stopped = false
 
   constructor(core: Core, deps: AgentDeps) {
     this.core = core
@@ -184,6 +186,7 @@ export class Agents {
     this.transcriptTimer.unref()
     this.subagentTimer = setInterval(() => this.pollSubagents(), SUBAGENT_POLL_MS)
     this.subagentTimer.unref()
+    void this.nameOldChats().catch((e) => this.core.log.warn('naming old chats failed', { error: e }))
     this.unsubs.push(this.d.daemon.onEvent((ev) => this.onDaemonEvent(ev)))
     this.unsubs.push(
       this.d.daemon.onConnect(() => {
@@ -209,6 +212,7 @@ export class Agents {
   }
 
   stop(): void {
+    this.stopped = true
     if (this.transcriptTimer) clearInterval(this.transcriptTimer)
     if (this.subagentTimer) clearInterval(this.subagentTimer)
     for (const u of this.unsubs) u()
@@ -338,11 +342,42 @@ export class Agents {
   update(id: string, p: { name?: string | undefined; avatar?: string | null | undefined }): Agent {
     this.get(id)
     const now = iso(this.core.clock.now())
-    if (p.name !== undefined) this.core.db.run('UPDATE agents SET name = :name, updated_at = :now WHERE id = :id', { id, name: p.name, now })
+    if (p.name !== undefined) this.core.db.run('UPDATE agents SET name = :name, auto_name = 0, updated_at = :now WHERE id = :id', { id, name: p.name, now })
     if (p.avatar !== undefined) this.core.db.run('UPDATE agents SET avatar = :avatar, updated_at = :now WHERE id = :id', { id, avatar: p.avatar, now })
     const out = this.get(id)
     this.core.bus.publish({ type: 'agent.updated', agent: out })
     return out
+  }
+
+  /** Claude Code's own title for the session, unless somebody named the chat. */
+  private takeTitle(agentId: string, title: string): void {
+    const name = this.core.redactor.string(title).replace(/\s+/g, ' ').trim().slice(0, 80)
+    if (!name) return
+    // updated_at stays: a better name is not news from the chat
+    const { changes } = this.core.db.run('UPDATE agents SET name = :name WHERE id = :id AND auto_name = 1 AND name <> :name', { id: agentId, name })
+    if (changes) this.core.bus.publish({ type: 'agent.updated', agent: this.get(agentId) })
+  }
+
+  /** Once per chat made before chats took titles: was its name only the start of its first message? Then it gets its title. */
+  private async nameOldChats(): Promise<void> {
+    const { db } = this.core
+    const old = db.all<{ id: string; name: string; transcript_path: string | null; first: string | null }>(
+      `SELECT id, name, transcript_path, (SELECT text FROM transcript WHERE agent_id = agents.id AND role = 'user' ORDER BY seq LIMIT 1) AS first
+       FROM agents WHERE auto_name IS NULL ORDER BY updated_at DESC`,
+    )
+    for (const a of old) {
+      const auto = a.first !== null && defaultName(a.first) === a.name
+      let title: string | null = null
+      try {
+        if (auto && a.transcript_path && existsSync(a.transcript_path)) title = await lastTitle(a.transcript_path)
+      } catch (e) {
+        this.core.log.warn('reading a chat title failed', { agentId: a.id, error: e })
+      }
+      if (this.stopped) return
+      // still NULL: not renamed while its file was read
+      const { changes } = db.run('UPDATE agents SET auto_name = :auto WHERE id = :id AND auto_name IS NULL', { id: a.id, auto: auto ? 1 : 0 })
+      if (changes && title) this.takeTitle(a.id, title)
+    }
   }
 
   /** Pin to the top of the chat list (keeps the first pin time), or unpin. */
@@ -495,9 +530,9 @@ export class Agents {
     db.tx(() => {
       db.run(
         `INSERT INTO agents(id, project_id, worktree_id, parent_id, name, cli, model, permission_mode, state, session_id, cwd, origin, sandboxed,
-           limits, token_hash, cost_day, created_at, updated_at, started_at, active_since, avatar)
+           limits, token_hash, cost_day, created_at, updated_at, started_at, active_since, avatar, auto_name)
          VALUES (:id, :projectId, :worktreeId, :parentId, :name, :cli, :model, :permissionMode, 'busy', :sessionId, :cwd, :origin, :sandboxed,
-           :limits, :tokenHash, :day, :now, :now, :now, :now, :avatar)`,
+           :limits, :tokenHash, :day, :now, :now, :now, :now, :avatar, :autoName)`,
         {
           id,
           projectId: project.id,
@@ -517,6 +552,7 @@ export class Agents {
           day: now.slice(0, 10),
           now,
           avatar: s.avatar ?? null,
+          autoName: s.name === undefined ? 1 : 0,
         },
       )
       let runId = s.runId
@@ -1379,6 +1415,7 @@ export class Agents {
     const items: Omit<TranscriptItem, 'seq' | 'at'>[] = []
     let cost = 0
     let problem: AccountProblem | null = null
+    let title: string | null = null
     for (const line of text.split('\n')) {
       if (!line.trim()) continue
       let o: ClaudeLine
@@ -1387,6 +1424,7 @@ export class Agents {
       } catch {
         continue
       }
+      title = titleOf(o) ?? title
       const parsed = parseClaudeLine(o)
       items.push(...parsed.items)
       cost += this.newCostOf(agentId, o)
@@ -1397,6 +1435,7 @@ export class Agents {
       }
     }
     this.addTranscript(agentId, items)
+    if (title) this.takeTitle(agentId, title)
     if (cost > 0) this.addCost(agentId, cost)
     if (problem) {
       this.accountProblem(agentId, problem)
@@ -1591,6 +1630,7 @@ interface ClaudeBlock {
 }
 interface ClaudeLine {
   type?: string
+  aiTitle?: unknown
   isApiErrorMessage?: boolean
   message?: {
     id?: string
@@ -1612,6 +1652,22 @@ export function unwrapPaste(text: string): string {
   const body = t.slice(open[0].length)
   // only when it is around the whole message: a label inside is something the owner pasted in the terminal
   return body.endsWith(close) && body.split(close).length === 2 ? body.slice(0, -close.length).trim() : text
+}
+
+/** the title Claude Code writes for its session (again and again: the last one counts) */
+const titleOf = (o: ClaudeLine): string | null => (o.type === 'ai-title' && typeof o.aiTitle === 'string' ? o.aiTitle.trim() || null : null)
+
+async function lastTitle(path: string): Promise<string | null> {
+  let title: string | null = null
+  for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
+    if (!line.includes('"ai-title"')) continue
+    try {
+      title = titleOf(JSON.parse(line) as ClaudeLine) ?? title
+    } catch {
+      // cut or damaged line
+    }
+  }
+  return title
 }
 
 export function parseClaudeLine(o: ClaudeLine): { items: Omit<TranscriptItem, 'seq' | 'at'>[] } {
