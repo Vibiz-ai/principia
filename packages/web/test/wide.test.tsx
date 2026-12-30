@@ -95,6 +95,29 @@ describe('a wide window', () => {
     expect(m.callsOf('agent.clear')).toHaveLength(1)
   })
 
+  it('renames a chat from the sidebar: Enter or a click elsewhere saves, Escape does not', async () => {
+    let name = 'fix-bug'
+    const m = setup({ 'agent.list': (a) => page(a.pinned ? [] : [agent({ name })]), 'agent.update': (a) => agent({ name: (name = a.name) }) })
+    renderWith(m.client, <App />)
+    const chats = screen.getByRole('navigation', { name: 'Chats' })
+    const type = async (from: string, to: string) => {
+      fireEvent.click(await within(chats).findByRole('button', { name: `Rename: ${from}` }))
+      const box = within(chats).getByRole('textbox', { name: `New name for ${from}` })
+      fireEvent.change(box, { target: { value: to } })
+      return box
+    }
+    fireEvent.keyDown(await type('fix-bug', 'nope'), { key: 'Escape' })
+    expect(within(chats).queryByRole('textbox', { name: /New name/ })).toBeNull()
+    fireEvent.keyDown(await type('fix-bug', '  Login page '), { key: 'Enter' })
+    await within(chats).findByText('Login page')
+    fireEvent.blur(await type('Login page', 'Sign in'))
+    await within(chats).findByText('Sign in')
+    expect(m.callsOf('agent.update').map((c) => c.args)).toEqual([
+      { agentId: ids.agent, name: 'Login page' },
+      { agentId: ids.agent, name: 'Sign in' },
+    ])
+  })
+
   it('says which chat works, asks, is done or failed', async () => {
     const mk = (n: number, over: Parameters<typeof agent>[0]) => agent({ id: `agt_01MAZ03AZ80Q4X45GC2PFGQY6${n}` as never, ...over })
     const list = [mk(1, { name: 'w', state: 'busy' }), mk(2, { name: 'q', state: 'idle', stateDetail: 'Merge it?' }), mk(3, { name: 'd', state: 'idle' }), mk(4, { name: 'f', state: 'failed', stateReason: 'memory_cap' })]

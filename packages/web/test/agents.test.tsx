@@ -150,6 +150,9 @@ describe('Agent chat', () => {
   it('renames the chat and sets its picture', async () => {
     const { m } = setup()
     const { container } = renderWith(m.client, <AgentDetail agentId={ids.agent} />)
+    // the name itself, or the menu
+    fireEvent.click(await screen.findByTitle('Rename'))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Chat options' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
     const name = screen.getByRole('textbox', { name: 'Chat name' })

@@ -510,7 +510,15 @@ export function AgentDetail({ agentId }: { agentId: string }) {
             <>
               <div className="chat-line">
                 {wide && project.data ? <span className="crumb">{project.data.name} /</span> : null}
-                <h1 className="chat-name">{agent?.name ?? 'Agent'}</h1>
+                <h1 className="chat-name">
+                  {agent ? (
+                    <button type="button" className="chat-rename" title="Rename" onClick={() => setRenaming(agent.name)}>
+                      {agent.name}
+                    </button>
+                  ) : (
+                    'Agent'
+                  )}
+                </h1>
               </div>
               <p className="muted small clip">
                 {agent ? <StateText agent={agent} status={chatStatus(agent)} /> : null}
