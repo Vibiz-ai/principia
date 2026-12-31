@@ -14,6 +14,9 @@ import { GetVm } from './GetVm.tsx'
 import { ArchMark, BackIcon, Button, CheckIcon, ChevronIcon, ErrorLine } from './kit.tsx'
 import { fromQr, saveServerInfo } from './serverInfo.ts'
 
+/** VMs we run for people. A separate, paid service; everything here works without it */
+const CLOUD_URL = 'https://principia-cloud-928701332899.us-east4.run.app'
+
 type Step = 'where' | 'cloud' | 'new' | 'pair'
 
 export function Connect({ relayUrl, client, onToken }: { client: PrincipiaClient; relayUrl?: string; onToken: (token: string) => void }) {
@@ -31,15 +34,21 @@ export function Connect({ relayUrl, client, onToken }: { client: PrincipiaClient
   uriNow.current = uri
   useEffect(() => {
     if (!desktop) return
-    const onFocus = () => {
-      const link = uriNow.current ? null : desktop?.clipboardPairLink()
+    const pick = (instead: boolean) => {
+      const link = uriNow.current && !instead ? null : desktop?.clipboardPairLink()
       if (!link) return
       setUri(link)
       // the steps for a new VM end with their own pairing form
       setStep((s) => (s === 'new' ? s : 'pair'))
     }
+    const onFocus = () => pick(false)
     window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
+    // a pairing link opened in the browser brings the app here (desktop main.ts)
+    const off = desktop.onNavigate(() => pick(true))
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      off()
+    }
   }, [])
 
   // a new step starts at its heading, for the keyboard and screen readers
@@ -78,8 +87,11 @@ export function Connect({ relayUrl, client, onToken }: { client: PrincipiaClient
             {canRunHere ? '' : ' To run agents on your own Mac, without a VM, use the Mac app.'}
           </p>
           <div className="choices">
-            <Choice title="Get a VM" onClick={() => setStep('new')}>
-              Make one on your Google Cloud account, in about 5 minutes.
+            <Choice title="Principia Cloud" tag="Invite only" onClick={() => window.open(CLOUD_URL, '_blank', 'noopener')}>
+              We run the VM for you. Sign in, pick a size, and open it here.
+            </Choice>
+            <Choice title="Your own Google Cloud" onClick={() => setStep('new')}>
+              Make a VM on your account, in about 5 minutes. Google bills you.
             </Choice>
             <Choice title="I already have a VM" onClick={() => setStep('pair')}>
               Pair {desktop ? 'this Mac' : 'this browser'} with it, using a pairing link.

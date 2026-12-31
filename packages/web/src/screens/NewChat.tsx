@@ -3,7 +3,8 @@ import { AGENT_CLIS_AND_MODELS, type LaunchChoice } from './models.ts'
 import type { PermissionMode } from '@principia/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { useAction, useQuery } from '../lib/hooks.tsx'
-import { ErrorLine, IconButton, SendIcon } from './kit.tsx'
+import { Login, NAME, useLogins } from './Connections.tsx'
+import { Button, CheckIcon, ErrorLine, IconButton, SendIcon } from './kit.tsx'
 import { AttachButton, imageHandlers, ImageTray, useImages } from './Images.tsx'
 import { MicButton, useVoice, VoiceBar } from './Voice.tsx'
 
@@ -31,9 +32,42 @@ const PERMISSIONS: [PermissionMode | '', string][] = [
   ['bypassPermissions', 'Full access'],
 ]
 
+/** What a new VM still needs before the first message can go out, right where the message is written. */
+function FirstSteps({ logins, tool, project, onProject }: { logins: ReturnType<typeof useLogins>; tool: 'claude' | 'codex'; project: boolean; onProject: () => void }) {
+  const account = logins.accounts.find((a) => a.tool === tool)
+  const loggedIn = account?.loggedIn === true
+  return (
+    <section className="card first-steps" aria-label="Before the first chat">
+      {logins.login ? <Login login={logins.login} onClose={() => void logins.close()} /> : null}
+      <ol>
+        <li className={loggedIn ? 'done' : ''}>
+          <span className="first-mark">{loggedIn ? <CheckIcon size={16} /> : 1}</span>
+          <span className="grow">{loggedIn ? `Logged in to ${NAME[tool]}` : account?.installed === false ? `${NAME[tool]} is not installed there` : `Log in to ${NAME[tool]}`}</span>
+          {!loggedIn && account?.installed !== false && !logins.login ? (
+            <Button small kind="primary" busy={logins.starting(tool)} onClick={() => void logins.start(tool)}>
+              Log in
+            </Button>
+          ) : null}
+        </li>
+        <li className={project ? 'done' : ''}>
+          <span className="first-mark">{project ? <CheckIcon size={16} /> : 2}</span>
+          <span className="grow">{project ? 'Project added' : 'Add a project: a GitHub repo, or a new empty one'}</span>
+          {!project ? (
+            <Button small kind={loggedIn ? 'primary' : 'secondary'} onClick={onProject}>
+              Add project
+            </Button>
+          ) : null}
+        </li>
+      </ol>
+      <ErrorLine text={logins.action.error} onClose={logins.action.clearError} />
+    </section>
+  )
+}
+
 export function NewChat({ go }: { go: (path: string) => void }) {
   const action = useAction()
   const projects = useQuery('project.list', {})
+  const logins = useLogins()
   const [saved, setSaved] = useState(load)
   const [text, setText] = useState('')
   const n = useRef(0)
@@ -51,6 +85,9 @@ export function NewChat({ go }: { go: (path: string) => void }) {
   const items = projects.data?.items ?? []
   const project = items.find((p) => p.id === saved.projectId) ?? items[0]
   const choice: LaunchChoice = AGENT_CLIS_AND_MODELS.find((c) => c.id === saved.choice) ?? AGENT_CLIS_AND_MODELS[0]!
+  // the login that just finished stays on screen until it is closed
+  const account = logins.accounts.find((a) => a.tool === choice.cli)
+  const firstSteps = !!projects.data && !!logins.q.data && (!project || account?.loggedIn === false || !!logins.login)
   const permission = PERMISSIONS.find(([p]) => p === saved.permission)?.[0] ?? ''
   const worktree = saved.worktree === 'main' ? 'main' : 'new'
   const intent = `launch:new:${n.current}`
@@ -103,7 +140,7 @@ export function NewChat({ go }: { go: (path: string) => void }) {
         ) : null}
         ?
       </h1>
-      <p className="muted new-sub">{projects.data && !project ? <a href="#/projects">Add a project first</a> : <a href="#/projects">or add another project</a>}</p>
+      {firstSteps ? <FirstSteps logins={logins} tool={choice.cli} project={!!project} onProject={() => go('projects')} /> : <p className="muted new-sub">{projects.data && !project ? <a href="#/projects">Add a project first</a> : <a href="#/projects">or add another project</a>}</p>}
       <form
         className="composer composer-big"
         {...imageHandlers(images)}

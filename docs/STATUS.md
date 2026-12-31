@@ -55,6 +55,9 @@ Connections → Logins.
 - **Wide windows** (Mac app, desktop browser): the chats are the sidebar (what needs you first; finished ones folded; ⌘K
   searches), and the middle is the message box for a new chat (project, model, worktree, permissions) or the open chat.
   Narrow windows keep the chat list and the drawer.
+- **A VM from us**: "Principia Cloud" on the first run opens our separate, private service in the browser (invite only); it hands
+  back a `principia://pair` link, which the Mac app now opens. The home screen asks for the Claude login and a project until
+  both are there.
 - **First run**: the Mac app asks where agents run, in the cloud (a VM; recommended, so first) or on this Mac (no VM). Only
   the cloud goes on to getting a VM or pairing with one; a browser starts there.
 - **Mac app only**: VM / This Mac switcher; "Run agents on this Mac" (off by default) starts a server inside the app

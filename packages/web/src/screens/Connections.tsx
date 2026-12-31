@@ -15,7 +15,7 @@ import { QrCode } from './Qr.tsx'
 import { fromQr, loadServerInfo, saveServerInfo, type ServerInfo } from './serverInfo.ts'
 import { ServersSection } from './Servers.tsx'
 
-const NAME: Record<AccountTool, string> = { claude: 'Claude Code', codex: 'Codex', gh: 'GitHub', vibiz: 'vibiz' }
+export const NAME: Record<AccountTool, string> = { claude: 'Claude Code', codex: 'Codex', gh: 'GitHub', vibiz: 'vibiz' }
 const WHAT: Record<AccountTool, string> = {
   claude: 'Runs your Claude agents',
   codex: 'Runs Codex agents',
@@ -53,7 +53,7 @@ function loginStatus(l: LoginSession): string {
   return 'Open the link and approve. This updates when it is done.'
 }
 
-function Login({ login, onClose }: { login: LoginSession; onClose: () => void }) {
+export function Login({ login, onClose }: { login: LoginSession; onClose: () => void }) {
   const action = useAction()
   const [code, setCode] = useState('')
   const n = useRef(0)
@@ -114,8 +114,8 @@ function Login({ login, onClose }: { login: LoginSession; onClose: () => void })
   )
 }
 
-function Logins() {
-  const where = useWhere()
+/** The CLIs' logins on the server, and the one that is running. */
+export function useLogins() {
   const q = useQuery('account.list', {})
   const action = useAction()
   const [accounts, setAccounts] = useState<AccountInfo[]>([])
@@ -142,7 +142,12 @@ function Logins() {
     if (cur && (cur.state === 'starting' || cur.state === 'waiting')) await action.run(`login.cancel:${cur.id}`, 'account.login.cancel', { loginId: cur.id })
     q.reload()
   }
+  return { q, action, accounts, login, start, close, starting: (tool: AccountTool) => action.busy(`login.start:${tool}:${n.current}`) }
+}
 
+function Logins() {
+  const where = useWhere()
+  const { q, action, accounts, login, start, close, starting } = useLogins()
   return (
     <section aria-labelledby="k-logins">
       <Kicker id="k-logins" text={`Logins on ${where}`} />
@@ -163,7 +168,7 @@ function Logins() {
                 <span className="row-sub small faint clip">{a.detail ?? WHAT[a.tool]}</span>
               </div>
               {a.installed ? (
-                <Button small kind={a.loggedIn ? 'secondary' : 'primary'} disabled={action.busy(`login.start:${a.tool}:${n.current}`)} onClick={() => void start(a.tool)} aria-label={`${a.loggedIn ? 'Log in again to' : 'Log in to'} ${NAME[a.tool]}`}>
+                <Button small kind={a.loggedIn ? 'secondary' : 'primary'} disabled={starting(a.tool)} onClick={() => void start(a.tool)} aria-label={`${a.loggedIn ? 'Log in again to' : 'Log in to'} ${NAME[a.tool]}`}>
                   {a.loggedIn ? 'Again' : 'Log in'}
                 </Button>
               ) : null}

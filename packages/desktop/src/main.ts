@@ -6,7 +6,7 @@
  * The pairing lives in a Keychain-encrypted store (store.ts). Closing the window keeps the app running in the Dock so
  * "needs you" notifications and the badge keep coming; Cmd+Q quits.
  */
-import { app, BrowserWindow, clipboard, ipcMain, Menu, Notification, protocol, safeStorage, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, protocol, safeStorage, session, shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { LocalRunner } from './local-runner.ts'
@@ -180,8 +180,29 @@ ipcMain.handle('principia:local:set', async (e, on: boolean) => {
   return local.state()
 })
 ipcMain.on('principia:clipboard-pair', (e) => {
-  const t = clipboard.readText().trim()
-  e.returnValue = /^principia:\/\/pair\?/.test(t) ? t : null
+  if (!fromApp(e)) return void (e.returnValue = null)
+  const t = openedLink ?? clipboard.readText().trim()
+  openedLink = null
+  e.returnValue = PAIR_LINK.test(t) ? t : null
+})
+
+/** A principia://pair link opened from the browser. The page only fills it in; the owner still presses Pair. */
+const PAIR_LINK = /^principia:\/\/pair\?/
+let openedLink: string | null = null
+app.on('open-url', (e, url) => {
+  e.preventDefault()
+  if (!PAIR_LINK.test(url)) return
+  openedLink = url
+  void app.whenReady().then(() => {
+    show()
+    // the VM's side of the app: when it is not paired, that is the pairing screen, and it takes the link
+    win?.webContents.send('principia:nav', '@vm/')
+    setTimeout(() => {
+      if (openedLink !== url || !win) return
+      openedLink = null
+      void dialog.showMessageBox(win, { message: 'This Mac already has a VM', detail: 'Principia on the Mac shows one VM at a time. To use the other one, sign out of this one first, then open the link again.' })
+    }, 5000)
+  })
 })
 
 app.on('second-instance', show)
@@ -201,6 +222,8 @@ app.on('will-quit', (e) => {
 })
 
 void app.whenReady().then(async () => {
+  // also when the first Principia app is installed, which knows these links too
+  if (app.isPackaged) app.setAsDefaultProtocolClient('principia')
   store = new SecureStore(join(app.getPath('userData'), 'pairing.json'), safeStorage)
   const settings = readSettings()
   local = new LocalRunner({

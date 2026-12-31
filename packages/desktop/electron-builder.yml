@@ -13,6 +13,9 @@ extraResources:
   # "This Mac": principiad, the session daemon and the CLI (esbuild bundles) with node-pty (native, N-API)
   - from: out-server
     to: server
+protocols:
+  - name: Principia pairing link
+    schemes: [principia]
 mac:
   category: public.app-category.developer-tools
   icon: build/icon.icns
