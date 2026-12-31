@@ -150,7 +150,7 @@ describe('Connect', () => {
   it('goes on to the VM only for the cloud: a new one or the one you have, and back', () => {
     inMacApp()
     fireEvent.click(screen.getByRole('button', { name: /In the cloud.*Uses a VM/ }))
-    fireEvent.click(screen.getByRole('button', { name: /^Get a VM/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Your own Google Cloud/ }))
     expect(screen.getByRole('button', { name: 'Copy command' })).toBeTruthy()
     expect(screen.getByLabelText('Pairing link')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
@@ -177,7 +177,7 @@ describe('Connect', () => {
     vi.stubGlobal('navigator', { ...globalThis.navigator, clipboard: { writeText } })
     const { client } = mockClient({})
     renderWith(client, <Connect client={client} relayUrl="https://relay.test" onToken={() => {}} />)
-    fireEvent.click(screen.getByRole('button', { name: /^Get a VM/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Your own Google Cloud/ }))
     // Cloud Shell opens with no project chosen, and vm.sh stops without one
     const steps = screen.getAllByRole('listitem').map((li) => li.textContent)
     expect(steps[1]).toContain('gcloud config set project PROJECT_ID')
@@ -187,6 +187,16 @@ describe('Connect', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy command' }))
     await screen.findByRole('button', { name: 'Copied' })
     expect(writeText.mock.calls[0]![0]).toMatch(/scripts\/vm\.sh\) --relay https:\/\/relay\.test --size large --zone europe-west1-b$/)
+  })
+
+  it('opens Principia Cloud in the browser for a VM we run', () => {
+    const open = vi.fn()
+    vi.stubGlobal('open', open)
+    const { client } = mockClient({})
+    renderWith(client, <Connect client={client} relayUrl="https://relay.test" onToken={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Principia Cloud/ }))
+    expect(open.mock.calls[0]![0]).toMatch(/^https:\/\/principia-cloud-/)
+    vi.unstubAllGlobals()
   })
 
   it('pairs this browser from a pairing link with real public keys', async () => {

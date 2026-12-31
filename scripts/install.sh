@@ -20,17 +20,19 @@ DIR="${PRINCIPIA_DIR:-$HOME/principia}"
 BIN="$HOME/.local/bin"
 RELAY=""
 PAIR=1
+PREPARE=0
 CLAUDE=1
 
 usage() {
   cat <<'EOF'
-install.sh [--relay <url>] [--dir <path>] [--branch <name>] [--no-pair] [--no-claude]
+install.sh [--relay <url>] [--dir <path>] [--branch <name>] [--no-pair] [--no-claude] [--prepare]
 
   --relay <url>   the relay your phone and Mac reach this server through (see docs/SETUP.md, step 1)
   --dir <path>    where the code lives (default ~/principia)
   --branch <name> git branch (default main)
   --no-pair       do not print a pairing code at the end
   --no-claude     do not install the Claude Code CLI
+  --prepare       only install and build, with no settings, keys or services: for a VM image. Run it again without this
 EOF
 }
 
@@ -41,6 +43,7 @@ while [ $# -gt 0 ]; do
     --branch) BRANCH="${2:?}"; shift 2 ;;
     --no-pair) PAIR=0; shift ;;
     --no-claude) CLAUDE=0; shift ;;
+    --prepare) PREPARE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -48,6 +51,12 @@ done
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\nerror: %s\n' "$*" >&2; exit 1; }
+
+install_claude() {
+  [ "$CLAUDE" = 1 ] && ! command -v claude >/dev/null || return 0
+  say "Installing the Claude Code CLI"
+  curl -fsSL https://claude.ai/install.sh | bash >/dev/null || echo "note: Claude Code did not install; see https://docs.claude.com/claude-code"
+}
 
 # ---- 1. the machine ---------------------------------------------------------------------------------------------
 [ "$(uname -s)" = Linux ] || die "the Principia server runs on Linux (on a Mac, use the Mac app instead)"
@@ -109,6 +118,12 @@ ln -sf "$DIR/packages/cli/src/main.ts" "$BIN/principia"
 ln -sf "$DIR/packages/server/src/main.ts" "$BIN/principiad"
 ln -sf "$DIR/packages/daemon/src/main.ts" "$BIN/principia-daemon"
 
+if [ "$PREPARE" = 1 ]; then
+  install_claude
+  say "Ready for an image"
+  exit 0
+fi
+
 # ---- 4. settings ------------------------------------------------------------------------------------------------
 CONF="$HOME/.config/principia"
 ENVF="$CONF/principiad.env"
@@ -140,10 +155,7 @@ done
 [ "$ok" = 1 ] || die "principiad did not come up: journalctl --user -u principiad -n 50"
 
 # ---- 6. Claude Code ---------------------------------------------------------------------------------------------
-if [ "$CLAUDE" = 1 ] && ! command -v claude >/dev/null; then
-  say "Installing the Claude Code CLI"
-  curl -fsSL https://claude.ai/install.sh | bash >/dev/null || echo "note: Claude Code did not install; see https://docs.claude.com/claude-code"
-fi
+install_claude
 
 # ---- 7. pair --------------------------------------------------------------------------------------------------
 say "Principia is running"
