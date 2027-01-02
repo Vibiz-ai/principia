@@ -231,8 +231,8 @@ importers:
         specifier: ^8.13.0
         version: 8.23.1
       ws:
-        specifier: ^8.18.0
-        version: 8.23.3
+        specifier: ^8.23.4
+        version: 8.23.4
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -268,8 +268,8 @@ importers:
         specifier: ^4.9.0
         version: 4.13.27
       ws:
-        specifier: ^8.18.0
-        version: 8.23.3
+        specifier: ^8.23.4
+        version: 8.23.4
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -349,6 +349,10 @@ packages:
 
   '@babel/generator@7.29.20':
     resolution: {integrity: sha512-CP+d9PAZ0DAhU0XitSac0Nv8867k1NdTyR1z/YLha+kKLpW+E7NPciCK4nvV7H7rebRxpiWPoawM6FFT/61Buw==}
+    engines: {node: '>=6.9.0'}
+
+  '@babel/generator@7.29.21':
+    resolution: {integrity: sha512-XTvECOgxeSxxAn7QIbxC9yVz/FfQ1V3OTu/KXvPMT3oueG3BOHToGVlvRRt2FYV+dXiecxQ5Cc+MbcbQ8QKaBw==}
     engines: {node: '>=6.9.0'}
 
   '@babel/helper-annotate-as-pure@7.29.17':
@@ -440,6 +444,11 @@ packages:
 
   '@babel/parser@7.29.20':
     resolution: {integrity: sha512-hp/uLQa2Si2A8J2gOh0q6rWHuJq3krhqPS9NiTUKj4VNZrnvNd+Dicy+Ot0uJTVKc63XLZnny0Rg9KdUZLvHKQ==}
+    engines: {node: '>=6.0.0'}
+    hasBin: true
+
+  '@babel/parser@7.29.21':
+    resolution: {integrity: sha512-PBD4t1z/yythmTKxpfqMBzoILri96GfWiGk/oB9N6D9dRdX+8MRgv7SWuS2JKGMgqzPv8OmCRjQndxa0y9km7Q==}
     engines: {node: '>=6.0.0'}
     hasBin: true
 
@@ -4451,8 +4460,20 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.23.3:
-    resolution: {integrity: sha512-ezVYJPCegmCKBHT601xMRCmEkPIfkpOPwDjbAtrqG2JTYl5BlJgC5EUDoHRCq81oSMoqA0Tr0S4pns1xtL+PSg==}
+  ws@7.5.16:
+    resolution: {integrity: sha512-8CbXTtQSYrAg8TnuSFQ6ZDRN/hNd5hgzFIaB5M+qintUkMQdDJZ0tfKFUP7J4ZMpv4QKhSohzr+DJvxOJx75PQ==}
+    engines: {node: '>=8.3.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: ^5.0.2
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -4580,6 +4601,14 @@ snapshots:
       '@jridgewell/trace-mapping': 0.3.31
       jsesc: 3.1.0
 
+  '@babel/generator@7.29.21':
+    dependencies:
+      '@babel/parser': 7.29.21
+      '@babel/types': 7.29.20
+      '@jridgewell/gen-mapping': 0.3.13
+      '@jridgewell/trace-mapping': 0.3.31
+      jsesc: 3.1.0
+
   '@babel/helper-annotate-as-pure@7.29.17':
     dependencies:
       '@babel/types': 7.29.20
@@ -4700,6 +4729,10 @@ snapshots:
       '@babel/types': 7.29.20
 
   '@babel/parser@7.29.20':
+    dependencies:
+      '@babel/types': 7.29.20
+
+  '@babel/parser@7.29.21':
     dependencies:
       '@babel/types': 7.29.20
 
@@ -5232,7 +5265,7 @@ snapshots:
       '@expo/router-server': 58.0.28(@expo/metro-runtime@58.0.19)(expo-constants@58.0.16)(expo-font@58.0.12(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.20)(@react-native/metro-config@0.89.1(@babel/core@7.29.20))(@types/react@19.3.4)(react@19.3.0))(react@19.3.0))(expo-router@58.1.1)(expo-server@58.1.2)(expo@58.1.4)(react-dom@19.3.1(react@19.3.0))(react@19.3.0)
       '@expo/schema-utils': 58.0.3
       '@expo/spawn-async': 1.8.0
-      '@expo/ws-tunnel': 2.1.2(typescript@5.9.3)(ws@8.23.3)
+      '@expo/ws-tunnel': 2.1.2(typescript@5.9.3)(ws@8.23.4)
       '@expo/xcpretty': 4.4.7
       '@react-native/asset-utils': 0.88.2
       '@react-native/dev-middleware': 0.88.2
@@ -5270,7 +5303,7 @@ snapshots:
       tinyglobby: 0.2.17
       toqr: 0.1.1
       wrap-ansi: 7.0.0
-      ws: 8.23.3
+      ws: 8.23.4
     optionalDependencies:
       expo-router: 58.1.1(ff31b2300676eafee4fdc18730cfbb51)
       react-native: 0.88.2(@babel/core@7.29.20)(@react-native/metro-config@0.89.1(@babel/core@7.29.20))(@types/react@19.3.4)(react@19.3.0)
@@ -5577,11 +5610,11 @@ snapshots:
 
   '@expo/sudo-prompt@9.3.2': {}
 
-  '@expo/ws-tunnel@2.1.2(typescript@5.9.3)(ws@8.23.3)':
+  '@expo/ws-tunnel@2.1.2(typescript@5.9.3)(ws@8.23.4)':
     dependencies:
       2g: 1.0.1(typescript@5.9.3)
       fetch-nodeshim: 0.4.12
-      ws: 8.23.3
+      ws: 8.23.4
     transitivePeerDependencies:
       - typescript
 
@@ -5925,7 +5958,7 @@ snapshots:
   '@react-native/codegen@0.89.1(@babel/core@7.29.20)':
     dependencies:
       '@babel/core': 7.29.20
-      '@babel/parser': 7.29.20
+      '@babel/parser': 7.29.21
       flow-parser: 0.336.0
       invariant: 2.2.4
       nullthrows: 1.1.1
@@ -5969,7 +6002,7 @@ snapshots:
       nullthrows: 1.1.1
       open: 8.4.2
       serve-static: 1.16.3
-      ws: 7.5.15
+      ws: 7.5.16
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -5997,9 +6030,7 @@ snapshots:
       metro-config: 0.88.2
     transitivePeerDependencies:
       - '@babel/core'
-      - bufferutil
       - supports-color
-      - utf-8-validate
 
   '@react-native/normalize-colors@0.88.1': {}
 
@@ -8063,7 +8094,7 @@ snapshots:
       serialize-error: 2.1.0
       source-map: 0.5.7
       throat: 5.0.0
-      ws: 7.5.15
+      ws: 7.5.16
       yargs: 17.7.3
     transitivePeerDependencies:
       - bufferutil
@@ -8110,7 +8141,7 @@ snapshots:
       serialize-error: 2.1.0
       source-map: 0.5.7
       throat: 5.0.0
-      ws: 7.5.15
+      ws: 7.5.16
       yargs: 17.7.3
     transitivePeerDependencies:
       - bufferutil
@@ -8493,7 +8524,7 @@ snapshots:
   react-devtools-core@6.1.5:
     dependencies:
       shell-quote: 1.12.0
-      ws: 7.5.15
+      ws: 7.5.16
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -8570,7 +8601,7 @@ snapshots:
   react-native-worklets@0.14.2(@babel/core@7.29.20)(@react-native/metro-config@0.89.1(@babel/core@7.29.20))(react-native@0.88.2(@babel/core@7.29.20)(@react-native/metro-config@0.89.1(@babel/core@7.29.20))(@types/react@19.3.4)(react@19.3.0))(react@19.3.0):
     dependencies:
       '@babel/core': 7.29.20
-      '@babel/generator': 7.29.20
+      '@babel/generator': 7.29.21
       '@babel/plugin-transform-arrow-functions': 7.29.17(@babel/core@7.29.20)
       '@babel/plugin-transform-class-properties': 7.29.17(@babel/core@7.29.20)
       '@babel/plugin-transform-classes': 7.29.20(@babel/core@7.29.20)
@@ -9167,7 +9198,9 @@ snapshots:
 
   ws@7.5.15: {}
 
-  ws@8.23.3: {}
+  ws@7.5.16: {}
+
+  ws@8.23.4: {}
 
   xcode@4.0.0:
     dependencies:
