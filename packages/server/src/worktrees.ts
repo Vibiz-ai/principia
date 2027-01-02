@@ -124,6 +124,8 @@ export class Worktrees {
     })
   }
 
+  private readonly skipped = new Set<string>()
+
   /** Removes clean worktrees whose agents all ended more than the retention ago. Returns the ids removed. */
   async cleanup(now: number): Promise<string[]> {
     const cutoff = iso(now - this.core.config.worktreeRetentionDays * 86_400_000)
@@ -139,7 +141,9 @@ export class Worktrees {
         await this.remove(r.id, false)
         removed.push(r.id)
       } catch (e) {
-        this.core.log.warn('worktree cleanup skipped', { worktreeId: r.id, error: e })
+        // said once per start: it is tried again every hour, and a repo that is gone stays gone
+        if (!this.skipped.has(r.id)) this.core.log.warn('worktree cleanup skipped', { worktreeId: r.id, error: e })
+        this.skipped.add(r.id)
       }
     }
     return removed

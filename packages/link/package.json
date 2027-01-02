@@ -18,7 +18,9 @@
     "./status": "./src/status.ts",
     "./subagents": "./src/subagents.ts",
     "./thread": "./src/thread.ts",
-    "./machine": "./src/machine.ts"
+    "./machine": "./src/machine.ts",
+    "./outbox": "./src/outbox.ts",
+    "./reporter": "./src/reporter.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit"

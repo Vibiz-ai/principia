@@ -24,6 +24,7 @@ import { Inbox } from './inbox.ts'
 import { Laters } from './laters.ts'
 import { Library } from './library.ts'
 import { ensurePrivateDir, isOwnerToken, removeOwnerToken, writeOwnerToken } from './local-auth.ts'
+import { ClientLog } from './client-log.ts'
 import { createLogger, type Level } from './log.ts'
 import type { ImporterApi, PeopleApi } from './plugins.ts'
 import { type FetchLike, RelayClient } from './relay-client.ts'
@@ -156,6 +157,7 @@ export async function createPrincipiad(o: PrincipiadOptions): Promise<Principiad
     github,
     voice,
     images: new Images(core.config.imagesDir),
+    clientLog: new ClientLog(core.config.dataDir, redactor),
     relay,
     connectors,
     importer: o.importer ?? null,

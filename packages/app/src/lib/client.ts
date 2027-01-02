@@ -14,6 +14,7 @@ import {
   ERROR_CODES,
   type ResultOf,
 } from '@principia/protocol'
+import { reporter } from '@principia/link/reporter'
 import { TransportError, type Transport } from './transport.ts'
 
 export type CmdOutcome<N extends CommandName> = { status: 'ok'; result: ResultOf<N> } | { status: 'pending_approval'; approval: Approval }
@@ -51,7 +52,11 @@ export class PrincipiaClient {
   }
 
   /** Runs a command; `pending_approval` is a normal outcome, errors throw PrincipiaError. */
-  async run<N extends CommandName>(name: N, args: ArgsIn<N>, opts: CmdOptions = {}): Promise<CmdOutcome<N>> {
+  run<N extends CommandName>(name: N, args: ArgsIn<N>, opts: CmdOptions = {}): Promise<CmdOutcome<N>> {
+    return reporter.watch(name, () => this.attempt(name, args, opts))
+  }
+
+  private async attempt<N extends CommandName>(name: N, args: ArgsIn<N>, opts: CmdOptions): Promise<CmdOutcome<N>> {
     const spec = getCommand(name)
     if (!spec) throw new PrincipiaError('unknown_command', `unknown command ${name}`)
     const checked = spec.args.safeParse(args)

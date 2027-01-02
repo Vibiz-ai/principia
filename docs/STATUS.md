@@ -75,6 +75,15 @@ Security notes: presence proofs (Face ID) are accepted only from phones, never f
 relay only carries ciphertext. The Mac app keeps its keys in the macOS Keychain; a browser keeps them in
 localStorage.
 
+## Seeing what people see
+
+- The apps report what was on screen to their own server (`packages/link/src/reporter.ts` -> `client.report`): failed and
+  slow calls, crashes, lost connections, and how long a message took to show and to be answered. Never what was written.
+  Read it with `principia client log --problems` (without the flag: every measured time too). It is
+  `~/.principia/client-log.jsonl` on the server and goes nowhere else.
+- `packages/server/test/e2e/screen.test.ts` opens the real web app in Chrome against an agent as slow as the real one and
+  looks at every frame: a message must be there at once and stay. Run it after `pnpm build`.
+
 ## Not done
 
 - **v1 routines stay in v1** (the owner's call, 2026-12-22). The three trial copies on the VM are paused.

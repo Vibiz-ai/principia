@@ -2,6 +2,7 @@
  * The app's one piece of global state: are we paired, and if so the command client and the live event stream.
  * Transport order: relay tunnel first (works anywhere), Tailscale direct as the fallback.
  */
+import { reporter } from '@principia/link/reporter'
 import type { PresenceProof } from '@principia/protocol'
 import * as Device from 'expo-device'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -21,6 +22,16 @@ import { biometricsReady, loadSession, readSigningSecret, saveSession, wipeSessi
 
 const ws: WsFactory = (url) => new WebSocket(url) as unknown as WsLike
 const fetcher: FetchLike = (url, init) => fetch(url, init)
+
+// a crash is noted for the next report, then goes on as before
+const errors = (globalThis as { ErrorUtils?: { getGlobalHandler(): (e: unknown, fatal?: boolean) => void; setGlobalHandler(f: (e: unknown, fatal?: boolean) => void): void } }).ErrorUtils
+if (errors) {
+  const before = errors.getGlobalHandler()
+  errors.setGlobalHandler((e, fatal) => {
+    reporter.add('crash', e instanceof Error ? e.message : String(e), { detail: e instanceof Error ? e.stack : undefined })
+    before(e, fatal)
+  })
+}
 
 /** longer than this off screen, and the socket is taken for dead */
 const AWAY_MS = 10_000
@@ -80,6 +91,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     const stream = new EventStream({ transport, onStatus, onResync: () => setResyncs((n) => n + 1) })
     stream.start()
+    reporter.attach(Platform.OS === 'android' ? 'android' : 'ios', (r) => client.cmd('client.report', r))
     setState({ status: 'ready', pairing: s.pairing, client, stream })
     push.start()
   }, [])

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PrincipiaClient } from './lib/client.ts'
-import { errorText, useConnection, useEvents, useQuery, useRoute, useWide } from './lib/hooks.tsx'
+import { errorText, useClient, useConnection, useEvents, useQuery, useRoute, useWide } from './lib/hooks.tsx'
 import { desktop } from './lib/desktop.ts'
+import { useReports } from './lib/report.ts'
 import { useServers } from './lib/servers.tsx'
 import { AgentDetail } from './screens/AgentDetail.tsx'
 import { Chats } from './screens/Chats.tsx'
@@ -141,6 +142,7 @@ function SignOutDialog({ onClose, onSignOut }: { onClose: () => void; onSignOut:
 export function App({ onSignOut }: { onSignOut?: () => void }) {
   const [parts, go] = useRoute()
   const wide = useWide()
+  useReports(useClient())
   const [leaving, setLeaving] = useState(false)
   const place = placeOf(parts[0])
   const agentId = parts[0] === 'agents' && parts[1] ? parts[1] : null

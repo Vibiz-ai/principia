@@ -8,11 +8,12 @@ import { isIdleNotice, mergeLive, visibleLive, whyStopped } from '@principia/lin
 import { chatStatus, STATUS_COLOR, STATUS_LABEL } from '@principia/link/status'
 import { TERMINAL_AGENT_STATES, writerId, type Agent, type Approval, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
 import { router, useLocalSearchParams } from 'expo-router'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { laterLabel, pickedTime, pickerDays, quickPicks } from '../../src/lib/later.ts'
-import { pendingOutgoing, type Outgoing } from '../../src/lib/outbox.ts'
+import { reporter } from '@principia/link/reporter'
+import { localId as newLocalId, outbox as boxes, pendingOutgoing, type Outgoing } from '../../src/lib/outbox.ts'
 import { needsPresence } from '../../src/lib/presence.ts'
 import { sameBlock, stepFailed, stepLine, toThread, type ThreadBlock } from '../../src/lib/thread.ts'
 import { useChatMenu } from '../../src/state/chatMenu.ts'
@@ -332,7 +333,10 @@ function AgentScreen() {
   // an agent that is not running has no terminal to show
   const view: ChatView = picked ?? (agent?.procId && pref ? pref : 'chat')
   const [text, setText] = useState('')
-  const [outbox, setOutbox] = useState<Outgoing[]>([])
+  const outbox = useSyncExternalStore(boxes.watch, () => boxes.get(id))
+  const setOutbox = (next: (o: Outgoing[]) => Outgoing[]) => boxes.set(id, next)
+  /** the message whose answer is awaited, and how much of the thread was there before it */
+  const asked = useRef<{ at: number; items: number; what: string } | null>(null)
   const [now, setNow] = useState(() => Date.now())
   /** the connection that holds the terminal: a reconnect gets a new id, so the next key takes it again */
   const writerConn = useRef<string | null>(null)
@@ -344,6 +348,24 @@ function AgentScreen() {
 
   // your message shows at once; it leaves the outbox when the transcript has it
   const unsent = useMemo(() => pendingOutgoing(outbox, items, now), [outbox, items, now])
+  // left and opened again: only what the transcript still lacks comes back
+  const unsentRef = useRef(unsent)
+  unsentRef.current = unsent
+  useEffect(() => {
+    const first = boxes.get(id).find((o) => o.first)
+    if (first) asked.current = { at: first.at, items: 0, what: 'first reply in a new chat' }
+    return () => {
+      const keep = new Set(unsentRef.current.map((o) => o.localId))
+      // one sent in this very moment has not been drawn yet
+      boxes.set(id, (l) => l.filter((o) => keep.has(o.localId) || o.status === 'sending').map(({ first: _, ...o }) => o))
+    }
+  }, [id])
+  useEffect(() => {
+    const a = asked.current
+    if (!a || !(live.length || items.slice(a.items).some((i) => i.role !== 'user'))) return
+    asked.current = null
+    reporter.add('timing', a.what, { ms: Date.now() - a.at })
+  }, [items, live])
   useEffect(() => {
     if (!outbox.length) return
     const t = setInterval(() => setNow(Date.now()), 15_000)
@@ -356,6 +378,7 @@ function AgentScreen() {
     try {
       const res = await client.cmd('agent.send', { agentId: id, text: body })
       setAgent(res.agent)
+      if (res.delivery === 'queued') asked.current = null
       patch(localId, { status: res.delivery === 'queued' ? 'queued' : 'sent' })
     } catch (e) {
       patch(localId, { status: 'failed', error: e instanceof Error ? e.message : String(e) })
@@ -368,8 +391,10 @@ function AgentScreen() {
   const send = () => {
     if (!ready) return
     const body = images.message(text)
-    const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-    setOutbox((o) => [...o, { localId, text: body, at: Date.now(), status: 'sending' }])
+    const localId = newLocalId()
+    const at = Date.now()
+    setOutbox((o) => [...o, { localId, text: body, at, status: 'sending' }])
+    asked.current = { at, items: items.length, what: 'first reply' }
     setText('')
     images.clear()
     setAway(false)

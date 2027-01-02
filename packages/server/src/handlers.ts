@@ -25,6 +25,7 @@ import type { Sessions } from './sessions/index.ts'
 import type { Runtimes } from './runtimes.ts'
 import type { Terminals } from './terminals.ts'
 import { decodeCursor, encodeCursor, iso } from './util.ts'
+import type { ClientLog } from './client-log.ts'
 import type { Images } from './images.ts'
 import type { RelayClient } from './relay-client.ts'
 import type { Voice } from './voice.ts'
@@ -53,6 +54,7 @@ export interface Services {
   github: GitHubRepos
   voice: Voice
   images: Images
+  clientLog: ClientLog
   /** null: no relay is set */
   relay: RelayClient | null
   importer: ImporterApi | null
@@ -110,6 +112,13 @@ export function buildHandlers(s: Services): HandlerTable {
     },
     async 'server.machine'() {
       return machineInfo(core.config.dataDir)
+    },
+    async 'client.report'(a, ctx) {
+      s.clientLog.add(ctx.caller.kind === 'owner' ? (ctx.caller.deviceId ?? null) : null, a)
+      return { ok: true }
+    },
+    async 'client.log'(a) {
+      return { items: s.clientLog.list(a) }
     },
     async 'image.upload'(a, ctx) {
       return { path: await s.images.part(ctx.caller.kind === 'owner' ? (ctx.caller.deviceId ?? 'server') : 'server', a) }
