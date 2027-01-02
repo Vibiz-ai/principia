@@ -63,15 +63,20 @@ class Page {
     }
   }
   static async open(debugPort: number): Promise<Page> {
-    const target = await until('the browser', async () => ((await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()) as any[]).find((t) => t.type === 'page'))
+    const target = await until('the browser', async () => ((await (await fetch(`http://127.0.0.1:${debugPort}/json`, { signal: AbortSignal.timeout(2_000) })).json()) as any[]).find((t) => t.type === 'page'))
     const ws = new WebSocket(target.webSocketDebuggerUrl)
-    await new Promise((r) => (ws.onopen = r))
+    await new Promise((ok, no) => {
+      ws.onopen = ok
+      ws.onerror = () => no(new Error('the browser closed the door'))
+      setTimeout(() => no(new Error('the browser did not answer')), 10_000).unref()
+    })
     return new Page(ws)
   }
   send(method: string, params: object = {}): Promise<any> {
     const id = ++this.n
     return new Promise((ok, no) => {
       this.waiting.set(id, { ok, no })
+      setTimeout(() => this.waiting.delete(id) && no(new Error(`the browser did not answer ${method}`)), 15_000).unref()
       this.ws.send(JSON.stringify({ id, method, params }))
     })
   }
@@ -146,7 +151,7 @@ describe.skipIf(!READY)('on screen', () => {
     start(process.execPath, ['--no-warnings', join(PKGS, 'daemon', 'src', 'main.ts'), '--run-dir', runDir])
     await until('the daemon', () => existsSync(join(runDir, 'daemon-v2.sock')))
     start(process.execPath, ['--no-warnings', join(PKGS, 'server', 'src', 'main.ts')])
-    await until('principiad', async () => (await fetch(`http://127.0.0.1:${port}/v1/health`)).ok)
+    await until('principiad', async () => (await fetch(`http://127.0.0.1:${port}/v1/health`, { signal: AbortSignal.timeout(2_000) })).ok)
     cli('project', 'add', '--args', JSON.stringify({ name: 'Site', path: gitRepo(root) }))
 
     const pair = cli('device', 'pair', 'start', '--args', JSON.stringify({ name: 'browser' }))
@@ -162,7 +167,7 @@ describe.skipIf(!READY)('on screen', () => {
     const { token } = ((await res.json()) as any).result
 
     const debugPort = await freePort()
-    start(CHROME!, ['--headless=new', '--no-sandbox', '--no-first-run', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(root, 'chrome')}`, '--window-size=1280,800', 'about:blank'])
+    start(CHROME!, ['--headless=new', '--no-sandbox', '--no-first-run', '--use-mock-keychain', '--password-store=basic', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(root, 'chrome')}`, '--window-size=1280,800', 'about:blank'])
     page = await Page.open(debugPort)
     await page.send('Page.enable')
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('principia.token', ${JSON.stringify(token)}); localStorage.setItem('principia.chatView.2', 'chat')` })
