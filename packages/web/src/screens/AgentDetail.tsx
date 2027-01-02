@@ -4,6 +4,7 @@
  * (Sending / Queued / Not sent, retry), the live terminal behind the header toggle, Stop / Resume, rename and picture,
  * pin, Repeat (turn the chat into a routine) and Send later (the clock next to Send; pending ones show as bubbles).
  */
+import { reporter } from '@principia/link/reporter'
 import { chatStatus } from '@principia/link/status'
 import { isIdleNotice, mergeLive, visibleLive, whyStopped } from '@principia/link/live'
 import { TERMINAL_AGENT_STATES, isRetryable, PrincipiaError, writerId, type Agent, type Later, type LiveMessage, type TranscriptItem } from '@principia/protocol'
@@ -32,9 +33,10 @@ import {
 import { laterLabel, quickPicks } from './later.ts'
 import { shortModel } from './ChatSidebar.tsx'
 import { useChatView, type ChatView } from '../lib/prefs.ts'
+import { reportShown } from '../lib/report.ts'
 import { AttachButton, imageHandlers, ImageTray, MessageBody, useImages } from './Images.tsx'
 import { Markdown } from './Markdown.tsx'
-import { pendingOutgoing, type Outgoing } from './outbox.ts'
+import { localId as newLocalId, outbox as boxes, pendingOutgoing, useOutbox, type Outgoing } from './outbox.ts'
 import { RepeatDialog } from './Repeat.tsx'
 import { SubagentStrip } from './Subagents.tsx'
 import { sameBlock, stepFailed, stepLine, toThread, type ThreadBlock } from './thread.ts'
@@ -245,7 +247,10 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   // an agent that is not running has no terminal to show
   const view: ChatView = picked ?? (agent?.procId ? pref : 'chat')
   const [text, setText] = useState('')
-  const [outbox, setOutbox] = useState<Outgoing[]>([])
+  const outbox = useOutbox(agentId)
+  const setOutbox = (next: (o: Outgoing[]) => Outgoing[]) => boxes.set(agentId, next)
+  /** the message whose answer is awaited, and how much of the thread was there before it */
+  const asked = useRef<{ at: number; items: number; what: string } | null>(null)
   const keys = useRef(new Map<string, string>())
   const [now, setNow] = useState(() => Date.now())
   const [writer, setWriter] = useState<string | null>(null)
@@ -314,6 +319,24 @@ export function AgentDetail({ agentId }: { agentId: string }) {
 
   // your message shows at once; it leaves the outbox when the transcript has it
   const unsent = useMemo(() => pendingOutgoing(outbox, items, now), [outbox, items, now])
+  // left and opened again: only what the transcript still lacks comes back
+  const unsentRef = useRef(unsent)
+  unsentRef.current = unsent
+  useEffect(() => {
+    const first = boxes.get(agentId).find((o) => o.first)
+    if (first) asked.current = { at: first.at, items: 0, what: 'first reply in a new chat' }
+    return () => {
+      const keep = new Set(unsentRef.current.map((o) => o.localId))
+      // one sent in this very moment has not been drawn yet
+      boxes.set(agentId, (l) => l.filter((o) => keep.has(o.localId) || o.status === 'sending').map(({ first: _, ...o }) => o))
+    }
+  }, [agentId])
+  useEffect(() => {
+    const a = asked.current
+    if (!a || !(live.length || items.slice(a.items).some((i) => i.role !== 'user'))) return
+    asked.current = null
+    reporter.add('timing', a.what, { ms: Date.now() - a.at })
+  }, [items, live])
   useEffect(() => {
     if (!outbox.length) return
     const t = setInterval(() => setNow(Date.now()), 15_000)
@@ -349,6 +372,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
       keys.current.delete(localId)
       if (r.status === 'ok') {
         setAgent(r.result.agent)
+        if (r.result.delivery === 'queued') asked.current = null
         patch(localId, { status: r.result.delivery === 'queued' ? 'queued' : 'sent' })
       } else patch(localId, { status: 'sent' })
     } catch (e) {
@@ -361,8 +385,11 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const send = () => {
     if (!ready) return
     const body = images.message(text)
-    const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-    setOutbox((o) => [...o, { localId, text: body, at: Date.now(), status: 'sending' }])
+    const localId = newLocalId()
+    const at = Date.now()
+    setOutbox((o) => [...o, { localId, text: body, at, status: 'sending' }])
+    asked.current = { at, items: items.length, what: 'first reply' }
+    if (view === 'chat') reportShown(localId, at)
     setText('')
     images.clear()
     follow.current = true
@@ -461,7 +488,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const asksInTerminal = asks && approvals.length === 0 && !!agent?.procId
 
   const bubble = (o: Outgoing) => (
-    <div key={o.localId} className="bubble-row outgoing">
+    <div key={o.localId} data-out={o.localId} className="bubble-row outgoing">
       <div className={`bubble${o.status === 'failed' ? ' bubble-failed' : ''}${o.status === 'sending' ? ' bubble-sending' : ''}`}><MessageBody text={o.text} /></div>
       {o.status === 'failed' ? (
         <span className="bubble-status fail">

@@ -1,11 +1,14 @@
 /** Wide screens' home: one big message box in the middle that starts a chat. */
 import { AGENT_CLIS_AND_MODELS, type LaunchChoice } from './models.ts'
+import { reporter } from '@principia/link/reporter'
 import type { PermissionMode } from '@principia/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { useAction, useQuery } from '../lib/hooks.tsx'
+import { reportShown } from '../lib/report.ts'
 import { Login, NAME, useLogins } from './Connections.tsx'
-import { Button, CheckIcon, ErrorLine, IconButton, SendIcon } from './kit.tsx'
-import { AttachButton, imageHandlers, ImageTray, useImages } from './Images.tsx'
+import { Button, CheckIcon, ErrorLine, IconButton, SendIcon, StatusIcon } from './kit.tsx'
+import { AttachButton, imageHandlers, ImageTray, MessageBody, useImages } from './Images.tsx'
+import { localId, outbox, type Outgoing } from './outbox.ts'
 import { MicButton, useVoice, VoiceBar } from './Voice.tsx'
 
 const KEY = 'principia.newChat'
@@ -100,11 +103,16 @@ export function NewChat({ go }: { go: (path: string) => void }) {
   const [error, setError] = useState<string | null>(null)
   const images = useImages(setError)
   const ready = (!!text.trim() || images.drafts.length > 0) && !images.sending && !!project && !busy
+  /** the task on its way: shown as the chat it is about to be */
+  const [sent, setSent] = useState<Outgoing | null>(null)
   const launch = async () => {
     if (!ready || !project) return
+    const out: Outgoing = { localId: localId(), text: images.message(text), at: Date.now(), status: 'sent', first: true }
+    setSent(out)
+    reportShown(out.localId, out.at)
     const r = await action.run(intent, 'agent.launch', {
       projectId: project.id,
-      prompt: images.message(text),
+      prompt: out.text,
       cli: choice.cli,
       ...(choice.model ? { model: choice.model } : {}),
       ...(permission && choice.cli === 'claude' ? { permissionMode: permission } : {}),
@@ -114,8 +122,29 @@ export function NewChat({ go }: { go: (path: string) => void }) {
       n.current++
       setText('')
       images.clear()
+      reporter.add('timing', 'new chat opened', { ms: Date.now() - out.at })
+      outbox.set(r.result.id, () => [out])
       go(`agents/${r.result.id}`)
-    }
+      // not started: the form comes back with the task still in it
+    } else setSent(null)
+  }
+
+  if (sent) {
+    return (
+      <div className="chat">
+        <div className="chat-body" aria-live="polite">
+          <div className="bubble-row outgoing" data-out={sent.localId}>
+            <div className="bubble">
+              <MessageBody text={sent.text} />
+            </div>
+          </div>
+          <div className="live-step">
+            <StatusIcon status="working" />
+            <span className="muted">Starting…</span>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   return (

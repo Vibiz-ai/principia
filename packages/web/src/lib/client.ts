@@ -4,6 +4,7 @@
  *  - direct  `POST /v1/cmd` + the `/v1/stream` WebSocket with the device token (principiad serves this app, same origin)
  *  - relay   the end-to-end encrypted tunnel through the relay, exactly like the phone (see relay.ts)
  */
+import { reporter } from '@principia/link/reporter'
 import {
   API_PATHS,
   CmdResponse,
@@ -215,7 +216,7 @@ export function createClient(opts: ClientOptions): PrincipiaClient {
     close()
     transport.close()
   }
-  return { cmd, stream, via: opts.via ?? { kind: 'direct' } }
+  return { cmd: (name, args, o) => reporter.watch(name, () => cmd(name, args, o)), stream, via: opts.via ?? { kind: 'direct' } }
 }
 
 export interface HttpClientOptions {

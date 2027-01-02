@@ -122,6 +122,19 @@ const limit = z.number().int().min(1).max(500).default(50)
 const cursor = z.string().max(512)
 const page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), next: cursor.nullable() })
 
+/** Something a person saw in an app: how long a message took, a call that failed, a crash. Never what they wrote. */
+export const ClientEvent = z.object({
+  at: z.iso.datetime(),
+  /** timing: measured every time; slow: a call over the limit; offline: how long the connection was gone */
+  kind: z.enum(['timing', 'slow', 'error', 'crash', 'offline']),
+  what: z.string().min(1).max(200),
+  ms: z.number().int().min(0).optional(),
+  detail: z.string().max(1000).optional(),
+  /** how many times in a row */
+  times: z.number().int().min(2).optional(),
+})
+export type ClientEvent = z.infer<typeof ClientEvent>
+
 const read = { mutates: false, idempotent: true, approval: 'none' } as const
 
 /** A worktree choice for agent.launch: a fresh one (default), an existing one, or the project's main checkout. */
@@ -154,6 +167,29 @@ export const COMMANDS = [
     idempotent: true,
   }),
   cmd({ name: 'server.machine', summary: "The server's CPU, memory and disk: how big it is and how much is in use", args: empty, result: MachineInfo, scope: 'owner', ...read }),
+
+  cmd({
+    name: 'client.report',
+    summary: 'What the person saw in an app (times, failed calls, crashes), kept on this server only',
+    args: z.object({ app: z.enum(['web', 'mac', 'ios', 'android']), events: z.array(ClientEvent).min(1).max(100) }),
+    result: ok,
+    scope: 'owner',
+    // a note in a log, not a change: a lost answer may write it twice
+    ...read,
+  }),
+  cmd({
+    name: 'client.log',
+    summary: 'What people saw in the apps, oldest first: slow or failed calls, crashes, how long messages took',
+    args: z.object({
+      since: z.iso.datetime().optional(),
+      /** only what went wrong, without the times measured on every message */
+      problems: z.boolean().default(false),
+      limit,
+    }),
+    result: z.object({ items: z.array(ClientEvent.extend({ app: z.string(), deviceId: z.string().nullable() })) }),
+    scope: 'owner',
+    ...read,
+  }),
 
   // ---- voice -------------------------------------------------------------------------------------------------
   cmd({

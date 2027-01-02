@@ -10,8 +10,10 @@ import { Button, ErrorLine, Kicker, s, Segments } from '../src/ui/kit.tsx'
 import { paired } from '../src/ui/Paired.tsx'
 import { colors, fonts } from '../src/ui/theme.ts'
 import { lastProject, rememberProject } from '../src/native/prefs.ts'
-import { AttachButton, ImageTray, useImages } from '../src/ui/Images.tsx'
+import { AttachButton, ImageTray, MessageBody, useImages } from '../src/ui/Images.tsx'
 import { NewProject } from '../src/ui/NewProject.tsx'
+import { reporter } from '@principia/link/reporter'
+import { localId, outbox, type Outgoing } from '../src/lib/outbox.ts'
 import { projectNamedIn } from '../src/lib/newProject.ts'
 
 function NewAgent() {
@@ -50,9 +52,12 @@ function NewAgent() {
   const start = async () => {
     if (!projectId || !ready) return
     setBusy(true)
+    const out: Outgoing = { localId: localId(), text: images.message(prompt), at: Date.now(), status: 'sent', first: true }
     try {
-      const agent = await client.cmd('agent.launch', { projectId, prompt: images.message(prompt), cli, worktree: where, ...(cli === 'claude' ? { permissionMode: mode } : {}) })
+      const agent = await client.cmd('agent.launch', { projectId, prompt: out.text, cli, worktree: where, ...(cli === 'claude' ? { permissionMode: mode } : {}) })
       void rememberProject(projectId)
+      reporter.add('timing', 'new chat opened', { ms: Date.now() - out.at })
+      outbox.set(agent.id, () => [out])
       router.dismiss()
       router.push(`/agent/${agent.id}`)
     } catch (e) {
@@ -72,6 +77,19 @@ function NewAgent() {
   const loaded: Project[] = projects.data ?? []
   const list: Project[] = [...loaded, ...added.filter((a) => !loaded.some((p) => p.id === a.id))]
   const current = list.find((p) => p.id === projectId) ?? null
+  // on its way: shown as the chat it is about to be (not started: the form comes back with the task still in it)
+  if (busy) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg, paddingHorizontal: 18, paddingTop: 28 }}>
+        <View style={{ alignSelf: 'flex-end', maxWidth: '84%', paddingVertical: 11, paddingHorizontal: 15, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: colors.glassLine }}>
+          <MessageBody text={images.message(prompt)} />
+        </View>
+        <Text accessibilityLiveRegion="polite" style={[s.muted, { marginTop: 18 }]}>
+          Starting…
+        </Text>
+      </View>
+    )
+  }
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.panel }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={{ alignItems: 'center', paddingTop: 8 }}>

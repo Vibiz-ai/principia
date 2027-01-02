@@ -16,6 +16,8 @@ export const SECRET_ARG_FIELDS: Record<string, readonly string[]> = {
   // a recording never goes to the audit log
   'voice.transcribe': ['audio'],
   'image.upload': ['data'],
+  // kept in the client log already
+  'client.report': ['events'],
   'connector.connect': ['key'],
 }
 
