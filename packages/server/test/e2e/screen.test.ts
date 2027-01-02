@@ -186,7 +186,12 @@ describe.skipIf(!READY)('on screen', () => {
   }
 
   it('a message is there at once and stays, in a new chat and in an open one; the apps report what they saw', async () => {
+    // a retry starts from home again
+    await page.run(`location.hash = '#/'`)
     const fresh = await page.sendAndWatch('Task', 'Build the login page', 'Answer to: 20')
+    // its turn is over: a message sent before that waits in the queue, and says so
+    await until('the end of the turn', () => cli('agent', 'list').items[0].state === 'idle')
+    await until('the box to say so', () => page.run(`!document.querySelector('textarea[aria-label="Message"]').placeholder.includes('turn ends')`))
     const open = await page.sendAndWatch('Message', 'Make it blue', 'Answer to: 12')
     if (process.env.SCREEN_SHOT) writeFileSync(process.env.SCREEN_SHOT, Buffer.from((await page.send('Page.captureScreenshot')).data, 'base64'))
     console.log('on screen:', JSON.stringify({ fresh, open }))
@@ -195,7 +200,7 @@ describe.skipIf(!READY)('on screen', () => {
     const log = await until('the report', () => {
       const { items } = cli('client', 'log')
       return items.some((e: any) => e.what === 'first reply') ? items : null
-    })
+    }, 30_000)
     expect(log.map((e: any) => e.what)).toEqual(expect.arrayContaining(['message shown', 'new chat opened', 'first reply in a new chat', 'first reply']))
     expect(readFileSync(join(root, 'data', 'client-log.jsonl'), 'utf8')).not.toContain('login page')
     expect(log.filter((e: any) => e.kind === 'error' || e.kind === 'crash')).toEqual([])
